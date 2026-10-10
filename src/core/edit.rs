@@ -11,6 +11,7 @@
 //! [`Cursor::byte_offset`], which always lands on a char boundary.
 
 use crate::core::model::{RenderedDoc, Role, Row, Span};
+use unicode_width::UnicodeWidthChar;
 
 /// A position in the source text: 0-based line, 0-based char column.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -605,6 +606,31 @@ pub fn is_task_line(text: &str, line: usize) -> bool {
 
 // -- the editor's view of the source ----------------------------------------
 
+/// How many columns `ch` occupies in the editor.
+///
+/// A tab is worth `tab_width` columns rather than the one it counts as in the
+/// buffer. This is display only: the text keeps its tabs, and every cursor
+/// position stays a character offset, so nothing downstream has to know.
+fn char_width(ch: char, tab_width: usize) -> usize {
+    if ch == '\t' {
+        tab_width.max(1)
+    } else {
+        UnicodeWidthChar::width(ch).unwrap_or(0)
+    }
+}
+
+/// The display column of a character offset within one line.
+///
+/// This is the inverse of nothing in particular: a cursor at character `col`
+/// is drawn at this column, which is how the caret lands on the right cell
+/// when the line in front of it contains tabs.
+pub fn display_column(line: &str, col: usize, tab_width: usize) -> usize {
+    line.chars()
+        .take(col)
+        .map(|ch| char_width(ch, tab_width))
+        .sum()
+}
+
 /// Build a display document from the raw source, one row per line, for the
 /// editor to paint.
 ///
@@ -614,7 +640,12 @@ pub fn is_task_line(text: &str, line: usize) -> bool {
 /// source verbatim, so long lines pan horizontally (`h`/`l`) instead of
 /// wrapping. Every row therefore maps to exactly one source line and one row,
 /// which also makes the cursor's column land on the cell it names.
-pub fn source_doc(text: &str) -> RenderedDoc {
+///
+/// Tabs are expanded to spaces here rather than left as literal characters:
+/// a terminal cell is one column wide, so a literal tab would draw as a
+/// single column and quietly disagree with both the cursor and the configured
+/// tab width. The buffer keeps its tabs either way.
+pub fn source_doc(text: &str, tab_width: usize) -> RenderedDoc {
     let lines: Vec<&str> = text.split('\n').collect();
     let rows = lines
         .iter()
@@ -623,7 +654,7 @@ pub fn source_doc(text: &str) -> RenderedDoc {
             spans: if line.is_empty() {
                 Vec::new()
             } else {
-                vec![Span::new(Role::Plain, *line)]
+                vec![Span::new(Role::Plain, expand_tabs(line, tab_width))]
             },
             source_line: index + 1,
             blank: line.is_empty(),
@@ -640,13 +671,32 @@ pub fn source_doc(text: &str) -> RenderedDoc {
     }
 }
 
+/// Replace tabs with `tab_width` spaces each, leaving everything else alone.
+fn expand_tabs(line: &str, tab_width: usize) -> String {
+    if !line.contains('\t') {
+        return line.to_string();
+    }
+    let width = tab_width.max(1);
+    let mut out = String::with_capacity(line.len() + width);
+    for ch in line.chars() {
+        if ch == '\t' {
+            for _ in 0..width {
+                out.push(' ');
+            }
+        } else {
+            out.push(ch);
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::{
         Cursor, History, Range, backspace, delete_char_at, delete_forward, delete_lines,
-        delete_range, document_end, document_start, insert_text, is_task_line, line_at, line_count,
-        move_left, move_line_end, move_line_start, move_right, move_vertical, source_doc,
-        toggle_task_line, word_last, word_prev, word_start,
+        delete_range, display_column, document_end, document_start, insert_text, is_task_line,
+        line_at, line_count, move_left, move_line_end, move_line_start, move_right, move_vertical,
+        source_doc, toggle_task_line, word_last, word_prev, word_start,
     };
     use crate::core::model::Role;
 
@@ -794,7 +844,7 @@ mod tests {
     #[test]
     fn source_doc_gives_one_fixed_row_per_source_line() {
         let text = "# Title\n\n- [ ] task\n";
-        let doc = source_doc(text);
+        let doc = source_doc(text, 4);
         // A trailing newline means a final empty line.
         assert_eq!(doc.rows.len(), 4);
         assert_eq!(doc.total_source_lines, 4);
@@ -810,23 +860,60 @@ mod tests {
     #[test]
     fn source_doc_preserves_spacing_that_soft_wrap_would_collapse() {
         // The layout wrapper joins words with one space; the editor must not.
-        let doc = source_doc("a    b\n");
+        let doc = source_doc("a    b\n", 4);
         let joined: String = doc.rows[0].spans.iter().map(|s| s.text.as_str()).collect();
         assert_eq!(joined, "a    b");
     }
 
     #[test]
-    fn source_doc_rows_round_trip_to_the_original_lines() {
-        let text = "  leading\n\ttab\n\nplain";
-        let doc = source_doc(text);
-        let rebuilt: Vec<String> = doc
-            .rows
-            .iter()
-            .map(|row| row.spans.iter().map(|s| s.text.as_str()).collect())
-            .collect();
-        assert_eq!(rebuilt.join("\n"), text);
+    fn source_doc_shows_the_source_verbatim_apart_from_tab_width() {
+        let text = "  leading\n\tcode\n\nplain";
+        let doc = source_doc(text, 4);
+        // Every non-tab character sits at the same offset it has in the
+        // source, which is what keeps the cursor on the right character.
+        assert_eq!(doc.rows[0].spans[0].text, "  leading");
+        assert_eq!(doc.rows[3].spans[0].text, "plain");
+        // The tab is the one thing that differs: drawn across four columns
+        // rather than the one cell it would otherwise occupy.
+        assert_eq!(doc.rows[1].spans[0].text, "    code");
         assert_eq!(line_count(text), doc.rows.len());
-        assert_eq!(line_at(text, 1), "\ttab");
+        assert_eq!(line_at(text, 1), "\tcode");
+    }
+
+    #[test]
+    fn a_tab_only_line_becomes_blanks() {
+        let doc = source_doc("\t\n\t\t\n", 4);
+        assert_eq!(doc.rows[0].spans[0].text, "    ");
+        assert_eq!(doc.rows[1].spans[0].text, "        ");
+        // Still not blank rows: they hold whitespace the cursor can sit in.
+        assert!(!doc.rows[0].blank);
+    }
+
+    #[test]
+    fn tab_width_one_leaves_a_tab_as_one_column() {
+        let doc = source_doc("\ta", 1);
+        assert_eq!(doc.rows[0].spans[0].text, " a");
+    }
+
+    #[test]
+    fn display_column_counts_tabs_at_their_width() {
+        assert_eq!(display_column("abc", 3, 4), 3);
+        // A tab before the cursor is worth its width, not one.
+        assert_eq!(display_column("\tabc", 0, 4), 0);
+        assert_eq!(display_column("\tabc", 1, 4), 4);
+        assert_eq!(display_column("\tabc", 2, 4), 5);
+        assert_eq!(display_column("\t\tx", 2, 4), 8);
+        // Past the end of the line clamps to its display width.
+        assert_eq!(display_column("\tx", 99, 4), 5);
+    }
+
+    #[test]
+    fn display_column_accounts_for_wide_characters() {
+        // The editor draws what the terminal shows, so a wide character is
+        // two columns wide in the caret's arithmetic too.
+        assert_eq!(display_column("é", 1, 4), 1);
+        assert_eq!(display_column("你好", 1, 4), 2);
+        assert_eq!(display_column("a你b", 2, 4), 3);
     }
 
     // -- word motions --------------------------------------------------------

@@ -39,6 +39,9 @@ const FIXTURES: &[&str] = &[
     "frontmatter",
 ];
 
+/// The tab width the editor goldens render at; matches the config default.
+const DEFAULT_TAB_WIDTH: usize = 4;
+
 /// Three regular sizes plus a narrow one.
 const SIZES: &[(u16, u16)] = &[(80, 30), (60, 20), (40, 12), (24, 10)];
 
@@ -433,7 +436,12 @@ fn capture_editor(
 ) -> (Vec<String>, Vec<String>) {
     // Source rows are fixed and never soft-wrap, so the pane width is the only
     // thing the layout needs.
-    let layout = Layout::build(&source_doc(source), w as usize, false, false);
+    let layout = Layout::build(
+        &source_doc(source, DEFAULT_TAB_WIDTH),
+        w as usize,
+        false,
+        false,
+    );
     let theme = Theme;
     let content_h = h.saturating_sub(1);
     let content = Rect::new(0, 0, w, content_h);
@@ -586,7 +594,12 @@ fn capture_editor_with_selection(
     }
     // Re-run the capture with the selection band painted under the cursor, so
     // the snapshot records both the text and what is selected.
-    let layout = Layout::build(&source_doc(source), w as usize, false, false);
+    let layout = Layout::build(
+        &source_doc(source, DEFAULT_TAB_WIDTH),
+        w as usize,
+        false,
+        false,
+    );
     let theme = Theme;
     let content_h = h.saturating_sub(1);
     let content = Rect::new(0, 0, w, content_h);

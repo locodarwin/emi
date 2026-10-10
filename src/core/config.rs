@@ -1,0 +1,474 @@
+//! The user's configuration file.
+//!
+//! emi reads `$XDG_CONFIG_HOME/emi/config.toml`, falling back to
+//! `~/.config/emi/config.toml`. One path on every platform: the XDG
+//! specification would put state under `~/.local/state`, but a TUI with one
+//! settings file and one session file is simpler with one rule.
+//!
+//! Two failure modes, deliberately different:
+//!
+//! - A **missing** file is not an error. emi runs on its defaults, which is
+//!   what happens on a fresh machine and after `rm`.
+//! - An **unrecognised key** is an error that names the file and the key. A
+//!   config file exists so that a keybinding can be changed; a typo in one
+//!   that silently falls back to the default is the failure this file is
+//!   meant to prevent, so it is reported instead of swallowed.
+//!
+//! Precedence between sources is settled: a command-line flag beats
+//! `EMI_KEYMAP`, which beats this file, which beats the built-in default. The
+//! flag has to win or it is not a flag.
+//!
+//! Nothing here touches a terminal, so the whole parsing and resolution path
+//! is unit-testable headless.
+
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+
+/// Which keymap the editor and reader respond to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Keymap {
+    #[default]
+    Vim,
+    /// Modeless: the CUA-style keys, arrows and a dedicated toggle.
+    Modeless,
+}
+
+impl Keymap {
+    /// Parse a name from the command line or the environment.
+    pub fn parse(name: &str) -> Option<Keymap> {
+        match name.trim().to_ascii_lowercase().as_str() {
+            "vim" => Some(Keymap::Vim),
+            "modeless" | "cua" => Some(Keymap::Modeless),
+            _ => None,
+        }
+    }
+
+    /// The name shown in diagnostics and in the status line.
+    pub fn label(self) -> &'static str {
+        match self {
+            Keymap::Vim => "vim",
+            Keymap::Modeless => "modeless",
+        }
+    }
+}
+
+/// A built-in theme by name. Milestone 5 task 2 defines what each one looks
+/// like; the name is a config value from here on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ThemeName {
+    /// The look emi has always shipped: a dark theme in the Catppuccin family.
+    #[default]
+    Default,
+    Light,
+    Minimal,
+}
+
+impl ThemeName {
+    pub fn parse(name: &str) -> Option<ThemeName> {
+        match name.trim().to_ascii_lowercase().as_str() {
+            "default" | "catppuccin" => Some(ThemeName::Default),
+            "light" => Some(ThemeName::Light),
+            "minimal" => Some(ThemeName::Minimal),
+            _ => None,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            ThemeName::Default => "default",
+            ThemeName::Light => "light",
+            ThemeName::Minimal => "minimal",
+        }
+    }
+
+    /// Every built-in theme, for the palette and for `:help`.
+    pub fn all() -> [ThemeName; 3] {
+        [ThemeName::Default, ThemeName::Light, ThemeName::Minimal]
+    }
+}
+
+/// The user's settings.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Config {
+    /// Which keymap the session uses.
+    pub keymap: Keymap,
+    /// Which built-in theme to paint with.
+    pub theme: ThemeName,
+    /// Whether a newly opened view soft-wraps. `z` still toggles per view.
+    pub wrap: bool,
+    /// Columns a tab character occupies in the editor. A tab in the source is
+    /// one character to the buffer and to every cursor position; this is how
+    /// many cells it is drawn across.
+    pub tab_width: usize,
+    /// Directory the file browser and picker start from. Defaults to the
+    /// directory of the first file opened.
+    pub root: Option<PathBuf>,
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Self {
+            keymap: Keymap::Vim,
+            theme: ThemeName::Default,
+            // Milestone 2 settled wrap on by default.
+            wrap: true,
+            tab_width: 4,
+            root: None,
+        }
+    }
+}
+
+/// Resolve the keymap from every source that can set it, in precedence order:
+/// an explicit command-line flag, then `EMI_KEYMAP`, then the config file's
+/// own value, then the built-in default (which the file already holds).
+///
+/// Kept pure and here rather than in the argument parser so the precedence is
+/// one testable rule instead of an ordering spread across `main`.
+///
+/// An unrecognised `EMI_KEYMAP` is an error rather than a silent fallback,
+/// for the same reason an unknown config key is: a typo in the environment
+/// that quietly leaves the keymap on vim looks identical to having set it.
+pub fn resolve_keymap(
+    flag: Option<Keymap>,
+    env: Option<&str>,
+    file: Keymap,
+) -> Result<Keymap, String> {
+    if let Some(flag) = flag {
+        return Ok(flag);
+    }
+    match env {
+        // An exported-but-empty value is a shell artefact, not an override.
+        None | Some("") => Ok(file),
+        Some(name) if name.trim().is_empty() => Ok(file),
+        Some(name) => Keymap::parse(name)
+            .ok_or_else(|| format!("EMI_KEYMAP: {name:?} is not a keymap (try vim or modeless)")),
+    }
+}
+
+/// Why a config file could not be used.
+#[derive(Debug)]
+pub enum ConfigError {
+    /// The file exists but could not be read.
+    Io {
+        path: PathBuf,
+        source: std::io::Error,
+    },
+    /// The file is not valid TOML, or has a key or value emi does not know.
+    Parse { path: PathBuf, message: String },
+}
+
+impl std::fmt::Display for ConfigError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            ConfigError::Io { path, source } => {
+                write!(f, "cannot read {}: {source}", path.display())
+            }
+            ConfigError::Parse { path, message } => {
+                write!(f, "{}: {message}", path.display())
+            }
+        }
+    }
+}
+
+impl std::error::Error for ConfigError {}
+
+/// The config file path, from `XDG_CONFIG_HOME` when set and `~/.config`
+/// otherwise.
+///
+/// Returns `None` when neither is available, which is a machine with no
+/// discoverable home rather than a reason to fail.
+pub fn config_path() -> Option<PathBuf> {
+    config_path_from(
+        std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from),
+        std::env::var_os("HOME").map(PathBuf::from),
+    )
+}
+
+/// The path computation with the environment supplied, so it can be tested
+/// without touching process-global state.
+pub fn config_path_from(xdg: Option<PathBuf>, home: Option<PathBuf>) -> Option<PathBuf> {
+    // Both variables must be absolute. A relative value resolved against the
+    // process's working directory would make the settings depend on where emi
+    // happens to be run from, which is not something a settings file should
+    // ever do.
+    let base = match xdg {
+        Some(path) if path.is_absolute() => path,
+        _ => match home {
+            Some(path) if path.is_absolute() => path.join(".config"),
+            _ => return None,
+        },
+    };
+    Some(base.join("emi").join("config.toml"))
+}
+
+/// Load the config file, falling back to the defaults when there is none.
+///
+/// Returns an error only for a file that exists and cannot be used.
+pub fn load() -> Result<Config, ConfigError> {
+    match config_path() {
+        Some(path) => load_from(&path),
+        None => Ok(Config::default()),
+    }
+}
+
+/// Load one specific config file. A missing file yields the defaults.
+pub fn load_from(path: &Path) -> Result<Config, ConfigError> {
+    let text = match std::fs::read_to_string(path) {
+        Ok(text) => text,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+            return Ok(Config::default());
+        }
+        Err(source) => {
+            return Err(ConfigError::Io {
+                path: path.to_path_buf(),
+                source,
+            });
+        }
+    };
+    parse(&text, path)
+}
+
+/// Parse config text, reporting failures against `path` so the message names
+/// the file the user actually has to edit.
+pub fn parse(text: &str, path: &Path) -> Result<Config, ConfigError> {
+    toml::from_str(text).map_err(|err| ConfigError::Parse {
+        path: path.to_path_buf(),
+        message: err.message().to_string(),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        Config, ConfigError, Keymap, ThemeName, config_path_from, load_from, parse, resolve_keymap,
+    };
+    use std::path::{Path, PathBuf};
+
+    fn parse_ok(text: &str) -> Config {
+        parse(text, Path::new("config.toml")).expect("should parse")
+    }
+
+    #[test]
+    fn the_defaults_are_the_ones_milestones_one_to_four_settled() {
+        let config = Config::default();
+        assert_eq!(config.keymap, Keymap::Vim, "vim is the default keymap");
+        assert_eq!(config.theme, ThemeName::Default);
+        assert!(config.wrap, "wrap defaults on");
+        assert_eq!(config.tab_width, 4);
+        assert_eq!(config.root, None, "the tree root follows the first file");
+    }
+
+    #[test]
+    fn an_empty_file_is_the_defaults() {
+        assert_eq!(parse_ok(""), Config::default());
+        assert_eq!(parse_ok("# just a comment\n"), Config::default());
+    }
+
+    #[test]
+    fn each_setting_can_be_set_on_its_own() {
+        let config = parse_ok(
+            r#"
+keymap = "modeless"
+theme = "light"
+wrap = false
+tab_width = 8
+root = "/tmp/notes"
+"#,
+        );
+        assert_eq!(config.keymap, Keymap::Modeless);
+        assert_eq!(config.theme, ThemeName::Light);
+        assert!(!config.wrap);
+        assert_eq!(config.tab_width, 8);
+        assert_eq!(config.root, Some(PathBuf::from("/tmp/notes")));
+    }
+
+    #[test]
+    fn the_vim_keymap_is_the_default_when_other_settings_are_present() {
+        let config = parse_ok("tab_width = 2\n");
+        assert_eq!(config.keymap, Keymap::Vim);
+        assert_eq!(config.tab_width, 2);
+    }
+
+    #[test]
+    fn a_misspelled_key_is_reported_rather_than_ignored() {
+        let err = parse("wrap = true\nwarp = false\n", Path::new("/x/config.toml"))
+            .expect_err("should reject an unknown key");
+        match err {
+            ConfigError::Parse { path, message } => {
+                assert_eq!(path, PathBuf::from("/x/config.toml"));
+                assert!(
+                    message.contains("warp"),
+                    "the message should name the key: {message}"
+                );
+            }
+            other => panic!("expected a parse error, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_misspelled_value_is_reported_too() {
+        let err = parse("keymap = \"modalless\"\n", Path::new("config.toml"))
+            .expect_err("should reject an unknown value");
+        assert!(format!("{err}").contains("modalless"), "{err}");
+    }
+
+    #[test]
+    fn the_error_names_the_file_the_user_has_to_edit() {
+        let err = parse(
+            "nope = 1\n",
+            Path::new("/home/someone/.config/emi/config.toml"),
+        )
+        .expect_err("should reject");
+        let message = err.to_string();
+        assert!(
+            message.contains("/home/someone/.config/emi/config.toml"),
+            "{message}"
+        );
+    }
+
+    #[test]
+    fn malformed_toml_is_a_parse_error_not_a_panic() {
+        let err = parse("keymap = \n", Path::new("config.toml")).expect_err("should reject");
+        assert!(matches!(err, ConfigError::Parse { .. }));
+    }
+
+    #[test]
+    fn xdg_config_home_wins_when_it_is_absolute() {
+        let path = config_path_from(
+            Some(PathBuf::from("/xdg")),
+            Some(PathBuf::from("/home/someone")),
+        )
+        .expect("a path");
+        assert_eq!(path, PathBuf::from("/xdg/emi/config.toml"));
+    }
+
+    #[test]
+    fn home_is_the_fallback() {
+        let path = config_path_from(None, Some(PathBuf::from("/home/someone"))).expect("a path");
+        assert_eq!(path, PathBuf::from("/home/someone/.config/emi/config.toml"));
+    }
+
+    #[test]
+    fn a_relative_xdg_config_home_is_ignored() {
+        // A relative value must be ignored, since resolving it against the
+        // process's working directory would make the settings depend on where
+        // emi happens to be run from.
+        let path = config_path_from(
+            Some(PathBuf::from("relative/xdg")),
+            Some(PathBuf::from("/home/someone")),
+        )
+        .expect("a path");
+        assert_eq!(path, PathBuf::from("/home/someone/.config/emi/config.toml"));
+    }
+
+    #[test]
+    fn no_usable_environment_is_not_a_path() {
+        assert_eq!(config_path_from(None, None), None);
+        // A relative home is no better than a relative XDG value.
+        assert_eq!(
+            config_path_from(None, Some(PathBuf::from("relative"))),
+            None
+        );
+        // And a relative XDG value with no usable home is still nothing.
+        assert_eq!(
+            config_path_from(Some(PathBuf::from("relative")), None),
+            None
+        );
+    }
+
+    #[test]
+    fn a_missing_file_loads_the_defaults() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let path = dir.path().join("nothing-here.toml");
+        assert_eq!(
+            load_from(&path).expect("a missing file is not an error"),
+            Config::default()
+        );
+    }
+
+    #[test]
+    fn a_real_file_round_trips_through_disk() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let path = dir.path().join("config.toml");
+        std::fs::write(
+            &path,
+            "keymap = \"modeless\"\ntheme = \"minimal\"\ntab_width = 2\n",
+        )
+        .expect("write");
+        let config = load_from(&path).expect("load");
+        assert_eq!(config.keymap, Keymap::Modeless);
+        assert_eq!(config.theme, ThemeName::Minimal);
+        assert_eq!(config.tab_width, 2);
+    }
+
+    #[test]
+    fn a_config_round_trips_through_serialization() {
+        // What emi writes for a future `:config write` has to read back
+        // identically.
+        let config = Config {
+            keymap: Keymap::Modeless,
+            theme: ThemeName::Light,
+            root: Some(PathBuf::from("/tmp/x")),
+            ..Config::default()
+        };
+        let text = toml::to_string_pretty(&config).expect("serialize");
+        assert_eq!(parse_ok(&text), config);
+    }
+
+    #[test]
+    fn keymap_and_theme_names_round_trip() {
+        for keymap in [Keymap::Vim, Keymap::Modeless] {
+            assert_eq!(Keymap::parse(keymap.label()), Some(keymap));
+        }
+        for theme in ThemeName::all() {
+            assert_eq!(ThemeName::parse(theme.label()), Some(theme));
+        }
+        assert_eq!(Keymap::parse("nope"), None);
+        assert_eq!(ThemeName::parse("nope"), None);
+        // The spellings a user is likely to try.
+        assert_eq!(Keymap::parse("CUA"), Some(Keymap::Modeless));
+        assert_eq!(ThemeName::parse("Catppuccin"), Some(ThemeName::Default));
+    }
+
+    #[test]
+    fn the_keymap_flag_beats_everything() {
+        let resolved =
+            resolve_keymap(Some(Keymap::Modeless), Some("vim"), Keymap::Vim).expect("resolves");
+        assert_eq!(resolved, Keymap::Modeless);
+    }
+
+    #[test]
+    fn the_environment_beats_the_config_file() {
+        let resolved = resolve_keymap(None, Some("modeless"), Keymap::Vim).expect("resolves");
+        assert_eq!(resolved, Keymap::Modeless);
+    }
+
+    #[test]
+    fn the_config_file_is_used_when_nothing_else_says_otherwise() {
+        assert_eq!(
+            resolve_keymap(None, None, Keymap::Modeless).expect("resolves"),
+            Keymap::Modeless
+        );
+    }
+
+    #[test]
+    fn an_empty_environment_value_is_not_an_override() {
+        // An EMI_KEYMAP set to nothing is a shell that exported it empty; it
+        // should not shadow the config file.
+        assert_eq!(
+            resolve_keymap(None, Some(""), Keymap::Modeless).expect("resolves"),
+            Keymap::Modeless
+        );
+    }
+
+    #[test]
+    fn a_mistyped_environment_value_is_reported() {
+        let err = resolve_keymap(None, Some("modalless"), Keymap::Vim).expect_err("should reject");
+        assert!(err.contains("EMI_KEYMAP"), "{err}");
+        assert!(err.contains("modalless"), "{err}");
+    }
+}

@@ -10,4 +10,9 @@ readme = "README.md"
 comrak = { version = "0.56.0", default-features = false }
 crossterm = "0.29.0"
 ratatui = "0.29"
+serde = { version = "1.0.229", features = ["derive"] }
+toml = "1.1.8"
 unicode-width = "=0.2.0"
+
+[dev-dependencies]
+tempfile = "3.27.0"

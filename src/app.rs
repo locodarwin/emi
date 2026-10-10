@@ -19,6 +19,7 @@ use ratatui::backend::CrosstermBackend;
 use ratatui::layout::Rect;
 
 use crate::core::clipboard;
+use crate::core::config::{Config, Keymap};
 use crate::core::diag::{self, Diagnostic};
 use crate::core::edit::{self, Cursor, History};
 use crate::core::files::{self, Entry};
@@ -42,51 +43,19 @@ use crate::window::{Axis, Direction, Grow, Window};
 pub enum ArgsAction {
     Version,
     Usage,
-    Open { paths: Vec<PathBuf>, keymap: Keymap },
-}
-
-/// Which keymap the editor and reader respond to. Milestone 4 task 2 ships
-/// both; vim is the default. The config file that also carries this setting is
-/// milestone 5, so for now the flag and the environment variable are the whole
-/// story.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum Keymap {
-    #[default]
-    Vim,
-    /// Modeless: the CUA-style keys, arrows and a dedicated toggle.
-    Modeless,
-}
-
-impl Keymap {
-    fn parse(name: &str) -> Option<Keymap> {
-        match name.trim().to_ascii_lowercase().as_str() {
-            "vim" => Some(Keymap::Vim),
-            "modeless" | "cua" => Some(Keymap::Modeless),
-            _ => None,
-        }
-    }
-
-    pub fn label(self) -> &'static str {
-        match self {
-            Keymap::Vim => "vim",
-            Keymap::Modeless => "modeless",
-        }
-    }
-}
-
-/// The keymap when nothing overrides it: `EMI_KEYMAP` if it names one,
-/// otherwise vim.
-fn default_keymap() -> Keymap {
-    std::env::var("EMI_KEYMAP")
-        .ok()
-        .as_deref()
-        .and_then(Keymap::parse)
-        .unwrap_or_default()
+    /// `keymap` is `Some` only when `--keymap` was actually passed. `None`
+    /// means "not on the command line", which is what lets the environment
+    /// and the config file have their say; folding those in here would make
+    /// the precedence unobservable and untestable.
+    Open {
+        paths: Vec<PathBuf>,
+        keymap: Option<Keymap>,
+    },
 }
 
 pub fn resolve_args(args: &[String]) -> ArgsAction {
     let mut paths: Vec<PathBuf> = Vec::new();
-    let mut keymap = default_keymap();
+    let mut keymap: Option<Keymap> = None;
     let mut index = 0usize;
     while index < args.len() {
         let arg = &args[index];
@@ -95,14 +64,14 @@ pub fn resolve_args(args: &[String]) -> ArgsAction {
         }
         if let Some(value) = arg.strip_prefix("--keymap=") {
             match Keymap::parse(value) {
-                Some(parsed) => keymap = parsed,
+                Some(parsed) => keymap = Some(parsed),
                 None => return ArgsAction::Usage,
             }
         } else if arg == "--keymap" || arg == "-k" {
             // The value is the next argument, if there is one.
             match args.get(index + 1).and_then(|value| Keymap::parse(value)) {
                 Some(parsed) => {
-                    keymap = parsed;
+                    keymap = Some(parsed);
                     index += 1;
                 }
                 None => return ArgsAction::Usage,
@@ -464,6 +433,9 @@ pub struct View {
     /// The buffer's source lines, one display row each, for edit mode. Kept
     /// alongside the rendered layout so toggling does not re-render.
     pub source_layout: Layout,
+    /// Columns a tab is drawn across in the source view. Display only; the
+    /// buffer's characters and every cursor position are unaffected.
+    pub tab_width: usize,
     /// Editing mode of this view. `Normal` is the rendered reader.
     pub mode: Mode,
     /// The editing cursor: a 0-based line and char column in the source.
@@ -482,7 +454,7 @@ pub struct View {
 }
 
 impl View {
-    fn new(buffer: usize, doc: &RenderedDoc, width: usize) -> Self {
+    fn new(buffer: usize, doc: &RenderedDoc, source: &str, width: usize, tab_width: usize) -> Self {
         let width = width.max(1);
         Self {
             buffer,
@@ -492,7 +464,10 @@ impl View {
             frontmatter_collapsed: false,
             search: SearchState::default(),
             layout: Layout::build(doc, width, true, false),
-            source_layout: Layout::build(&edit::source_doc(""), width, false, false),
+            // Built from the buffer's own text, so a view never holds a
+            // source layout that disagrees with the file it shows.
+            source_layout: Layout::build(&edit::source_doc(source, tab_width), width, false, false),
+            tab_width,
             mode: Mode::Reading,
             cursor: Cursor::default(),
             goal_col: 0,
@@ -517,7 +492,12 @@ impl View {
         }
         self.layout_width = width;
         self.layout = Layout::build(doc, width, self.wrap, self.frontmatter_collapsed);
-        self.source_layout = Layout::build(&edit::source_doc(source), width, false, false);
+        self.source_layout = Layout::build(
+            &edit::source_doc(source, self.tab_width),
+            width,
+            false,
+            false,
+        );
     }
 
     /// Drop the cached layout so the next relayout rebuilds at the new width.
@@ -587,23 +567,29 @@ pub struct App {
     /// whole line rather than characterwise.
     pub clipboard_linewise: bool,
     /// Which keymap the session responds to.
-    pub keymap: Keymap,
+    /// The user's settings, loaded once at startup.
+    pub config: Config,
 }
 
 impl App {
     pub fn open(path: &Path) -> Result<Self, String> {
-        Self::open_with(path, default_keymap())
+        Self::open_with(path, Config::default())
     }
 
     /// Open `path` under an explicit keymap. The command line resolves the
     /// keymap before calling this; [`App::open`] takes the default.
-    pub fn open_with(path: &Path, keymap: Keymap) -> Result<Self, String> {
+    pub fn open_with(path: &Path, config: Config) -> Result<Self, String> {
         let buffer = Buffer::open(path)?;
-        let view = View::new(0, &buffer.doc, 80);
-        let root = std::fs::canonicalize(path)
-            .ok()
-            .and_then(|resolved| resolved.parent().map(Path::to_path_buf))
-            .unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
+        let view = View::new(0, &buffer.doc, &buffer.text, 80, config.tab_width);
+        // The config's root wins over the first file's directory; that is the
+        // point of having the setting.
+        let root = match &config.root {
+            Some(root) => std::fs::canonicalize(root).unwrap_or_else(|_| root.clone()),
+            None => std::fs::canonicalize(path)
+                .ok()
+                .and_then(|resolved| resolved.parent().map(Path::to_path_buf))
+                .unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."))),
+        };
         Ok(Self {
             buffers: vec![buffer],
             views: vec![view],
@@ -638,9 +624,15 @@ impl App {
             command_text: String::new(),
             clipboard: None,
             clipboard_linewise: false,
-            keymap,
+            config,
         })
         .map(|mut app| {
+            // `wrap` is the default for newly opened views; `z` still toggles
+            // any individual view afterwards.
+            if !app.config.wrap {
+                app.views[0].wrap = false;
+                app.views[0].invalidate_layout();
+            }
             app.rebuild_diagnostics();
             app
         })
@@ -649,15 +641,15 @@ impl App {
     /// Open several files from the command line. The first must open; a later
     /// file that fails to read is skipped rather than aborting the session.
     pub fn open_many(paths: &[PathBuf]) -> Result<Self, String> {
-        Self::open_many_with(paths, default_keymap())
+        Self::open_many_with(paths, Config::default())
     }
 
     /// Open several files under an explicit keymap.
-    pub fn open_many_with(paths: &[PathBuf], keymap: Keymap) -> Result<Self, String> {
+    pub fn open_many_with(paths: &[PathBuf], config: Config) -> Result<Self, String> {
         let Some(first) = paths.first() else {
             return Err("no file given".to_string());
         };
-        let mut app = Self::open_with(first, keymap)?;
+        let mut app = Self::open_with(first, config.clone())?;
         for path in paths.iter().skip(1) {
             let _ = app.open_path(path, 80);
         }
@@ -697,7 +689,18 @@ impl App {
         }
         let buffer_index = self.find_or_open_buffer(path)?;
         let view_index = self.views.len();
-        let view = View::new(buffer_index, &self.buffers[buffer_index].doc, width);
+        let tab_width = self.config.tab_width;
+        let mut view = View::new(
+            buffer_index,
+            &self.buffers[buffer_index].doc,
+            &self.buffers[buffer_index].text,
+            width,
+            tab_width,
+        );
+        // A view opened later gets the same wrap default as the first one.
+        if !self.config.wrap {
+            view.wrap = false;
+        }
         self.views.push(view);
         self.tree.retarget_leaf(self.active, view_index);
         self.active = view_index;
@@ -717,7 +720,18 @@ impl App {
         };
         let width = self.views[self.active].layout_width().max(1);
         let view_index = self.views.len();
-        let view = View::new(buffer_index, &self.buffers[buffer_index].doc, width);
+        let tab_width = self.config.tab_width;
+        let mut view = View::new(
+            buffer_index,
+            &self.buffers[buffer_index].doc,
+            &self.buffers[buffer_index].text,
+            width,
+            tab_width,
+        );
+        // A view opened later gets the same wrap default as the first one.
+        if !self.config.wrap {
+            view.wrap = false;
+        }
         self.views.push(view);
         self.tree.split(self.active, direction, view_index);
         self.active = view_index;
@@ -810,7 +824,18 @@ impl App {
         let buffer_index = self.views[active].buffer;
         let width = self.views[active].layout_width();
         let view_index = self.views.len();
-        let view = View::new(buffer_index, &self.buffers[buffer_index].doc, width);
+        let tab_width = self.config.tab_width;
+        let mut view = View::new(
+            buffer_index,
+            &self.buffers[buffer_index].doc,
+            &self.buffers[buffer_index].text,
+            width,
+            tab_width,
+        );
+        // A view opened later gets the same wrap default as the first one.
+        if !self.config.wrap {
+            view.wrap = false;
+        }
         self.views.push(view);
         self.tree.split(active, direction, view_index);
     }
@@ -1870,7 +1895,12 @@ impl App {
             .filter(|view| view.buffer == buffer_index)
         {
             let width = view.layout_width.max(1);
-            view.source_layout = Layout::build(&edit::source_doc(&source), width, false, false);
+            view.source_layout = Layout::build(
+                &edit::source_doc(&source, view.tab_width),
+                width,
+                false,
+                false,
+            );
             // The rendered layout is now stale; the next relayout rebuilds it
             // from the new document.
             view.invalidate_layout();
@@ -2044,14 +2074,20 @@ impl App {
     pub fn ensure_cursor_visible(&mut self, view_height: usize, width: usize) {
         let view_height = view_height.max(1);
         let width = width.max(1);
-        let view = self.active_view_mut();
+        let index = self.active;
+        let line = self.views[index].cursor.line;
+        // Borrow the buffer text before the view mutably, not after.
+        let line_text = edit::line_at(&self.buffers[self.views[index].buffer].text, line);
+        let view = &mut self.views[index];
         let row = view.cursor.line;
         if row < view.scroll {
             view.scroll = row;
         } else if row >= view.scroll.saturating_add(view_height) {
             view.scroll = row + 1 - view_height;
         }
-        let col = view.cursor.col;
+        // The caret is a character offset and cells are columns; a tab in
+        // front of it is worth more than one cell.
+        let col = edit::display_column(line_text, view.cursor.col, view.tab_width);
         if col < view.x_scroll {
             view.x_scroll = col;
         } else if col >= view.x_scroll.saturating_add(width) {
@@ -2456,7 +2492,12 @@ fn run_loop(
                 );
                 if editing {
                     let row = view.cursor.line.saturating_sub(view.scroll);
-                    let col = view.cursor.col.saturating_sub(view.x_scroll);
+                    // The cursor is a character offset but cells are columns,
+                    // so a line with tabs in front of it needs the two
+                    // translated before the caret can be placed.
+                    let line_text = edit::line_at(&buffer.text, view.cursor.line);
+                    let column = edit::display_column(line_text, view.cursor.col, view.tab_width);
+                    let col = column.saturating_sub(view.x_scroll);
                     if let Some((start, end)) = &selections[view_index] {
                         paint_selection(
                             theme,
@@ -2663,7 +2704,7 @@ fn dispatch(app: &mut App, key: KeyCode, modifiers: KeyModifiers, height: usize)
     // The editor owns every key while it is up: `/` types a slash rather than
     // opening search, and a pending confirm still wins over it.
     if app.is_editing() {
-        return match app.keymap {
+        return match app.config.keymap {
             Keymap::Vim => match app.active_view().mode {
                 Mode::Insert => dispatch_insert(app, key, modifiers),
                 Mode::Visual => dispatch_visual(app, key, modifiers),
@@ -2703,7 +2744,7 @@ fn dispatch(app: &mut App, key: KeyCode, modifiers: KeyModifiers, height: usize)
     // Normal mode over the rendered document. In the vim keymap the editing
     // keys are handled by the normal-mode dispatcher; in the modeless one they
     // mean the same thing as they did in the reader, plus the toggle.
-    if app.keymap == Keymap::Modeless {
+    if app.config.keymap == Keymap::Modeless {
         return dispatch_modeless(app, key, modifiers, height);
     }
     dispatch_reading_vim(app, key, modifiers, height)
@@ -3614,6 +3655,7 @@ mod tests {
     use super::Mode;
     use super::dispatch;
     use super::resolve_args;
+    use crate::core::config::Config;
     use crate::core::edit::Cursor;
     use crate::core::model::Role;
     use crossterm::event::{KeyCode, KeyModifiers};
@@ -3638,14 +3680,14 @@ mod tests {
             resolve_args(&["notes.md".into()]),
             ArgsAction::Open {
                 paths: vec!["notes.md".into()],
-                keymap: Keymap::Vim,
+                keymap: None,
             }
         );
         assert_eq!(
             resolve_args(&["a.md".into(), "b.md".into()]),
             ArgsAction::Open {
                 paths: vec!["a.md".into(), "b.md".into()],
-                keymap: Keymap::Vim,
+                keymap: None,
             }
         );
     }
@@ -3658,19 +3700,29 @@ mod tests {
             ArgsAction::Open { paths, keymap } => (paths, keymap),
             other => panic!("expected an open, got {other:?}"),
         };
-        assert_eq!(open(&["--keymap=modeless", "a.md"]).1, Keymap::Modeless);
-        assert_eq!(open(&["--keymap", "modeless", "a.md"]).1, Keymap::Modeless);
-        assert_eq!(open(&["-k", "modeless", "a.md"]).1, Keymap::Modeless);
-        assert_eq!(open(&["-k", "vim", "a.md"]).1, Keymap::Vim);
+        assert_eq!(
+            open(&["--keymap=modeless", "a.md"]).1,
+            Some(Keymap::Modeless)
+        );
+        assert_eq!(
+            open(&["--keymap", "modeless", "a.md"]).1,
+            Some(Keymap::Modeless)
+        );
+        assert_eq!(open(&["-k", "modeless", "a.md"]).1, Some(Keymap::Modeless));
+        assert_eq!(open(&["-k", "vim", "a.md"]).1, Some(Keymap::Vim));
         // The flag may sit after the paths.
-        assert_eq!(open(&["a.md", "--keymap=modeless"]).1, Keymap::Modeless);
+        assert_eq!(
+            open(&["a.md", "--keymap=modeless"]).1,
+            Some(Keymap::Modeless)
+        );
         // Paths survive either way.
         assert_eq!(
             open(&["--keymap=modeless", "a.md", "b.md"]).0,
             vec![PathBuf::from("a.md"), PathBuf::from("b.md")]
         );
-        // Vim is the default.
-        assert_eq!(open(&["a.md"]).1, Keymap::Vim);
+        // No flag means no flag, so the environment and the file still
+        // get their say.
+        assert_eq!(open(&["a.md"]).1, None);
     }
 
     #[test]
@@ -3719,9 +3771,16 @@ mod tests {
         }
     }
 
+    fn modeless_config() -> Config {
+        Config {
+            keymap: Keymap::Modeless,
+            ..Config::default()
+        }
+    }
+
     fn open_vim(tag: &str, body: &str) -> App {
         let path = temp_markdown(tag, body);
-        App::open_with(&path, Keymap::Vim).expect("open app")
+        App::open_with(&path, Config::default()).expect("open app")
     }
 
     #[test]
@@ -3849,8 +3908,8 @@ mod tests {
     #[test]
     fn the_modeless_keymap_types_and_navigates() {
         let path = temp_markdown("modeless", "abc\n");
-        let mut app = App::open_with(&path, Keymap::Modeless).expect("open");
-        assert_eq!(app.keymap, Keymap::Modeless);
+        let mut app = App::open_with(&path, modeless_config()).expect("open");
+        assert_eq!(app.config.keymap, Keymap::Modeless);
         // `e` drops into the editor and types.
         modeless_keys(&mut app, "e");
         assert!(app.is_editing());
@@ -3869,7 +3928,7 @@ mod tests {
         vim_keys(&mut vim, "Q");
 
         let path = temp_markdown("parity-modeless", "abc\n");
-        let mut modeless = App::open_with(&path, Keymap::Modeless).expect("open");
+        let mut modeless = App::open_with(&path, modeless_config()).expect("open");
         modeless_keys(&mut modeless, "eQ");
 
         assert_eq!(vim.active_buffer().text, modeless.active_buffer().text);
@@ -3989,8 +4048,8 @@ mod tests {
     fn the_history_is_per_buffer() {
         let first = temp_markdown("hist-a", "aaa\n");
         let second = temp_markdown("hist-b", "bbb\n");
-        let mut app =
-            App::open_many_with(&[first.clone(), second.clone()], Keymap::Vim).expect("open both");
+        let mut app = App::open_many_with(&[first.clone(), second.clone()], Config::default())
+            .expect("open both");
         app.set_mode(Mode::Normal);
         vim_keys(&mut app, "Ac");
         vim_keys(&mut app, "\u{1b}");
@@ -4149,7 +4208,7 @@ mod tests {
         let first = temp_markdown("q-a", "aaa\n");
         let second = temp_markdown("q-b", "bbb\n");
         let mut app =
-            App::open_many_with(&[first, second.clone()], Keymap::Vim).expect("open both");
+            App::open_many_with(&[first, second.clone()], Config::default()).expect("open both");
         app.set_mode(Mode::Normal);
         // Edit only the second file.
         app.select_view(1);
@@ -4385,6 +4444,83 @@ mod tests {
             .collect();
         assert_eq!(rendered, "☑ ");
         assert_eq!(app.active_buffer().doc.rows.len(), before);
+    }
+
+    #[test]
+    fn the_config_reaches_the_view_it_governs() {
+        let path = temp_markdown("cfg-tab", "a\n\tindented\n");
+        let config = Config {
+            tab_width: 8,
+            ..Config::default()
+        };
+        let mut app = App::open_with(&path, config).expect("open");
+        assert_eq!(app.active_view().tab_width, 8);
+        // The source layout is built with that width, so the tab is drawn
+        // across eight cells rather than one.
+        let row_text: String = app
+            .active_view()
+            .source_layout
+            .rows
+            .iter()
+            .skip(1)
+            .flat_map(|row| row.spans.iter())
+            .map(|span| span.text.as_str())
+            .collect();
+        assert_eq!(row_text, "        indented");
+        // The caret's display column accounts for it too.
+        app.set_mode(Mode::Insert);
+        app.move_cursor_vertical(1);
+        assert_eq!(app.active_view().cursor.col, 0);
+    }
+
+    #[test]
+    fn wrap_off_in_the_config_is_the_default_for_new_views() {
+        let path = temp_markdown("cfg-wrap", "# Title\n\nA long paragraph of prose.\n");
+        let config = Config {
+            wrap: false,
+            ..Config::default()
+        };
+        let mut app = App::open_with(&path, config).expect("open");
+        assert!(!app.active_view().wrap);
+        // A view opened later gets the same default.
+        let other = temp_markdown("cfg-wrap-2", "# Other\n");
+        app.open_path(&other, 80).expect("open another");
+        assert!(!app.active_view().wrap);
+        // And `z` still toggles this one view.
+        dispatch(&mut app, KeyCode::Char('z'), KeyModifiers::NONE, 20);
+        assert!(app.active_view().wrap);
+    }
+
+    #[test]
+    fn wrap_on_in_the_config_is_the_default_for_new_views() {
+        let path = temp_markdown("cfg-wrap-on", "# Title\n");
+        let app = App::open_with(&path, Config::default()).expect("open");
+        assert!(app.active_view().wrap);
+    }
+
+    #[test]
+    fn the_config_root_replaces_the_first_files_directory() {
+        let tree = temp_tree(&["a.md", "nested/b.md"]);
+        let notes = tree.join("nested/b.md");
+        let root = tree.clone();
+        let config = Config {
+            root: Some(root),
+            ..Config::default()
+        };
+        let app = App::open_with(&notes, config).expect("open");
+        // Without the setting the root would be the nested directory.
+        assert_eq!(app.root, std::fs::canonicalize(&tree).expect("canonical"));
+    }
+
+    #[test]
+    fn without_a_config_root_the_first_files_directory_is_used() {
+        let tree = temp_tree(&["a.md", "nested/b.md"]);
+        let notes = tree.join("nested/b.md");
+        let app = App::open_with(&notes, Config::default()).expect("open");
+        assert_eq!(
+            app.root,
+            std::fs::canonicalize(tree.join("nested")).expect("canonical")
+        );
     }
 
     #[test]
