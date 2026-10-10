@@ -218,4 +218,4 @@ confirmation that names the occurrence and file count.
 - Parser: **comrak, settled during Milestone 1.** comrak 0.56.0 with `default-features = false` (the default features drag in a CLI, syntect-onig — a C regex build — and bon; none needed). Its AST has source positions on every node plus alerts/callouts, wiki links and math nodes that later milestones use. ratatui pinned to the 0.29 series for its stable, classic API; the 0.30 rewrite (no_std core, Termina) is a future upgrade item.
 - Config format (TOML proposed), session file location, PDF export backend, and the v1 syntax-highlighting language set need human confirmation at the milestone that uses them.
 - Risk callout, flagged not buried: tabs and splits plus two keymaps is an ambitious first build; if the pair proves heavy, splits can follow tabs in a later milestone without changing the rest.
-- No remote yet; "push when green" applies the day a remote exists.
+- Remote: `git@github.com:locodarwin/emi.git` (HTTPS in use), **private**, created 2026-10-10 at the end of Milestone 3. `main` tracks `origin/main`; CI (`.github/workflows/test.yml`) runs make build + make test on push.
