@@ -43,6 +43,12 @@ pub enum Role {
     BrowserActive,
     /// The file browser's breadcrumb/title row.
     BrowserTitle,
+    /// A row in the document's link list.
+    LinkItem,
+    /// The selected row in the document's link list.
+    LinkActive,
+    /// The link list's title row.
+    LinkTitle,
 }
 
 /// One styled run of text in a rendered row.
@@ -99,6 +105,16 @@ pub struct HeadingEntry {
     pub row_index: usize,
 }
 
+/// A link found during parse: the visible text, its raw target (as written),
+/// and the 1-based source line it sits on. Covers CommonMark links,
+/// autolinks and `[[wikilinks]]`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LinkEntry {
+    pub text: String,
+    pub target: String,
+    pub source_line: usize,
+}
+
 /// The finished render: display rows, the heading index, the source lines
 /// (search and diagnostics match against these stored bytes), and whether a
 /// frontmatter block was detected.
@@ -106,6 +122,7 @@ pub struct HeadingEntry {
 pub struct RenderedDoc {
     pub rows: Vec<Row>,
     pub headings: Vec<HeadingEntry>,
+    pub links: Vec<LinkEntry>,
     pub total_source_lines: usize,
     pub source_lines: Vec<String>,
     pub has_frontmatter: bool,

@@ -83,6 +83,14 @@ impl Theme {
             Role::BrowserTitle => Style::default()
                 .fg(Color::Cyan)
                 .add_modifier(Modifier::BOLD),
+            Role::LinkItem => Style::default().fg(Color::LightBlue),
+            Role::LinkActive => Style::default()
+                .bg(Color::Blue)
+                .fg(Color::White)
+                .add_modifier(Modifier::BOLD),
+            Role::LinkTitle => Style::default()
+                .fg(Color::Cyan)
+                .add_modifier(Modifier::BOLD),
             Role::StatusLine => Style::default()
                 .fg(Color::White)
                 .bg(Color::Blue)

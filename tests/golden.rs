@@ -17,8 +17,8 @@ use emi::core::md::render;
 use emi::core::model::Role;
 use emi::core::stats;
 use emi::ui::{
-    Theme, paint, paint_browser, paint_diagnostics, paint_outline, paint_picker, paint_stats,
-    paint_status, paint_tabs,
+    Theme, paint, paint_browser, paint_diagnostics, paint_list_overlay, paint_outline,
+    paint_picker, paint_stats, paint_status, paint_tabs,
 };
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
@@ -96,6 +96,9 @@ fn role_code(role: Role) -> char {
         Role::BrowserFile => 'f',
         Role::BrowserActive => 'B',
         Role::BrowserTitle => 't',
+        Role::LinkItem => 'k',
+        Role::LinkActive => 'K',
+        Role::LinkTitle => 'T',
     }
 }
 
@@ -520,4 +523,30 @@ fn golden_file_browser() {
         );
     });
     emit("browser.open", w, h, 0, &screen, &attr);
+}
+
+#[test]
+fn golden_links_overlay() {
+    let theme = Theme;
+    let rows: Vec<(String, Role)> = vec![
+        ("docs  →  docs/a.md".to_string(), Role::LinkItem),
+        ("the note  →  Note Name".to_string(), Role::LinkItem),
+        ("↗  https://example.com".to_string(), Role::LinkItem),
+        ("missing  →  gone.md".to_string(), Role::LinkItem),
+    ];
+    let (w, h) = (48u16, 7u16);
+    let (screen, attr) = capture_with(w, h, |buf, roles| {
+        paint_list_overlay(
+            &theme,
+            Rect::new(0, 0, w, h),
+            "Links",
+            Role::LinkTitle,
+            &rows,
+            2,
+            Role::LinkActive,
+            buf,
+            Some(roles),
+        );
+    });
+    emit("links.open", w, h, 0, &screen, &attr);
 }

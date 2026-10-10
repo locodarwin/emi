@@ -11,7 +11,7 @@ use comrak::{Arena, Node, Options, parse_document};
 use unicode_width::UnicodeWidthStr;
 
 use crate::core::model::push_span;
-use crate::core::model::{HeadingEntry, RenderedDoc, Role, Row, Span};
+use crate::core::model::{HeadingEntry, LinkEntry, RenderedDoc, Role, Row, Span};
 
 /// Parse and render a markdown document.
 pub fn render(text: &str) -> RenderedDoc {
@@ -23,9 +23,13 @@ pub fn render(text: &str) -> RenderedDoc {
     render_blocks(root, &mut ctx, 0);
     ctx.trim_trailing_blanks();
 
+    let mut links = Vec::new();
+    collect_links(root, &mut links);
+
     RenderedDoc {
         rows: ctx.rows,
         headings: ctx.headings,
+        links,
         total_source_lines: count_source_lines(text),
         source_lines: source_lines(text),
         has_frontmatter: ctx.has_frontmatter,
@@ -33,8 +37,9 @@ pub fn render(text: &str) -> RenderedDoc {
 }
 
 /// comrak options for emi's reading dialect: CommonMark plus the GFM
-/// extensions we render (tables, task lists, strikethrough, autolinks) and a
-/// leading `---` YAML frontmatter block.
+/// extensions we render (tables, task lists, strikethrough, autolinks), a
+/// leading `---` YAML frontmatter block, and Obsidian-style `[[wikilinks]]`
+/// (`[[target|display]]`).
 fn options() -> Options<'static> {
     let mut options = Options::default();
     options.extension.strikethrough = true;
@@ -42,7 +47,31 @@ fn options() -> Options<'static> {
     options.extension.tasklist = true;
     options.extension.autolink = true;
     options.extension.front_matter_delimiter = Some("---".to_string());
+    options.extension.wikilinks_title_after_pipe = true;
     options
+}
+
+/// Walk the whole tree collecting links in document order. CommonMark links,
+/// autolinks and wikilinks all count; images are not followable so they are
+/// skipped.
+fn collect_links(node: Node, out: &mut Vec<LinkEntry>) {
+    let target = match &node.data().value {
+        NodeValue::Link(link) => Some(link.url.clone()),
+        NodeValue::WikiLink(wiki) => Some(wiki.url.clone()),
+        _ => None,
+    };
+    if let Some(target) = target
+        && !target.is_empty()
+    {
+        out.push(LinkEntry {
+            text: node.collect_text(),
+            target,
+            source_line: node.data().sourcepos.start.line,
+        });
+    }
+    for child in node.children() {
+        collect_links(child, out);
+    }
 }
 
 /// The stored bytes, one entry per source line. Search and diagnostics match
@@ -412,7 +441,7 @@ fn inline(node: Node, sink: &mut impl SpanSink, stack: &mut Vec<Role>) {
         NodeValue::Emph => stack.push(Role::Emphasis),
         NodeValue::Strong => stack.push(Role::Strong),
         NodeValue::Strikethrough => stack.push(Role::Strikethrough),
-        NodeValue::Link(_) => stack.push(Role::Link),
+        NodeValue::Link(_) | NodeValue::WikiLink(_) => stack.push(Role::Link),
         NodeValue::SoftBreak | NodeValue::LineBreak => {
             sink.break_row();
             return;
@@ -847,5 +876,37 @@ mod tests {
         let doc = render("alpha\nbeta\n");
         assert_eq!(doc.source_lines, vec!["alpha", "beta"]);
         assert_eq!(doc.total_source_lines, 2);
+    }
+
+    #[test]
+    fn collects_links_autolinks_and_wikilinks_in_order() {
+        let doc = render(
+            "See [docs](docs/a.md) and <https://example.com>.\n\nThen [[Note Name|the note]].\n",
+        );
+        let links: Vec<(String, String, usize)> = doc
+            .links
+            .iter()
+            .map(|l| (l.text.clone(), l.target.clone(), l.source_line))
+            .collect();
+        assert_eq!(
+            links,
+            vec![
+                ("docs".to_string(), "docs/a.md".to_string(), 1),
+                (
+                    "https://example.com".to_string(),
+                    "https://example.com".to_string(),
+                    1
+                ),
+                ("the note".to_string(), "Note Name".to_string(), 3),
+            ]
+        );
+    }
+
+    #[test]
+    fn wikilink_without_alias_uses_the_target_as_text() {
+        let doc = render("[[Just A Note]]\n");
+        assert_eq!(doc.links.len(), 1);
+        assert_eq!(doc.links[0].text, "Just A Note");
+        assert_eq!(doc.links[0].target, "Just A Note");
     }
 }

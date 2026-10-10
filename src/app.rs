@@ -21,13 +21,14 @@ use ratatui::layout::Rect;
 use crate::core::diag::{self, Diagnostic};
 use crate::core::files::{self, Entry};
 use crate::core::layout::Layout;
+use crate::core::links::{self, Resolution};
 use crate::core::md;
-use crate::core::model::{RenderedDoc, Role};
+use crate::core::model::{LinkEntry, RenderedDoc, Role};
 use crate::core::search::{self, SearchMatch};
 use crate::core::stats::{self, ReadingStats};
 use crate::ui::{
-    Theme, paint, paint_browser, paint_diagnostics, paint_outline, paint_picker, paint_prompt,
-    paint_stats, paint_status, paint_tabs,
+    Theme, paint, paint_browser, paint_diagnostics, paint_list_overlay, paint_outline,
+    paint_picker, paint_prompt, paint_stats, paint_status, paint_tabs,
 };
 use crate::window::{Axis, Direction, Grow, Window};
 
@@ -111,6 +112,23 @@ pub struct PickerState {
     /// Files matching `query`, best-first.
     pub results: Vec<PathBuf>,
     pub selection: usize,
+}
+
+/// Where a followed link should open.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SplitMode {
+    /// In the focused window; the previous file stays open as a tab.
+    SameView,
+    /// In a new pane split off the focused window.
+    Split(Direction),
+}
+
+/// A pending "create this missing file?" confirmation: the path to create and
+/// where to open it once created.
+#[derive(Debug, Clone)]
+pub struct PendingCreate {
+    pub path: PathBuf,
+    pub mode: SplitMode,
 }
 
 /// A file loaded into the workspace: its path, canonical identity, raw text,
@@ -211,6 +229,13 @@ pub struct App {
     pub root: PathBuf,
     pub browser: Option<FileBrowserState>,
     pub picker: Option<PickerState>,
+    /// The document link list overlay.
+    pub links_open: bool,
+    pub link_selection: usize,
+    /// A pending file-creation confirmation.
+    pub confirm_create: Option<PendingCreate>,
+    /// Transient feedback shown in the focused window until the next key.
+    pub status_message: Option<String>,
     pub outline_open: bool,
     pub outline_selection: usize,
     pub stats_open: bool,
@@ -236,6 +261,10 @@ impl App {
             root,
             browser: None,
             picker: None,
+            links_open: false,
+            link_selection: 0,
+            confirm_create: None,
+            status_message: None,
             outline_open: false,
             outline_selection: 0,
             stats_open: false,
@@ -287,26 +316,58 @@ impl App {
     /// Open `path` into the workspace and make it active in the focused
     /// window. If a view is already showing the file, focus that view instead
     /// of duplicating it. A brand-new file never splits the screen on its own;
-    /// windows come from explicit `Ctrl-W` splits.
+    /// windows come from explicit `Ctrl-W` splits or from following a link
+    /// into a split.
     pub fn open_path(&mut self, path: &Path, width: usize) -> Result<usize, String> {
-        let key = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
-        if let Some(view_index) = self
-            .views
-            .iter()
-            .position(|view| self.buffers[view.buffer].key == key)
-        {
+        if let Some(view_index) = self.view_showing(path) {
             self.select_view(view_index);
             return Ok(self.views[view_index].buffer);
         }
-        let buffer = Buffer::open(path)?;
-        let buffer_index = self.buffers.len();
-        self.buffers.push(buffer);
+        let buffer_index = self.find_or_open_buffer(path)?;
         let view_index = self.views.len();
         let view = View::new(buffer_index, &self.buffers[buffer_index].doc, width);
         self.views.push(view);
         self.tree.retarget_leaf(self.active, view_index);
         self.active = view_index;
         Ok(buffer_index)
+    }
+
+    /// Open `path` in a fresh pane split off the focused window, then focus
+    /// that pane. Used by "follow in a split"; the "same view" case is
+    /// [`App::open_path`].
+    fn open_path_split(&mut self, path: &Path, direction: Direction) {
+        if let Some(view_index) = self.view_showing(path) {
+            self.select_view(view_index);
+            return;
+        }
+        let Ok(buffer_index) = self.find_or_open_buffer(path) else {
+            return;
+        };
+        let width = self.views[self.active].layout_width().max(1);
+        let view_index = self.views.len();
+        let view = View::new(buffer_index, &self.buffers[buffer_index].doc, width);
+        self.views.push(view);
+        self.tree.split(self.active, direction, view_index);
+        self.active = view_index;
+    }
+
+    /// The view already showing `path`, if any.
+    fn view_showing(&self, path: &Path) -> Option<usize> {
+        let key = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+        self.views
+            .iter()
+            .position(|view| self.buffers[view.buffer].key == key)
+    }
+
+    /// The buffer for `path`, reading it in if it is not open yet.
+    fn find_or_open_buffer(&mut self, path: &Path) -> Result<usize, String> {
+        let key = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+        if let Some(buffer_index) = self.buffers.iter().position(|buffer| buffer.key == key) {
+            return Ok(buffer_index);
+        }
+        let buffer = Buffer::open(path)?;
+        self.buffers.push(buffer);
+        Ok(self.buffers.len() - 1)
     }
 
     /// Close the active view (and its window, if it has one). Returns `true`
@@ -751,6 +812,78 @@ impl App {
         self.picker = None;
         let _ = self.open_path(&path, width);
     }
+
+    // -- links --------------------------------------------------------------
+
+    /// The links of the focused view's document, in document order.
+    pub fn active_links(&self) -> &[LinkEntry] {
+        &self.buffers[self.views[self.active].buffer].doc.links
+    }
+
+    fn open_links(&mut self) {
+        self.links_open = true;
+        self.link_selection = 0;
+    }
+
+    fn link_move(&mut self, delta: i32) {
+        let len = self.active_links().len();
+        if len > 0 {
+            self.link_selection =
+                (self.link_selection as i32 + delta).rem_euclid(len as i32) as usize;
+        }
+    }
+
+    /// Follow the selected link: open a file (optionally in a split), copy an
+    /// external URL, or offer to create a missing target.
+    fn follow_link(&mut self, mode: SplitMode) {
+        let Some(link) = self.active_links().get(self.link_selection).cloned() else {
+            return;
+        };
+        let current = self.active_buffer().path.clone();
+        let root = self.root.clone();
+        self.links_open = false;
+        match links::resolve(&current, &root, &link.target) {
+            Resolution::External(url) => {
+                self.status_message = Some(format!("External link: {url}"));
+            }
+            Resolution::Anchor => {}
+            Resolution::Existing(path) => {
+                self.open_link(&path, mode);
+            }
+            Resolution::Missing(path) => {
+                self.confirm_create = Some(PendingCreate { path, mode });
+            }
+        }
+    }
+
+    fn open_link(&mut self, path: &Path, mode: SplitMode) {
+        match mode {
+            SplitMode::SameView => {
+                let width = self.views[self.active].layout_width();
+                let _ = self.open_path(path, width);
+            }
+            SplitMode::Split(direction) => self.open_path_split(path, direction),
+        }
+    }
+
+    /// Create the file awaiting confirmation and open it.
+    fn confirm_create_file(&mut self) {
+        let Some(pending) = self.confirm_create.take() else {
+            return;
+        };
+        if let Some(parent) = pending.path.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        match std::fs::write(&pending.path, "") {
+            Ok(()) => {
+                self.status_message = Some(format!("Created {}", file_name(&pending.path)));
+                self.open_link(&pending.path, pending.mode);
+            }
+            Err(error) => {
+                self.status_message = Some(format!("Could not create file: {error}"));
+            }
+        }
+    }
 }
 
 fn file_name(path: &Path) -> String {
@@ -871,6 +1004,29 @@ fn run_loop(
                     .collect()
             })
             .unwrap_or_default();
+        let link_rows: Vec<(String, Role)> = app
+            .active_links()
+            .iter()
+            .map(|link| {
+                let arrow = if links::is_external(&link.target) {
+                    "↗"
+                } else {
+                    "→"
+                };
+                let text = if link.text.is_empty() || link.text == link.target {
+                    format!("{arrow}  {}", link.target)
+                } else {
+                    format!("{}  {arrow}  {}", link.text, link.target)
+                };
+                (text, Role::LinkItem)
+            })
+            .collect();
+        let link_selection = app.link_selection;
+        let status_message = app.status_message.clone();
+        let confirm_text = app
+            .confirm_create
+            .as_ref()
+            .map(|pending| format!("Create \"{}\"? (y/n)", pending.path.display()));
 
         let views = &app.views;
         let buffers = &app.buffers;
@@ -970,6 +1126,18 @@ fn run_loop(
                     frame.buffer_mut(),
                     None,
                 );
+            } else if app.links_open {
+                paint_list_overlay(
+                    theme,
+                    active_area,
+                    "Links",
+                    Role::LinkTitle,
+                    &link_rows,
+                    link_selection,
+                    Role::LinkActive,
+                    frame.buffer_mut(),
+                    None,
+                );
             } else if app.diag_open {
                 paint_diagnostics(
                     theme,
@@ -988,11 +1156,32 @@ fn run_loop(
                     frame.buffer_mut(),
                     None,
                 );
+            } else if let Some(message) = &status_message {
+                let prompt_area = Rect::new(
+                    active_area.x,
+                    active_area.y + active_content_h.saturating_sub(1) as u16,
+                    active_area.width,
+                    1,
+                );
+                paint_prompt(theme, prompt_area, message, frame.buffer_mut(), None);
+            }
+
+            // A pending creation prompt sits over whatever else is shown.
+            if let Some(prompt) = &confirm_text {
+                let prompt_area = Rect::new(
+                    active_area.x,
+                    active_area.y + active_content_h.saturating_sub(1) as u16,
+                    active_area.width,
+                    1,
+                );
+                paint_prompt(theme, prompt_area, prompt, frame.buffer_mut(), None);
             }
         })?;
 
         match event::read()? {
             Event::Key(key) => {
+                // A transient message lasts until the next key.
+                app.status_message = None;
                 let quit = if app.want_window_cmd {
                     app.want_window_cmd = false;
                     dispatch_window(app, key)
@@ -1016,6 +1205,9 @@ fn run_loop(
 
 /// Route a key to the active mode. Returns `true` when the app should quit.
 fn dispatch(app: &mut App, key: KeyCode, modifiers: KeyModifiers, height: usize) -> bool {
+    if app.confirm_create.is_some() {
+        return dispatch_confirm(app, key);
+    }
     if app.active_view().search.open {
         return dispatch_search(app, key, modifiers);
     }
@@ -1024,6 +1216,9 @@ fn dispatch(app: &mut App, key: KeyCode, modifiers: KeyModifiers, height: usize)
     }
     if app.browser.is_some() {
         return dispatch_browser(app, key);
+    }
+    if app.links_open {
+        return dispatch_links(app, key);
     }
     if app.stats_open {
         return dispatch_stats(app, key);
@@ -1035,6 +1230,31 @@ fn dispatch(app: &mut App, key: KeyCode, modifiers: KeyModifiers, height: usize)
         return dispatch_outline(app, key);
     }
     dispatch_document(app, key, modifiers, height)
+}
+
+/// The file-creation confirmation: `y`/Enter creates, anything else cancels.
+fn dispatch_confirm(app: &mut App, key: KeyCode) -> bool {
+    match key {
+        KeyCode::Char('y') | KeyCode::Char('Y') | KeyCode::Enter => app.confirm_create_file(),
+        KeyCode::Esc | KeyCode::Char('n') | KeyCode::Char('N') | KeyCode::Char('q') => {
+            app.confirm_create = None;
+        }
+        _ => {}
+    }
+    false
+}
+
+fn dispatch_links(app: &mut App, key: KeyCode) -> bool {
+    match key {
+        KeyCode::Char('j') | KeyCode::Down => app.link_move(1),
+        KeyCode::Char('k') | KeyCode::Up => app.link_move(-1),
+        KeyCode::Enter => app.follow_link(SplitMode::SameView),
+        KeyCode::Char('v') => app.follow_link(SplitMode::Split(Direction::SideBySide)),
+        KeyCode::Char('s') => app.follow_link(SplitMode::Split(Direction::Stacked)),
+        KeyCode::Esc | KeyCode::Char('q') => app.links_open = false,
+        _ => {}
+    }
+    false
 }
 
 fn dispatch_picker(app: &mut App, key: KeyCode, modifiers: KeyModifiers) -> bool {
@@ -1181,6 +1401,7 @@ fn dispatch_document(app: &mut App, key: KeyCode, modifiers: KeyModifiers, heigh
         }
         KeyCode::Char('S') => app.open_stats(),
         KeyCode::Char('D') => app.open_diagnostics(),
+        KeyCode::Char('L') => app.open_links(),
         KeyCode::Tab => app.next_view(),
         KeyCode::BackTab => app.prev_view(),
         KeyCode::Char(digit @ '1'..='9') => {
@@ -1473,6 +1694,93 @@ mod tests {
             app.browser.as_ref().unwrap().selection,
             0,
             "the directory we came from stays selected"
+        );
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn links_overlay_lists_and_wraps() {
+        let root = temp_tree(&["a.md", "b.md"]);
+        std::fs::write(root.join("a.md"), "# A\n\nSee [b](b.md) and [[b]].\n").expect("write");
+        let mut app = App::open(&root.join("a.md")).expect("open a");
+        assert_eq!(app.active_links().len(), 2);
+        app.open_links();
+        assert!(app.links_open);
+        assert_eq!(app.link_selection, 0);
+        app.link_move(1);
+        assert_eq!(app.link_selection, 1);
+        app.link_move(1);
+        assert_eq!(app.link_selection, 0, "wraps around");
+        app.link_move(-1);
+        assert_eq!(app.link_selection, 1);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn following_a_link_opens_the_file_in_the_focused_window() {
+        let root = temp_tree(&["a.md", "b.md"]);
+        std::fs::write(root.join("a.md"), "# A\n\nSee [b](b.md).\n").expect("write");
+        let mut app = App::open(&root.join("a.md")).expect("open a");
+        app.open_links();
+        app.follow_link(super::SplitMode::SameView);
+        assert!(!app.links_open, "following closes the overlay");
+        assert_eq!(app.buffers.len(), 2);
+        assert!(app.active_buffer().path.ends_with("b.md"));
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn following_a_link_into_a_split_adds_and_focuses_a_pane() {
+        let root = temp_tree(&["a.md", "b.md"]);
+        std::fs::write(root.join("a.md"), "# A\n\nSee [b](b.md).\n").expect("write");
+        let mut app = App::open(&root.join("a.md")).expect("open a");
+        app.follow_link(super::SplitMode::Split(
+            crate::window::Direction::SideBySide,
+        ));
+        assert_eq!(app.views.len(), 2);
+        let mut leaves = Vec::new();
+        app.tree.leaves(&mut leaves);
+        assert_eq!(leaves.len(), 2);
+        assert!(app.active_buffer().path.ends_with("b.md"));
+        assert_eq!(app.active, 1, "focus moves to the new pane");
+        assert!(!app.links_open);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn a_missing_link_offers_to_create_and_creating_opens_it() {
+        let root = temp_tree(&["a.md"]);
+        std::fs::write(root.join("a.md"), "# A\n\nSee [[Brand New]].\n").expect("write");
+        let mut app = App::open(&root.join("a.md")).expect("open a");
+        app.open_links();
+        app.follow_link(super::SplitMode::SameView);
+        let pending = app.confirm_create.as_ref().expect("asks to create");
+        assert!(pending.path.ends_with("Brand New.md"));
+        assert!(!pending.path.exists(), "not created until confirmed");
+
+        app.confirm_create_file();
+        assert!(app.confirm_create.is_none());
+        assert!(root.join("Brand New.md").exists(), "file was created");
+        assert!(app.active_buffer().path.ends_with("Brand New.md"));
+        assert!(
+            app.status_message
+                .as_deref()
+                .is_some_and(|m| m.contains("Created"))
+        );
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn an_external_link_is_reported_not_opened() {
+        let root = temp_tree(&["a.md"]);
+        std::fs::write(root.join("a.md"), "See <https://example.com>.\n").expect("write");
+        let mut app = App::open(&root.join("a.md")).expect("open a");
+        app.follow_link(super::SplitMode::SameView);
+        assert_eq!(app.views.len(), 1, "external links open nothing");
+        assert!(
+            app.status_message
+                .as_deref()
+                .is_some_and(|m| m.contains("example.com"))
         );
         let _ = std::fs::remove_dir_all(root);
     }
