@@ -62,6 +62,11 @@ impl Theme {
                 .fg(Color::White)
                 .add_modifier(Modifier::BOLD),
             Role::Diagnostic => Style::default().fg(Color::LightRed),
+            Role::Tab => Style::default().fg(Color::Gray),
+            Role::TabActive => Style::default()
+                .bg(Color::Blue)
+                .fg(Color::White)
+                .add_modifier(Modifier::BOLD),
             Role::StatusLine => Style::default()
                 .fg(Color::White)
                 .bg(Color::Blue)
@@ -201,6 +206,66 @@ fn find_match_ranges(text: &str, query: &str) -> Vec<(usize, usize)> {
         }
     }
     out
+}
+
+/// Paint the top tab bar: one label per open view, the active one highlighted.
+/// A middle dot separates tabs; the bar is clipped at the right edge.
+pub fn paint_tabs(
+    theme: &Theme,
+    area: Rect,
+    names: &[String],
+    active: usize,
+    buf: &mut Buffer,
+    mut roles: Option<&mut Vec<Vec<Role>>>,
+) {
+    if area.width == 0 || area.height == 0 {
+        return;
+    }
+    let width = area.width as usize;
+    let bar_style = theme.style(Role::Tab);
+    for x in 0..width {
+        buf[(area.x + x as u16, area.y)].set_style(bar_style);
+    }
+    mark_row(
+        &mut roles,
+        area.y as usize,
+        area.x as usize,
+        width,
+        Role::Tab,
+    );
+
+    let mut x = 0usize;
+    for (i, name) in names.iter().enumerate() {
+        if x >= width {
+            break;
+        }
+        let is_active = i == active;
+        let role = if is_active {
+            Role::TabActive
+        } else {
+            Role::Tab
+        };
+        let style = theme.style(role);
+        let label = format!(" {name} ");
+        let label_len = label.chars().count();
+        let take = label_len.min(width - x);
+        let clipped: String = label.chars().take(take).collect();
+        buf.set_stringn(area.x + x as u16, area.y, &clipped, take, style);
+        mark_row(&mut roles, area.y as usize, area.x as usize + x, take, role);
+        x += take;
+        // Separator between tabs.
+        if x < width && i + 1 < names.len() {
+            buf.set_stringn(area.x + x as u16, area.y, "│", 1, bar_style);
+            mark_row(
+                &mut roles,
+                area.y as usize,
+                area.x as usize + x,
+                1,
+                Role::Tab,
+            );
+            x += 1;
+        }
+    }
 }
 
 /// Paint the status line: file name, source line, page percent, scroll and

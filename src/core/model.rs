@@ -27,6 +27,10 @@ pub enum Role {
     OutlineItem,
     OutlineActive,
     Diagnostic,
+    /// A tab in the top tab bar.
+    Tab,
+    /// The active tab in the top tab bar.
+    TabActive,
 }
 
 /// One styled run of text in a rendered row.

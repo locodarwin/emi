@@ -16,7 +16,7 @@ use emi::core::layout::Layout;
 use emi::core::md::render;
 use emi::core::model::Role;
 use emi::core::stats;
-use emi::ui::{Theme, paint, paint_diagnostics, paint_outline, paint_stats};
+use emi::ui::{Theme, paint, paint_diagnostics, paint_outline, paint_stats, paint_tabs};
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
 use ratatui::buffer::Buffer;
@@ -85,6 +85,8 @@ fn role_code(role: Role) -> char {
         Role::OutlineActive => 'O',
         Role::Diagnostic => 'd',
         Role::StatusLine => 'S',
+        Role::Tab => 'a',
+        Role::TabActive => 'A',
     }
 }
 
@@ -381,4 +383,20 @@ fn golden_diagnostics_overlay() {
         );
     });
     emit("diag.overlay", w, h, 0, &screen, &attr);
+}
+
+#[test]
+fn golden_tab_bar() {
+    let theme = Theme;
+    let names = vec![
+        "emi.md".to_string(),
+        "README.md".to_string(),
+        "long-name-notes.md".to_string(),
+    ];
+    for &(w, h) in &[(80u16, 3u16), (24u16, 3u16)] {
+        let (screen, attr) = capture_with(w, h, |buf, roles| {
+            paint_tabs(&theme, Rect::new(0, 0, w, 1), &names, 1, buf, Some(roles));
+        });
+        emit("tabbar.multi", w, h, 0, &screen, &attr);
+    }
 }
