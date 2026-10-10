@@ -19,8 +19,8 @@ use emi::core::model::Role;
 use emi::core::stats;
 use emi::ui::{
     EditStatus, Theme, paint, paint_browser, paint_cursor, paint_diagnostics, paint_list_overlay,
-    paint_outline, paint_picker, paint_selection, paint_stats, paint_status, paint_status_edit,
-    paint_tabs,
+    paint_outline, paint_picker, paint_prompt, paint_selection, paint_stats, paint_status,
+    paint_status_edit, paint_tabs,
 };
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
@@ -720,6 +720,61 @@ fn golden_editor_visual_selection_with_pan() {
 }
 
 #[test]
+fn golden_reader_status_shows_the_modified_marker() {
+    // Leaving the editor with unsaved edits must still say so: the marker is
+    // on the reader's status line too, not only the editor's.
+    let md = "# Title\n\nA paragraph.\n";
+    let doc = render(md);
+    let theme = Theme;
+    for &(w, h) in &[(80u16, 12u16), (40, 8)] {
+        let layout = Layout::build(&doc, w as usize, true, false);
+        let content_h = h.saturating_sub(1);
+        let content = Rect::new(0, 0, w, content_h);
+        let (screen, attr) = capture_with(w, h, |buf, roles| {
+            paint(&layout, &theme, content, 0, 0, None, buf, Some(roles));
+            paint_status(
+                Path::new("notes.md"),
+                &layout,
+                0,
+                0,
+                true,
+                true,
+                true,
+                &theme,
+                Rect::new(0, content_h, w, 1),
+                buf,
+            );
+        });
+        emit("read.modified", w, h, 0, &screen, &attr);
+    }
+}
+
+#[test]
+fn golden_command_line_and_quit_prompt() {
+    let md = "# Title\n\nBody.\n";
+    let doc = render(md);
+    let theme = Theme;
+    let w = 60u16;
+    let h = 10u16;
+    let layout = Layout::build(&doc, w as usize, true, false);
+    let content_h = h.saturating_sub(1);
+    let content = Rect::new(0, 0, w, content_h);
+    let prompt_area = Rect::new(0, content_h.saturating_sub(1), w, 1);
+
+    let draw = |text: &str, buf: &mut Buffer, roles: &mut Vec<Vec<Role>>| {
+        paint(&layout, &theme, content, 0, 0, None, buf, Some(roles));
+        paint_prompt(&theme, prompt_area, text, buf, Some(roles));
+    };
+
+    let (screen, attr) = capture_with(w, h, |buf, roles| draw(":wq", buf, roles));
+    emit("cmdline", w, h, 0, &screen, &attr);
+
+    let quit = "notes.md unsaved: save all and quit (w), quit anyway (q), cancel (esc)?";
+    let (screen, attr) = capture_with(w, h, |buf, roles| draw(quit, buf, roles));
+    emit("quitprompt", w, h, 0, &screen, &attr);
+}
+
+#[test]
 fn golden_split_windows() {
     let theme = Theme;
     let headings_doc = render(&read_fixture("headings"));
@@ -752,6 +807,7 @@ fn golden_split_windows() {
             0,
             true,
             false,
+            false,
             &theme,
             Rect::new(0, 11, 80, 1),
             buf,
@@ -772,6 +828,7 @@ fn golden_split_windows() {
             0,
             0,
             true,
+            false,
             true,
             &theme,
             Rect::new(0, 23, 80, 1),

@@ -256,6 +256,48 @@ pub struct PendingCreate {
     pub mode: SplitMode,
 }
 
+/// The commands reachable from the `:` prefix.
+///
+/// The roadmap puts the full command palette and command line in milestone 5,
+/// but `:w` has to exist now: the save model is part of the write path, and
+/// making users learn a Ctrl chord for the one command the save model is named
+/// after would be a poor trade. Keeping it as an enum rather than a string
+/// means the parser milestone 5 grows is a lookup, not a rewrite.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Command {
+    /// Write the focused buffer.
+    Write,
+    /// Write every modified buffer.
+    WriteAll,
+    /// Leave emi, prompting if anything is unsaved.
+    Quit,
+    /// Leave without writing anything.
+    QuitForce,
+}
+
+impl Command {
+    /// The name as typed after the `:`.
+    pub fn name(self) -> &'static str {
+        match self {
+            Command::Write => "w",
+            Command::WriteAll => "wall",
+            Command::Quit => "q",
+            Command::QuitForce => "q!",
+        }
+    }
+
+    /// Resolve the text typed after `:`.
+    pub fn parse(text: &str) -> Option<Command> {
+        match text.trim() {
+            "w" => Some(Command::Write),
+            "wall" | "wa" => Some(Command::WriteAll),
+            "q" => Some(Command::Quit),
+            "q!" => Some(Command::QuitForce),
+            _ => None,
+        }
+    }
+}
+
 /// A key sequence in progress in the vim keymap: an optional repeat count, an
 /// optional pending operator, and an optional pending prefix (`g` of `gg`).
 #[derive(Debug, Clone, Copy, Default)]
@@ -491,6 +533,12 @@ pub struct App {
     pub link_selection: usize,
     /// A pending file-creation confirmation.
     pub confirm_create: Option<PendingCreate>,
+    /// A pending quit confirmation: the buffers with unsaved edits are named
+    /// in `quit_names`, and `quit_save_all` records whether the answer was
+    /// "write and leave" rather than "leave anyway".
+    pub confirm_quit: bool,
+    pub quit_names: Vec<String>,
+    pub quit_save_all: bool,
     /// Transient feedback shown in the focused window until the next key.
     pub status_message: Option<String>,
     pub outline_open: bool,
@@ -499,6 +547,10 @@ pub struct App {
     pub stats: ReadingStats,
     pub diag_open: bool,
     pub diag_selection: usize,
+    /// A command awaiting its argument line, typed after `:`.
+    pub command: Option<Command>,
+    /// The text typed after the `:` prefix.
+    pub command_text: String,
     /// Which keymap the session responds to.
     pub keymap: Keymap,
 }
@@ -533,6 +585,9 @@ impl App {
             link_selection: 0,
             confirm_create: None,
             status_message: None,
+            confirm_quit: false,
+            quit_names: Vec::new(),
+            quit_save_all: false,
             outline_open: false,
             outline_selection: 0,
             stats_open: false,
@@ -544,6 +599,8 @@ impl App {
             },
             diag_open: false,
             diag_selection: 0,
+            command: None,
+            command_text: String::new(),
             keymap,
         })
         .map(|mut app| {
@@ -1528,6 +1585,55 @@ impl App {
         self.set_mode(next);
     }
 
+    // -- the save model ---------------------------------------------------------
+
+    /// Write the focused buffer to its file.
+    ///
+    /// The save is explicit: nothing here runs because an edit happened. The
+    /// buffer's `saved` text is updated to what was written, which is what
+    /// clears the modified marker, and the history is left alone so an undo
+    /// after a save still walks the same steps.
+    pub fn save_active(&mut self) -> bool {
+        let buffer_index = self.active_view().buffer;
+        self.save_buffer(buffer_index)
+    }
+
+    /// Write `buffer_index` to its file.
+    pub fn save_buffer(&mut self, buffer_index: usize) -> bool {
+        let text = self.buffers[buffer_index].text.clone();
+        let path = self.buffers[buffer_index].path.clone();
+        if let Err(err) = std::fs::write(&path, &text) {
+            self.status_message = Some(format!("cannot write {}: {err}", path.display()));
+            return false;
+        }
+        self.buffers[buffer_index].saved = text;
+        self.buffers[buffer_index].sync_modified();
+        self.status_message = Some(format!("wrote {}", file_name(&path)));
+        true
+    }
+
+    /// Write every buffer that holds unsaved edits. Used by the quit path,
+    /// where losing a session's work is the worst outcome available.
+    pub fn save_all_modified(&mut self) -> bool {
+        let targets: Vec<usize> = self
+            .buffers
+            .iter()
+            .enumerate()
+            .filter(|(_, buffer)| buffer.modified)
+            .map(|(index, _)| index)
+            .collect();
+        let mut all_ok = true;
+        for index in targets {
+            all_ok &= self.save_buffer(index);
+        }
+        all_ok
+    }
+
+    /// Whether any buffer in the workspace holds unsaved edits.
+    pub fn any_modified(&self) -> bool {
+        self.buffers.iter().any(|buffer| buffer.modified)
+    }
+
     /// Whether the focused view is showing the source editor rather than the
     /// rendered document.
     pub fn is_editing(&self) -> bool {
@@ -2085,6 +2191,14 @@ fn run_loop(
             .as_ref()
             .map(|pending| format!("Create \"{}\"? (y/n)", pending.path.display()))
             .or_else(|| {
+                app.confirm_quit.then(|| {
+                    format!(
+                        "{} unsaved: save all and quit (w), quit anyway (q), cancel (esc)?",
+                        app.quit_names.join(", ")
+                    )
+                })
+            })
+            .or_else(|| {
                 app.confirm_replace.then(|| {
                     format!(
                         "Replace {} occurrence(s) in {} file(s)? (y/n)",
@@ -2180,6 +2294,7 @@ fn run_loop(
                         view.scroll,
                         view.x_scroll,
                         view.wrap,
+                        buffer.modified,
                         view_index == active,
                         theme,
                         status_area,
@@ -2293,7 +2408,18 @@ fn run_loop(
                 paint_prompt(theme, prompt_area, message, frame.buffer_mut(), None);
             }
 
-            // A pending creation prompt sits over whatever else is shown.
+            // A pending `:` line, then a creation or quit prompt over whatever else
+            // is shown.
+            if app.command.is_some() {
+                let prompt_area = Rect::new(
+                    active_area.x,
+                    active_area.y + active_content_h.saturating_sub(1) as u16,
+                    active_area.width,
+                    1,
+                );
+                let shown = format!(":{}", app.command_text);
+                paint_prompt(theme, prompt_area, &shown, frame.buffer_mut(), None);
+            }
             if let Some(prompt) = &confirm_text {
                 let prompt_area = Rect::new(
                     active_area.x,
@@ -2332,8 +2458,12 @@ fn run_loop(
 
 /// Route a key to the active mode. Returns `true` when the app should quit.
 fn dispatch(app: &mut App, key: KeyCode, modifiers: KeyModifiers, height: usize) -> bool {
-    if app.confirm_create.is_some() || app.confirm_replace {
+    if app.confirm_create.is_some() || app.confirm_replace || app.confirm_quit {
         return dispatch_confirm(app, key);
+    }
+    // A pending `:` line owns the keyboard until it resolves or is cancelled.
+    if app.command.is_some() {
+        return dispatch_command(app, key, modifiers);
     }
     // The editor owns every key while it is up: `/` types a slash rather than
     // opening search, and a pending confirm still wins over it.
@@ -2402,6 +2532,7 @@ fn dispatch_reading_vim(
     {
         match ch {
             'i' => app.set_mode(Mode::Insert),
+            ':' => app.command = Some(Command::Write),
             'a' => {
                 app.move_cursor_right();
                 app.set_mode(Mode::Insert);
@@ -2419,7 +2550,7 @@ fn dispatch_reading_vim(
             'V' => app.start_visual(true),
             _ => {}
         }
-        if matches!(ch, 'i' | 'a' | 'I' | 'A' | 'O' | 'v' | 'V') {
+        if matches!(ch, 'i' | 'a' | 'I' | 'A' | 'O' | 'v' | 'V' | ':') {
             return false;
         }
     }
@@ -2516,8 +2647,15 @@ fn dispatch_normal_vim(
     height: usize,
 ) -> bool {
     if modifiers.contains(KeyModifiers::CONTROL) {
-        if key == KeyCode::Char('r') {
-            app.redo();
+        match key {
+            KeyCode::Char('r') => {
+                app.redo();
+            }
+            // Ctrl-S is the explicit save, in both keymaps.
+            KeyCode::Char('s') => {
+                app.save_active();
+            }
+            _ => {}
         }
         return false;
     }
@@ -2573,6 +2711,10 @@ fn dispatch_normal_vim(
         'u' => {
             app.clear_pending();
             app.undo();
+        }
+        ':' => {
+            app.clear_pending();
+            app.command = Some(Command::Write);
         }
         'x' => {
             let count = pending.count();
@@ -2755,6 +2897,11 @@ fn dispatch_modeless(app: &mut App, key: KeyCode, modifiers: KeyModifiers, heigh
             app.set_mode(Mode::Insert);
             return false;
         }
+        // The command line is reachable from the reader under either keymap.
+        KeyCode::Char(':') => {
+            app.command = Some(Command::Write);
+            return false;
+        }
         _ => {}
     }
     dispatch_document(app, key, modifiers, height)
@@ -2798,9 +2945,87 @@ fn dispatch_modeless_edit(app: &mut App, key: KeyCode, modifiers: KeyModifiers) 
     false
 }
 
-/// The file-creation and replace-all confirmation: `y`/Enter applies,
-/// anything else cancels.
+/// Ask to leave, naming the buffers that still hold edits. Returns the quit
+/// flag the event loop wants: true to leave now, false to carry on.
+fn request_quit(app: &mut App) -> bool {
+    if !app.any_modified() {
+        return true;
+    }
+    app.quit_names = app
+        .buffers
+        .iter()
+        .filter(|buffer| buffer.modified)
+        .map(|buffer| file_name(&buffer.path))
+        .collect();
+    app.quit_save_all = false;
+    app.confirm_quit = true;
+    false
+}
+
+/// Collect and run a `:` command line.
+///
+/// Returns `true` when the app should quit, so `:q` and `:q!` flow through the
+/// same path as the reader's quit key.
+fn dispatch_command(app: &mut App, key: KeyCode, modifiers: KeyModifiers) -> bool {
+    match key {
+        KeyCode::Esc => {
+            app.command = None;
+            app.command_text.clear();
+        }
+        KeyCode::Enter => {
+            // Parse what was typed, not which command the `:` opened with:
+            // the stored enum is only a marker that a line is open, and
+            // running that instead would make `:z` silently save.
+            let text = std::mem::take(&mut app.command_text);
+            app.command = None;
+            match Command::parse(&text) {
+                Some(Command::Write) => {
+                    app.save_active();
+                }
+                Some(Command::WriteAll) => {
+                    app.save_all_modified();
+                }
+                Some(Command::Quit) => return request_quit(app),
+                Some(Command::QuitForce) => return true,
+                None => {
+                    app.status_message = Some("not a command".to_string());
+                }
+            }
+        }
+        KeyCode::Backspace => {
+            app.command_text.pop();
+        }
+        KeyCode::Char(ch) if !modifiers.contains(KeyModifiers::CONTROL) => {
+            app.command_text.push(ch);
+        }
+        _ => {}
+    }
+    false
+}
+
+/// The file-creation, replace-all and quit confirmations.
 fn dispatch_confirm(app: &mut App, key: KeyCode) -> bool {
+    if app.confirm_quit {
+        return match key {
+            // Write every unsaved buffer and leave.
+            KeyCode::Char('w') | KeyCode::Char('W') => {
+                app.confirm_quit = false;
+                let ok = app.save_all_modified();
+                if ok {
+                    return true;
+                }
+                // A failed write must not look like a successful quit.
+                app.status_message = Some("quit cancelled: write failed".to_string());
+                false
+            }
+            // Leave with the edits still only in memory.
+            KeyCode::Char('q') | KeyCode::Char('Q') => true,
+            _ => {
+                app.confirm_quit = false;
+                false
+            }
+        };
+    }
     match key {
         KeyCode::Char('y') | KeyCode::Char('Y') | KeyCode::Enter => {
             if app.confirm_replace {
@@ -3000,7 +3225,7 @@ fn dispatch_document(app: &mut App, key: KeyCode, modifiers: KeyModifiers, heigh
         return false;
     }
     match key {
-        KeyCode::Char('q') | KeyCode::Esc => return true,
+        KeyCode::Char('q') | KeyCode::Esc => return request_quit(app),
         KeyCode::Char('j') | KeyCode::Down => app.scroll_down(),
         KeyCode::Char('k') | KeyCode::Up => app.scroll_up(),
         KeyCode::PageDown => app.scroll_down_by(height),
@@ -3098,6 +3323,7 @@ fn dispatch_window(app: &mut App, key: crossterm::event::KeyEvent) -> bool {
 mod tests {
     use super::App;
     use super::ArgsAction;
+    use super::Command;
     use super::Keymap;
     use super::Mode;
     use super::dispatch;
@@ -3487,6 +3713,166 @@ mod tests {
         assert!(app.buffers[0].history.is_empty());
         vim_keys(&mut app, "u");
         assert_eq!(app.active_buffer().text, "bbb\n");
+    }
+
+    #[test]
+    fn the_command_line_parses_the_names_it_documents() {
+        assert_eq!(Command::parse("w"), Some(Command::Write));
+        assert_eq!(Command::parse(" wall "), Some(Command::WriteAll));
+        assert_eq!(Command::parse("q"), Some(Command::Quit));
+        assert_eq!(Command::parse("q!"), Some(Command::QuitForce));
+        assert_eq!(Command::parse(""), None);
+        assert_eq!(Command::parse("nonsense"), None);
+        // Each command round-trips through the name it is typed as.
+        for command in [
+            Command::Write,
+            Command::WriteAll,
+            Command::Quit,
+            Command::QuitForce,
+        ] {
+            assert_eq!(Command::parse(command.name()), Some(command));
+        }
+    }
+
+    #[test]
+    fn saving_writes_the_buffer_and_clears_the_marker() {
+        let (mut app, path) = open_one("save", "before\n");
+        app.set_mode(Mode::Insert);
+        app.insert_char('X');
+        assert!(app.active_buffer().modified);
+        app.save_active();
+        assert!(!app.active_buffer().modified);
+        assert_eq!(std::fs::read_to_string(&path).expect("reread"), "Xbefore\n");
+    }
+
+    #[test]
+    fn a_failed_write_keeps_the_buffer_dirty() {
+        let mut app = open_vim("save-fail", "text\n");
+        // Point the buffer at a path that cannot be written.
+        app.buffers[0].path = std::env::temp_dir().join("emi-no-such-dir/x.md");
+        app.set_mode(Mode::Insert);
+        app.insert_char('Z');
+        assert!(!app.save_active());
+        // The edit is still there and still unsaved.
+        assert_eq!(app.active_buffer().text, "Ztext\n");
+        assert!(app.active_buffer().modified);
+    }
+
+    #[test]
+    fn the_command_line_saves_and_quits() {
+        let mut app = open_vim("cmd-w", "hello\n");
+        app.set_mode(Mode::Normal);
+        let quit = dispatch(&mut app, KeyCode::Char(':'), KeyModifiers::NONE, 20);
+        assert!(!quit);
+        dispatch(&mut app, KeyCode::Char('w'), KeyModifiers::NONE, 20);
+        dispatch(&mut app, KeyCode::Enter, KeyModifiers::NONE, 20);
+        assert!(!app.active_buffer().modified);
+    }
+
+    #[test]
+    fn an_unknown_command_is_reported_not_run() {
+        let mut app = open_vim("cmd-bad", "hello\n");
+        dispatch(&mut app, KeyCode::Char(':'), KeyModifiers::NONE, 20);
+        dispatch(&mut app, KeyCode::Char('z'), KeyModifiers::NONE, 20);
+        dispatch(&mut app, KeyCode::Enter, KeyModifiers::NONE, 20);
+        assert_eq!(app.status_message.as_deref(), Some("not a command"));
+        assert!(app.command.is_none());
+    }
+
+    #[test]
+    fn the_command_line_can_be_cancelled() {
+        let mut app = open_vim("cmd-esc", "hello\n");
+        dispatch(&mut app, KeyCode::Char(':'), KeyModifiers::NONE, 20);
+        dispatch(&mut app, KeyCode::Char('w'), KeyModifiers::NONE, 20);
+        dispatch(&mut app, KeyCode::Esc, KeyModifiers::NONE, 20);
+        assert!(app.command.is_none());
+        assert!(app.command_text.is_empty());
+    }
+
+    #[test]
+    fn quitting_a_clean_workspace_leaves_immediately() {
+        let mut app = open_vim("quit-clean", "hello\n");
+        assert!(dispatch(
+            &mut app,
+            KeyCode::Char('q'),
+            KeyModifiers::NONE,
+            20
+        ));
+        assert!(!app.confirm_quit);
+    }
+
+    #[test]
+    fn quitting_with_unsaved_edits_asks_first_and_names_the_files() {
+        let mut app = open_vim("quit-dirty", "hello\n");
+        app.set_mode(Mode::Insert);
+        app.insert_char('X');
+        app.set_mode(Mode::Reading);
+        let quit = dispatch(&mut app, KeyCode::Char('q'), KeyModifiers::NONE, 20);
+        assert!(!quit, "the first q must not leave with edits in memory");
+        assert!(app.confirm_quit);
+        assert_eq!(app.quit_names.len(), 1);
+        assert!(app.quit_names[0].ends_with(".md"));
+    }
+
+    #[test]
+    fn answering_the_quit_prompt_with_w_writes_and_leaves() {
+        let mut app = open_vim("quit-write", "hello\n");
+        let path = app.active_buffer().path.clone();
+        app.set_mode(Mode::Insert);
+        app.insert_char('X');
+        app.set_mode(Mode::Reading);
+        dispatch(&mut app, KeyCode::Char('q'), KeyModifiers::NONE, 20);
+        let quit = dispatch(&mut app, KeyCode::Char('w'), KeyModifiers::NONE, 20);
+        assert!(quit);
+        assert_eq!(std::fs::read_to_string(&path).expect("reread"), "Xhello\n");
+        assert!(!app.any_modified());
+    }
+
+    #[test]
+    fn answering_the_quit_prompt_with_q_leaves_without_writing() {
+        let mut app = open_vim("quit-anyway", "hello\n");
+        let path = app.active_buffer().path.clone();
+        app.set_mode(Mode::Insert);
+        app.insert_char('X');
+        app.set_mode(Mode::Reading);
+        dispatch(&mut app, KeyCode::Char('q'), KeyModifiers::NONE, 20);
+        let quit = dispatch(&mut app, KeyCode::Char('q'), KeyModifiers::NONE, 20);
+        assert!(quit);
+        // The file still holds what it held before the session.
+        assert_eq!(std::fs::read_to_string(&path).expect("reread"), "hello\n");
+    }
+
+    #[test]
+    fn cancelling_the_quit_prompt_stays_in_the_session() {
+        let mut app = open_vim("quit-cancel", "hello\n");
+        app.set_mode(Mode::Insert);
+        app.insert_char('X');
+        app.set_mode(Mode::Reading);
+        dispatch(&mut app, KeyCode::Char('q'), KeyModifiers::NONE, 20);
+        let quit = dispatch(&mut app, KeyCode::Esc, KeyModifiers::NONE, 20);
+        assert!(!quit);
+        assert!(!app.confirm_quit);
+        // The edit is still there and still unsaved.
+        assert_eq!(app.active_buffer().text, "Xhello\n");
+        assert!(app.active_buffer().modified);
+    }
+
+    #[test]
+    fn quitting_names_every_dirty_buffer() {
+        let first = temp_markdown("q-a", "aaa\n");
+        let second = temp_markdown("q-b", "bbb\n");
+        let mut app =
+            App::open_many_with(&[first, second.clone()], Keymap::Vim).expect("open both");
+        app.set_mode(Mode::Normal);
+        // Edit only the second file.
+        app.select_view(1);
+        vim_keys(&mut app, "AX");
+        vim_keys(&mut app, "\u{1b}");
+        app.set_mode(Mode::Reading);
+        dispatch(&mut app, KeyCode::Char('q'), KeyModifiers::NONE, 20);
+        assert_eq!(app.quit_names.len(), 1);
+        dispatch(&mut app, KeyCode::Char('w'), KeyModifiers::NONE, 20);
+        assert_eq!(std::fs::read_to_string(&second).expect("reread"), "bbbX\n");
     }
 
     #[test]

@@ -420,6 +420,7 @@ pub fn paint_status(
     scroll: usize,
     x_scroll: usize,
     wrap: bool,
+    modified: bool,
     focused: bool,
     theme: &Theme,
     area: Rect,
@@ -450,7 +451,11 @@ pub fn paint_status(
         .checked_div(max_scroll)
         .unwrap_or(100);
     let wrap_state = if wrap { "wrap" } else { "no wrap" };
-    let mut text = format!("{name}  |  Ln {top_line}/{total_lines}  |  {pct}%  |  {wrap_state}");
+    // The marker shows here too: leaving the editor with unsaved edits must
+    // still say so, or the only warning appears while you are already editing.
+    let dirty = if modified { "[+] " } else { "" };
+    let mut text =
+        format!("{dirty}{name}  |  Ln {top_line}/{total_lines}  |  {pct}%  |  {wrap_state}");
     if x_scroll > 0 {
         text.push_str(&format!("  |  x{x_scroll}"));
     }
