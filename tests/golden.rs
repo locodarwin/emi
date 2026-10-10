@@ -19,7 +19,8 @@ use emi::core::model::Role;
 use emi::core::stats;
 use emi::ui::{
     EditStatus, Theme, paint, paint_browser, paint_cursor, paint_diagnostics, paint_list_overlay,
-    paint_outline, paint_picker, paint_stats, paint_status, paint_status_edit, paint_tabs,
+    paint_outline, paint_picker, paint_selection, paint_stats, paint_status, paint_status_edit,
+    paint_tabs,
 };
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
@@ -101,6 +102,7 @@ fn role_code(role: Role) -> char {
         Role::LinkActive => 'K',
         Role::LinkTitle => 'Y',
         Role::Cursor => '@',
+        Role::Selection => 'V',
     }
 }
 
@@ -562,6 +564,159 @@ fn golden_editor_horizontal_pan_and_scroll() {
         true,
     );
     check_editor("edit.scroll", source, 40, 12, (2, 4), 1, 0, "INSERT", true);
+}
+
+#[allow(clippy::too_many_arguments)]
+fn capture_editor_with_selection(
+    path: &Path,
+    source: &str,
+    w: u16,
+    h: u16,
+    cursor: (usize, usize),
+    selection: Option<((usize, usize), (usize, usize))>,
+    scroll: usize,
+    x_scroll: usize,
+    mode: &str,
+    modified: bool,
+) -> (Vec<String>, Vec<String>) {
+    let (screen, attr) =
+        capture_editor(path, source, w, h, cursor, scroll, x_scroll, mode, modified);
+    if selection.is_none() {
+        return (screen, attr);
+    }
+    // Re-run the capture with the selection band painted under the cursor, so
+    // the snapshot records both the text and what is selected.
+    let layout = Layout::build(&source_doc(source), w as usize, false, false);
+    let theme = Theme;
+    let content_h = h.saturating_sub(1);
+    let content = Rect::new(0, 0, w, content_h);
+    let (line, col) = cursor;
+    let total_lines = source.split('\n').count();
+    let line_width = source
+        .split('\n')
+        .nth(line)
+        .map_or(0, |text| text.chars().count())
+        + 1;
+    let status = EditStatus {
+        mode: if mode == "INSERT" { "INSERT" } else { "NORMAL" },
+        line: line + 1,
+        col: col + 1,
+        total_lines,
+        line_width,
+        modified,
+        x_scroll,
+    };
+    let (start, end) = selection.expect("selection present");
+    capture_with(w, h, |buf, roles| {
+        paint(
+            &layout,
+            &theme,
+            content,
+            scroll,
+            x_scroll,
+            None,
+            buf,
+            Some(roles),
+        );
+        paint_selection(
+            &theme,
+            content,
+            start,
+            end,
+            scroll,
+            x_scroll,
+            buf,
+            Some(roles),
+        );
+        paint_cursor(
+            &theme,
+            content,
+            line.saturating_sub(scroll),
+            col.saturating_sub(x_scroll),
+            buf,
+            Some(roles),
+        );
+        paint_status_edit(
+            path,
+            &status,
+            true,
+            &theme,
+            Rect::new(0, content_h, w, 1),
+            buf,
+        );
+    })
+}
+
+#[allow(clippy::too_many_arguments)]
+fn check_editor_selection(
+    key: &str,
+    source: &str,
+    w: u16,
+    h: u16,
+    cursor: (usize, usize),
+    selection: ((usize, usize), (usize, usize)),
+    scroll: usize,
+    x_scroll: usize,
+    mode: &str,
+) {
+    let (screen, attr) = capture_editor_with_selection(
+        Path::new("notes.md"),
+        source,
+        w,
+        h,
+        cursor,
+        Some(selection),
+        scroll,
+        x_scroll,
+        mode,
+        true,
+    );
+    emit(key, w, h, scroll, &screen, &attr);
+}
+
+#[test]
+fn golden_editor_visual_selection() {
+    let source = "alpha beta gamma\ndelta epsilon\nzeta\n";
+    // A characterwise selection inside one line.
+    check_editor_selection(
+        "edit.visual",
+        source,
+        60,
+        12,
+        (0, 9),
+        ((0, 6), (0, 9)),
+        0,
+        0,
+        "NORMAL",
+    );
+    // A selection spanning lines: the middle row is covered whole.
+    check_editor_selection(
+        "edit.visual.multi",
+        source,
+        60,
+        12,
+        (1, 5),
+        ((0, 6), (1, 5)),
+        0,
+        0,
+        "NORMAL",
+    );
+}
+
+#[test]
+fn golden_editor_visual_selection_with_pan() {
+    let source = "a long line that runs past the pane width so it must pan sideways\n";
+    check_editor_selection(
+        "edit.visual.pan",
+        source,
+        40,
+        10,
+        (0, 26),
+        ((0, 20), (0, 25)),
+        0,
+        15,
+        "NORMAL",
+    );
 }
 
 #[test]

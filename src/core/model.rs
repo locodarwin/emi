@@ -52,6 +52,8 @@ pub enum Role {
     /// The text cursor in the editor. Painted over the cell the cursor names,
     /// including past the end of a line.
     Cursor,
+    /// The span a visual-mode selection covers.
+    Selection,
 }
 
 /// One styled run of text in a rendered row.

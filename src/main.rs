@@ -13,8 +13,8 @@ fn main() -> ExitCode {
             print!("{}", emi::app::usage());
             ExitCode::SUCCESS
         }
-        ArgsAction::Open(paths) => {
-            let mut app = match App::open_many(&paths) {
+        ArgsAction::Open { paths, keymap } => {
+            let mut app = match App::open_many_with(&paths, keymap) {
                 Ok(app) => app,
                 Err(err) => {
                     eprintln!("{}: {err}", env!("CARGO_PKG_NAME"));

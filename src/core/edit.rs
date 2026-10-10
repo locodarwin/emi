@@ -188,6 +188,212 @@ fn splice(text: &str, from: usize, to: usize) -> (String, Cursor) {
     (out, cursor)
 }
 
+// -- word motions -----------------------------------------------------------
+
+/// Classify a character for word motions: 0 whitespace, 1 word character,
+/// 2 punctuation. Punctuation forms its own word, so `foo.bar` has three.
+fn word_class(ch: char) -> u8 {
+    if ch.is_whitespace() {
+        0
+    } else if ch.is_alphanumeric() || ch == '_' {
+        1
+    } else {
+        2
+    }
+}
+
+/// The characters of one line, for column-indexed work.
+fn chars_of(text: &str, line: usize) -> Vec<char> {
+    line_at(text, line).chars().collect()
+}
+
+/// The start of the next line, or the cursor unchanged at the last line.
+fn next_line_start(text: &str, cursor: Cursor) -> Cursor {
+    if cursor.line + 1 < line_count(text) {
+        Cursor::new(cursor.line + 1, 0)
+    } else {
+        cursor.clamp(text)
+    }
+}
+
+/// `w`: the start of the next word, skipping the current word and the
+/// whitespace after it.
+pub fn word_start(text: &str, cursor: Cursor) -> Cursor {
+    let cursor = cursor.clamp(text);
+    let line = chars_of(text, cursor.line);
+    let n = line.len();
+    let mut i = cursor.col.min(n);
+    if i < n && word_class(line[i]) == 0 {
+        // Already on whitespace: the next word starts after the run.
+        while i < n && word_class(line[i]) == 0 {
+            i += 1;
+        }
+    } else {
+        // On a word character: leave the run of that class, so `foo.bar` is
+        // three words rather than one, then cross any whitespace.
+        let class = if i < n { word_class(line[i]) } else { 0 };
+        while i < n && word_class(line[i]) == class {
+            i += 1;
+        }
+        while i < n && word_class(line[i]) == 0 {
+            i += 1;
+        }
+    }
+    if i >= n {
+        // Past the last word on the line: continue on the next one.
+        return next_line_start(text, cursor);
+    }
+    Cursor::new(cursor.line, i)
+}
+
+/// `b`: the start of the previous word.
+pub fn word_prev(text: &str, cursor: Cursor) -> Cursor {
+    let cursor = cursor.clamp(text);
+    if cursor.col == 0 {
+        return move_left(text, cursor);
+    }
+    let line = chars_of(text, cursor.line);
+    let mut i = cursor.col.min(line.len());
+    while i > 0 && word_class(line[i - 1]) == 0 {
+        i -= 1;
+    }
+    while i > 0 && word_class(line[i - 1]) != 0 {
+        i -= 1;
+    }
+    Cursor::new(cursor.line, i)
+}
+
+/// `e`: the last character of the current word, or of the next one when the
+/// cursor is on whitespace or past the end of a word.
+pub fn word_last(text: &str, cursor: Cursor) -> Cursor {
+    let cursor = cursor.clamp(text);
+    let line = chars_of(text, cursor.line);
+    let n = line.len();
+    let mut i = cursor.col.min(n);
+    if i < n && word_class(line[i]) != 0 {
+        while i + 1 < n && word_class(line[i + 1]) != 0 {
+            i += 1;
+        }
+        return Cursor::new(cursor.line, i);
+    }
+    while i < n && word_class(line[i]) == 0 {
+        i += 1;
+    }
+    if i >= n {
+        return next_line_start(text, cursor);
+    }
+    while i + 1 < n && word_class(line[i + 1]) != 0 {
+        i += 1;
+    }
+    Cursor::new(cursor.line, i)
+}
+
+/// `gg`: the first line.
+pub fn document_start() -> Cursor {
+    Cursor::new(0, 0)
+}
+
+/// `G`: the last line.
+pub fn document_end(text: &str) -> Cursor {
+    Cursor::new(line_count(text).saturating_sub(1), 0)
+}
+
+// -- ranges and operators ---------------------------------------------------
+
+/// An ordered span of source between two cursors, as byte offsets. Operators
+/// act on a range rather than a motion so the direction of the motion never
+/// matters.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Range {
+    pub from: usize,
+    pub to: usize,
+}
+
+impl Range {
+    /// The empty range at one cursor.
+    pub fn empty(text: &str, cursor: Cursor) -> Range {
+        let at = cursor.clamp(text).byte_offset(text);
+        Range { from: at, to: at }
+    }
+
+    /// A range spanning `start` to `end`, ordered. `inclusive` takes the
+    /// character the motion landed on, which is how an operator treats an `e`
+    /// motion and how `x` takes the character under the cursor.
+    pub fn between(text: &str, start: Cursor, end: Cursor, inclusive: bool) -> Range {
+        let start = start.clamp(text);
+        let end = end.clamp(text);
+        let mut from = start.byte_offset(text);
+        let mut to = end.byte_offset(text);
+        if inclusive && to < text.len() {
+            to = end_of_char(text, to);
+        }
+        if to < from {
+            std::mem::swap(&mut from, &mut to);
+        }
+        Range { from, to }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.from == self.to
+    }
+}
+
+/// The byte offset just past the character ending at `end`.
+fn end_of_char(text: &str, end: usize) -> usize {
+    text[end..]
+        .chars()
+        .next()
+        .map_or(end, |ch| end + ch.len_utf8())
+}
+
+/// Delete `range` and leave the cursor at its start.
+pub fn delete_range(text: &str, range: Range) -> (String, Cursor) {
+    let mut out = String::with_capacity(text.len());
+    out.push_str(&text[..range.from]);
+    out.push_str(&text[range.to..]);
+    let cursor = Cursor::from_byte(&out, range.from);
+    (out, cursor)
+}
+
+/// `x`: delete the character under the cursor.
+pub fn delete_char_at(text: &str, cursor: Cursor) -> (String, Cursor) {
+    let cursor = cursor.clamp(text);
+    delete_range(text, Range::between(text, cursor, cursor, true))
+}
+
+/// `dd`: delete `count` lines starting at the cursor's line.
+///
+/// The range runs from the start of the first deleted line to the start of the
+/// line after the last one, so each deleted line takes its trailing newline
+/// with it and the surviving lines stay joined. Deleting through the end of the
+/// file therefore leaves whatever trailing newline was already there.
+pub fn delete_lines(text: &str, cursor: Cursor, count: usize) -> (String, Cursor) {
+    let cursor = cursor.clamp(text);
+    let count = count.max(1);
+    let last = line_count(text).saturating_sub(1);
+    let first = cursor.line.min(last);
+    let from = offset_of_line(text, first);
+    let to = offset_of_line(text, (first + count).min(line_count(text)));
+    let (out, _) = delete_range(text, Range { from, to });
+    let line = first.min(line_count(&out).saturating_sub(1));
+    (out, Cursor::new(line, 0))
+}
+
+/// Byte offset at which 0-based line `line` starts.
+fn offset_of_line(text: &str, line: usize) -> usize {
+    if line == 0 {
+        return 0;
+    }
+    let mut offset = 0usize;
+    for (index, current) in text.split('\n').enumerate() {
+        if index == line {
+            return offset;
+        }
+        offset += current.len() + 1;
+    }
+    text.len()
+}
+
 // -- the editor's view of the source ----------------------------------------
 
 /// Build a display document from the raw source, one row per line, for the
@@ -228,8 +434,9 @@ pub fn source_doc(text: &str) -> RenderedDoc {
 #[cfg(test)]
 mod tests {
     use super::{
-        Cursor, backspace, delete_forward, insert_text, line_at, line_count, move_left,
-        move_line_end, move_line_start, move_right, move_vertical, source_doc,
+        Cursor, Range, backspace, delete_char_at, delete_forward, delete_lines, delete_range,
+        document_end, document_start, insert_text, line_at, line_count, move_left, move_line_end,
+        move_line_start, move_right, move_vertical, source_doc, word_last, word_prev, word_start,
     };
     use crate::core::model::Role;
 
@@ -410,5 +617,145 @@ mod tests {
         assert_eq!(rebuilt.join("\n"), text);
         assert_eq!(line_count(text), doc.rows.len());
         assert_eq!(line_at(text, 1), "\ttab");
+    }
+
+    // -- word motions --------------------------------------------------------
+
+    #[test]
+    fn word_start_skips_the_current_word_and_the_space_after_it() {
+        let text = "foo bar baz";
+        assert_eq!(word_start(text, Cursor::new(0, 0)), Cursor::new(0, 4));
+        assert_eq!(word_start(text, Cursor::new(0, 4)), Cursor::new(0, 8));
+        // Already on a word start: still moves to the next one.
+        assert_eq!(word_start(text, Cursor::new(0, 1)), Cursor::new(0, 4));
+    }
+
+    #[test]
+    fn word_start_treats_punctuation_as_its_own_word() {
+        let text = "foo.bar";
+        assert_eq!(word_start(text, Cursor::new(0, 0)), Cursor::new(0, 3));
+        assert_eq!(word_start(text, Cursor::new(0, 3)), Cursor::new(0, 4));
+    }
+
+    #[test]
+    fn word_start_crosses_to_the_next_line_past_the_last_word() {
+        let text = "one two\nthree";
+        assert_eq!(word_start(text, Cursor::new(0, 4)), Cursor::new(1, 0));
+    }
+
+    #[test]
+    fn word_prev_lands_on_the_previous_word_start() {
+        let text = "foo bar baz";
+        assert_eq!(word_prev(text, Cursor::new(0, 8)), Cursor::new(0, 4));
+        assert_eq!(word_prev(text, Cursor::new(0, 4)), Cursor::new(0, 0));
+        // From the middle of a word, back to its start.
+        assert_eq!(word_prev(text, Cursor::new(0, 2)), Cursor::new(0, 0));
+    }
+
+    #[test]
+    fn word_last_lands_on_the_final_character() {
+        let text = "foo bar";
+        assert_eq!(word_last(text, Cursor::new(0, 0)), Cursor::new(0, 2));
+        assert_eq!(word_last(text, Cursor::new(0, 2)), Cursor::new(0, 2));
+        // From whitespace it finds the next word's end.
+        assert_eq!(word_last(text, Cursor::new(0, 3)), Cursor::new(0, 6));
+    }
+
+    #[test]
+    fn document_motions_reach_both_ends() {
+        let text = "a\nb\nc";
+        assert_eq!(document_start(), Cursor::new(0, 0));
+        assert_eq!(document_end(text), Cursor::new(2, 0));
+    }
+
+    // -- operators -----------------------------------------------------------
+
+    #[test]
+    fn a_range_spans_two_cursors_in_either_direction() {
+        let text = "abcdef";
+        let forward = Range::between(text, Cursor::new(0, 1), Cursor::new(0, 4), false);
+        assert_eq!(&text[forward.from..forward.to], "bcd");
+        let backward = Range::between(text, Cursor::new(0, 4), Cursor::new(0, 1), false);
+        assert_eq!(&text[backward.from..backward.to], "bcd");
+    }
+
+    #[test]
+    fn an_inclusive_range_takes_the_character_it_lands_on() {
+        // How `de` behaves: the `e` motion lands on the last char and the
+        // operator takes it too.
+        let text = "foo bar";
+        let range = Range::between(
+            text,
+            Cursor::new(0, 0),
+            word_last(text, Cursor::new(0, 0)),
+            true,
+        );
+        let (out, cursor) = delete_range(text, range);
+        assert_eq!(out, " bar");
+        assert_eq!(cursor, Cursor::new(0, 0));
+    }
+
+    #[test]
+    fn a_non_inclusive_range_stops_before_its_end() {
+        // How `dw` behaves: `w` lands on the next word's first character and
+        // the operator stops there, taking the trailing space with the word.
+        let text = "foo bar";
+        let range = Range::between(
+            text,
+            Cursor::new(0, 0),
+            word_start(text, Cursor::new(0, 0)),
+            false,
+        );
+        let (out, _) = delete_range(text, range);
+        assert_eq!(out, "bar");
+    }
+
+    #[test]
+    fn change_word_keeps_the_following_space() {
+        // `cw` is `ce` in vim: it takes the word but not the space after it.
+        let text = "foo bar";
+        let target = word_last(text, Cursor::new(0, 0));
+        let range = Range::between(text, Cursor::new(0, 0), target, true);
+        let (out, _) = delete_range(text, range);
+        assert_eq!(out, " bar");
+    }
+
+    #[test]
+    fn delete_char_at_removes_one_character() {
+        let (out, cursor) = delete_char_at("abc", Cursor::new(0, 1));
+        assert_eq!(out, "ac");
+        assert_eq!(cursor, Cursor::new(0, 1));
+        // At the end of a line it pulls in the newline, as vim's `x` does.
+        let (out, _) = delete_char_at("ab\ncd", Cursor::new(0, 2));
+        assert_eq!(out, "abcd");
+    }
+
+    #[test]
+    fn delete_lines_removes_whole_lines() {
+        let (out, cursor) = delete_lines("one\ntwo\nthree\n", Cursor::new(0, 1), 1);
+        assert_eq!(out, "two\nthree\n");
+        assert_eq!(cursor, Cursor::new(0, 0));
+    }
+
+    #[test]
+    fn delete_lines_honours_a_count() {
+        let (out, _) = delete_lines("a\nb\nc\nd", Cursor::new(1, 0), 2);
+        assert_eq!(out, "a\nd");
+    }
+
+    #[test]
+    fn deleting_the_last_line_keeps_a_line_under_the_cursor() {
+        // The trailing newline that was already there stays, so the buffer is
+        // "one\n": two lines, the second empty. The cursor lands on it.
+        let (out, cursor) = delete_lines("one\ntwo", Cursor::new(1, 2), 1);
+        assert_eq!(out, "one\n");
+        assert_eq!(cursor, Cursor::new(1, 0));
+    }
+
+    #[test]
+    fn deleting_every_line_leaves_an_empty_buffer() {
+        let (out, cursor) = delete_lines("only\n", Cursor::new(0, 0), 1);
+        assert_eq!(out, "");
+        assert_eq!(cursor, Cursor::new(0, 0));
     }
 }

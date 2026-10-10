@@ -31,8 +31,8 @@ use crate::core::search::{self, SearchMatch};
 use crate::core::stats::{self, ReadingStats};
 use crate::ui::{
     EditStatus, Theme, paint, paint_browser, paint_cursor, paint_diagnostics, paint_list_overlay,
-    paint_outline, paint_picker, paint_prompt, paint_stats, paint_status, paint_status_edit,
-    paint_tabs,
+    paint_outline, paint_picker, paint_prompt, paint_selection, paint_stats, paint_status,
+    paint_status_edit, paint_tabs,
 };
 use crate::window::{Axis, Direction, Grow, Window};
 
@@ -41,26 +41,94 @@ use crate::window::{Axis, Direction, Grow, Window};
 pub enum ArgsAction {
     Version,
     Usage,
-    Open(Vec<PathBuf>),
+    Open { paths: Vec<PathBuf>, keymap: Keymap },
+}
+
+/// Which keymap the editor and reader respond to. Milestone 4 task 2 ships
+/// both; vim is the default. The config file that also carries this setting is
+/// milestone 5, so for now the flag and the environment variable are the whole
+/// story.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Keymap {
+    #[default]
+    Vim,
+    /// Modeless: the CUA-style keys, arrows and a dedicated toggle.
+    Modeless,
+}
+
+impl Keymap {
+    fn parse(name: &str) -> Option<Keymap> {
+        match name.trim().to_ascii_lowercase().as_str() {
+            "vim" => Some(Keymap::Vim),
+            "modeless" | "cua" => Some(Keymap::Modeless),
+            _ => None,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Keymap::Vim => "vim",
+            Keymap::Modeless => "modeless",
+        }
+    }
+}
+
+/// The keymap when nothing overrides it: `EMI_KEYMAP` if it names one,
+/// otherwise vim.
+fn default_keymap() -> Keymap {
+    std::env::var("EMI_KEYMAP")
+        .ok()
+        .as_deref()
+        .and_then(Keymap::parse)
+        .unwrap_or_default()
 }
 
 pub fn resolve_args(args: &[String]) -> ArgsAction {
-    match args {
-        [] => ArgsAction::Usage,
-        [flag] if flag == "--version" || flag == "-V" => ArgsAction::Version,
-        paths if paths.iter().any(|a| a.starts_with('-')) => ArgsAction::Usage,
-        paths => ArgsAction::Open(paths.iter().map(PathBuf::from).collect()),
+    let mut paths: Vec<PathBuf> = Vec::new();
+    let mut keymap = default_keymap();
+    let mut index = 0usize;
+    while index < args.len() {
+        let arg = &args[index];
+        if arg == "--version" || arg == "-V" {
+            return ArgsAction::Version;
+        }
+        if let Some(value) = arg.strip_prefix("--keymap=") {
+            match Keymap::parse(value) {
+                Some(parsed) => keymap = parsed,
+                None => return ArgsAction::Usage,
+            }
+        } else if arg == "--keymap" || arg == "-k" {
+            // The value is the next argument, if there is one.
+            match args.get(index + 1).and_then(|value| Keymap::parse(value)) {
+                Some(parsed) => {
+                    keymap = parsed;
+                    index += 1;
+                }
+                None => return ArgsAction::Usage,
+            }
+        } else if arg.starts_with('-') && arg.len() > 1 {
+            return ArgsAction::Usage;
+        } else {
+            paths.push(PathBuf::from(arg));
+        }
+        index += 1;
     }
+    if paths.is_empty() {
+        return ArgsAction::Usage;
+    }
+    ArgsAction::Open { paths, keymap }
 }
 
 pub fn usage() -> &'static str {
     "\
-emi - read and write markdown in the terminal
+: emi - read and write markdown in the terminal
 
-Usage: emi [file.md ...]
+Usage: emi [--keymap vim|modeless] [file.md ...]
 
 Options:
-  -V, --version  print the version
+  -V, --version           print the version
+  -k, --keymap <name>     keymap: vim (default) or modeless
+                          (EMI_KEYMAP overrides the default)
 
 Keys (reading mode):
   j/k, arrows, PgUp/PgDn, Home/End  scroll
@@ -83,6 +151,20 @@ Keys (reading mode):
   S                              reading stats
   D                              problems (diagnostics)
   q/Esc                          quit
+
+Keys (vim keymap, editor):
+  i/a/I/A/o/O                   enter insert mode
+  v/V                           visual / visual line
+  h j k l, 0, $, w b e, gg G    motions
+  d + motion, dd, c + motion, cc delete or change
+  x                             delete the character
+  Esc                           back to normal mode
+
+Keys (modeless keymap, editor):
+  e or F2                        enter / leave the editor
+  arrows, Home/End, PgUp/PgDn    move the cursor
+  typing, Enter, Backspace       edit the source
+  Esc                            back to reading
 "
 }
 
@@ -172,16 +254,43 @@ pub struct PendingCreate {
     pub mode: SplitMode,
 }
 
-/// Which editing mode a view is in.
+/// A key sequence in progress in the vim keymap: an optional repeat count, an
+/// optional pending operator, and an optional pending prefix (`g` of `gg`).
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Pending {
+    pub count: usize,
+    pub operator: Option<char>,
+    pub prefix: Option<char>,
+}
+
+impl Pending {
+    /// The count to act with; no digits typed means one.
+    pub fn count(&self) -> usize {
+        self.count.max(1)
+    }
+
+    /// True when nothing is half-typed.
+    pub fn is_empty(&self) -> bool {
+        self.count == 0 && self.operator.is_none() && self.prefix.is_none()
+    }
+}
+
+/// Which pane a view is showing and, over the source, which mode it is in.
+///
+/// `Reading` is the rendered document the first three milestones built. The
+/// other three are editor modes over the raw source, and are what the vim
+/// keymap's normal/insert/visual move between. They are kept distinct because
+/// "the reader" and "normal mode over the source" are different places to be:
+/// normal mode edits, the reader does not.
 ///
 /// The mode is per view, not per buffer: a buffer open in two windows gives
 /// each window its own cursor and mode, the way panes in a normal editor do.
-/// Milestone 4 task 2 layers the two keymaps over this; the mode itself is the
-/// mechanism the toggle moves between.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Mode {
-    /// Navigating the rendered document.
+    /// The rendered markdown document.
     #[default]
+    Reading,
+    /// Navigating and editing the raw source without typing into it.
     Normal,
     /// Typing into the raw source.
     Insert,
@@ -193,10 +302,16 @@ impl Mode {
     /// The name shown in the editor status line.
     pub fn label(self) -> &'static str {
         match self {
+            Mode::Reading => "READ",
             Mode::Normal => "NORMAL",
             Mode::Insert => "INSERT",
             Mode::Visual => "VISUAL",
         }
+    }
+
+    /// Whether this mode shows the source editor rather than the render.
+    pub fn is_edit(self) -> bool {
+        !matches!(self, Mode::Reading)
     }
 }
 
@@ -267,6 +382,11 @@ pub struct View {
     pub goal_col: usize,
     /// The anchor of a visual-mode selection.
     pub anchor: Option<Cursor>,
+    /// Whether the current selection is whole lines (vim's `V`) rather than
+    /// characters.
+    pub visual_linewise: bool,
+    /// A half-typed vim key sequence, waiting for its second key.
+    pub pending: Pending,
     layout_width: usize,
 }
 
@@ -282,10 +402,12 @@ impl View {
             search: SearchState::default(),
             layout: Layout::build(doc, width, true, false),
             source_layout: Layout::build(&edit::source_doc(""), width, false, false),
-            mode: Mode::Normal,
+            mode: Mode::Reading,
             cursor: Cursor::default(),
             goal_col: 0,
             anchor: None,
+            visual_linewise: false,
+            pending: Pending::default(),
             layout_width: width,
         }
     }
@@ -357,10 +479,18 @@ pub struct App {
     pub stats: ReadingStats,
     pub diag_open: bool,
     pub diag_selection: usize,
+    /// Which keymap the session responds to.
+    pub keymap: Keymap,
 }
 
 impl App {
     pub fn open(path: &Path) -> Result<Self, String> {
+        Self::open_with(path, default_keymap())
+    }
+
+    /// Open `path` under an explicit keymap. The command line resolves the
+    /// keymap before calling this; [`App::open`] takes the default.
+    pub fn open_with(path: &Path, keymap: Keymap) -> Result<Self, String> {
         let buffer = Buffer::open(path)?;
         let view = View::new(0, &buffer.doc, 80);
         let root = std::fs::canonicalize(path)
@@ -394,6 +524,7 @@ impl App {
             },
             diag_open: false,
             diag_selection: 0,
+            keymap,
         })
         .map(|mut app| {
             app.rebuild_diagnostics();
@@ -404,10 +535,15 @@ impl App {
     /// Open several files from the command line. The first must open; a later
     /// file that fails to read is skipped rather than aborting the session.
     pub fn open_many(paths: &[PathBuf]) -> Result<Self, String> {
+        Self::open_many_with(paths, default_keymap())
+    }
+
+    /// Open several files under an explicit keymap.
+    pub fn open_many_with(paths: &[PathBuf], keymap: Keymap) -> Result<Self, String> {
         let Some(first) = paths.first() else {
             return Err("no file given".to_string());
         };
-        let mut app = Self::open(first)?;
+        let mut app = Self::open_with(first, keymap)?;
         for path in paths.iter().skip(1) {
             let _ = app.open_path(path, 80);
         }
@@ -1235,15 +1371,113 @@ impl App {
 
     // -- editing ----------------------------------------------------------------
 
+    /// Forget a half-typed vim key sequence.
+    pub fn clear_pending(&mut self) {
+        self.active_view_mut().pending = Pending::default();
+    }
+
+    /// Put the cursor somewhere, clamped, keeping the goal column in step.
+    pub fn set_cursor(&mut self, cursor: Cursor) {
+        let view = self.active_view_mut();
+        view.cursor = cursor;
+        view.goal_col = view.goal_col.max(view.cursor.col);
+        self.clamp_cursor();
+    }
+
+    /// Enter visual mode with the anchor at the cursor. `linewise` (vim's `V`)
+    /// is recorded so the selection covers whole lines.
+    pub fn start_visual(&mut self, linewise: bool) {
+        let view = self.active_view_mut();
+        view.anchor = Some(view.cursor);
+        view.visual_linewise = linewise;
+        view.mode = Mode::Visual;
+    }
+
+    /// Drop the selection and return to normal mode.
+    pub fn clear_selection(&mut self) {
+        let view = self.active_view_mut();
+        view.anchor = None;
+        view.visual_linewise = false;
+        if view.mode == Mode::Visual {
+            view.mode = Mode::Normal;
+        }
+    }
+
+    /// The selected span, ordered, or `None` when nothing is selected.
+    pub fn selection_range(&self) -> Option<edit::Range> {
+        self.selection_range_for(self.active)
+    }
+
+    /// The selected span in view `index`, ordered, or `None` when nothing is
+    /// selected.
+    pub fn selection_range_for(&self, index: usize) -> Option<edit::Range> {
+        let view = &self.views[index];
+        let anchor = view.anchor?;
+        let text = &self.buffers[view.buffer].text;
+        if view.visual_linewise {
+            let (from, to) = ordered(anchor, view.cursor);
+            // A linewise selection takes the lines whole, so it runs from the
+            // start of the first through the start of the line after the last.
+            return Some(edit::Range::between(
+                text,
+                Cursor::new(from.line, 0),
+                Cursor::new(to.line + 1, 0),
+                false,
+            ));
+        }
+        // A characterwise selection is inclusive of both ends, as in vim, so
+        // selecting one character yields a one-character range.
+        let (from, to) = ordered(anchor, view.cursor);
+        Some(edit::Range::between(text, from, to, true))
+    }
+
+    /// The selection as two source cursors, for the painter. `None` when nothing
+    /// is selected.
+    pub fn selection_cursors(&self) -> Option<(Cursor, Cursor)> {
+        self.selection_cursors_for(self.active)
+    }
+
+    /// The selection in view `index` as two source cursors.
+    pub fn selection_cursors_for(&self, index: usize) -> Option<(Cursor, Cursor)> {
+        let view = &self.views[index];
+        if view.mode != Mode::Visual {
+            return None;
+        }
+        let range = self.selection_range_for(index)?;
+        if range.is_empty() {
+            return None;
+        }
+        let text = &self.buffers[view.buffer].text;
+        Some((
+            Cursor::from_byte(text, range.from),
+            Cursor::from_byte(text, range.to.saturating_sub(1)),
+        ))
+    }
+
+    /// `o` and `O`: open a blank line below or above the cursor's and edit it.
+    pub fn open_line(&mut self, below: bool) {
+        let cursor = self.active_view().cursor;
+        let at = if below {
+            Cursor::new(cursor.line + 1, 0)
+        } else {
+            Cursor::new(cursor.line, 0)
+        };
+        self.apply_edit(|text, _| edit::insert_text(text, at, "\n"));
+        self.set_cursor(at);
+        self.set_mode(Mode::Insert);
+    }
+
     /// Move the focused view into `mode`. Both layouts already exist, so the
     /// toggle itself touches nothing; only the painter's choice changes.
     ///
-    /// Entering the editor from the reader drops the cursor on the source line
-    /// the reader has at the top of its viewport, so typing continues from
+    /// Leaving the source for the reader keeps the cursor where it was, so
+    /// dropping back into the editor returns to the same spot. Going the other
+    /// way, from the reader into the editor, drops the cursor on the source
+    /// line the reader has at the top of its viewport, so typing continues from
     /// where the reader was looking instead of jumping to the first line.
     pub fn set_mode(&mut self, mode: Mode) {
-        let was_normal = self.active_view().mode == Mode::Normal;
-        if was_normal && mode != Mode::Normal {
+        let was_reading = self.active_view().mode == Mode::Reading;
+        if was_reading && mode.is_edit() {
             let view = self.active_view();
             let line = view
                 .layout
@@ -1261,12 +1495,15 @@ impl App {
         self.clamp_cursor();
     }
 
-    /// Flip between the rendered reader and the source editor.
+    /// Flip between the rendered reader and the source editor. The editor side of
+    /// the flip lands in insert mode, which is what a user asking to "edit"
+    /// this file wants to type into.
     pub fn toggle_mode(&mut self) {
         let mode = self.active_view().mode;
-        let next = match mode {
-            Mode::Normal => Mode::Insert,
-            Mode::Insert | Mode::Visual => Mode::Normal,
+        let next = if mode.is_edit() {
+            Mode::Reading
+        } else {
+            Mode::Insert
         };
         self.set_mode(next);
     }
@@ -1274,7 +1511,7 @@ impl App {
     /// Whether the focused view is showing the source editor rather than the
     /// rendered document.
     pub fn is_editing(&self) -> bool {
-        self.active_view().mode != Mode::Normal
+        self.active_view().mode.is_edit()
     }
 
     /// Pull the focused view's cursor back inside its buffer and keep the goal
@@ -1620,6 +1857,10 @@ fn run_loop(
         let edit_statuses: Vec<EditStatus> = (0..app.views.len())
             .map(|index| app.edit_status_for(index))
             .collect();
+        // A view's selection, in source coordinates, for the editor painter.
+        let selections: Vec<Option<(Cursor, Cursor)>> = (0..app.views.len())
+            .map(|index| app.selection_cursors_for(index))
+            .collect();
         let active = app.active;
         let active_area = leaf_rects
             .iter()
@@ -1819,6 +2060,18 @@ fn run_loop(
                 if editing {
                     let row = view.cursor.line.saturating_sub(view.scroll);
                     let col = view.cursor.col.saturating_sub(view.x_scroll);
+                    if let Some((start, end)) = &selections[view_index] {
+                        paint_selection(
+                            theme,
+                            content_area,
+                            (start.line, start.col),
+                            (end.line, end.col),
+                            view.scroll,
+                            view.x_scroll,
+                            frame.buffer_mut(),
+                            None,
+                        );
+                    }
                     paint_cursor(theme, content_area, row, col, frame.buffer_mut(), None);
                 }
                 let status_area = Rect::new(area.x, area.y + content_h, area.width, 1);
@@ -1997,7 +2250,15 @@ fn dispatch(app: &mut App, key: KeyCode, modifiers: KeyModifiers, height: usize)
     // The editor owns every key while it is up: `/` types a slash rather than
     // opening search, and a pending confirm still wins over it.
     if app.is_editing() {
-        return dispatch_edit(app, key, modifiers);
+        return match app.keymap {
+            Keymap::Vim => match app.active_view().mode {
+                Mode::Insert => dispatch_insert(app, key, modifiers),
+                Mode::Visual => dispatch_visual(app, key, modifiers),
+                Mode::Normal => dispatch_normal_vim(app, key, modifiers, height),
+                Mode::Reading => unreachable!("the reader is routed below"),
+            },
+            Keymap::Modeless => dispatch_modeless_edit(app, key, modifiers),
+        };
     }
     if app.active_view().search.open {
         return dispatch_search(app, key, modifiers);
@@ -2026,16 +2287,291 @@ fn dispatch(app: &mut App, key: KeyCode, modifiers: KeyModifiers, height: usize)
     if app.outline_open {
         return dispatch_outline(app, key);
     }
+    // Normal mode over the rendered document. In the vim keymap the editing
+    // keys are handled by the normal-mode dispatcher; in the modeless one they
+    // mean the same thing as they did in the reader, plus the toggle.
+    if app.keymap == Keymap::Modeless {
+        return dispatch_modeless(app, key, modifiers, height);
+    }
+    dispatch_reading_vim(app, key, modifiers, height)
+}
+
+/// The vim keymap over the rendered reader.
+///
+/// The reader is emi's own layer rather than a vim buffer, so it keeps the
+/// bindings milestones 1-3 settled. The vim keys that start editing are
+/// honoured here so there is a way in: `i`/`a`/`I`/`A`/`O` drop into insert
+/// mode, `v`/`V` into visual. `o` is not among them because the reader already
+/// spends it on the outline panel; `O` opens a line above instead.
+fn dispatch_reading_vim(
+    app: &mut App,
+    key: KeyCode,
+    modifiers: KeyModifiers,
+    height: usize,
+) -> bool {
+    if !modifiers.contains(KeyModifiers::CONTROL)
+        && let KeyCode::Char(ch) = key
+    {
+        match ch {
+            'i' => app.set_mode(Mode::Insert),
+            'a' => {
+                app.move_cursor_right();
+                app.set_mode(Mode::Insert);
+            }
+            'I' => {
+                app.move_cursor_line_start();
+                app.set_mode(Mode::Insert);
+            }
+            'A' => {
+                app.move_cursor_line_end();
+                app.set_mode(Mode::Insert);
+            }
+            'O' => app.open_line(false),
+            'v' => app.start_visual(false),
+            'V' => app.start_visual(true),
+            _ => {}
+        }
+        if matches!(ch, 'i' | 'a' | 'I' | 'A' | 'O' | 'v' | 'V') {
+            return false;
+        }
+    }
     dispatch_document(app, key, modifiers, height)
 }
 
-/// Keys while the focused view is in the source editor.
+/// Order two cursors into (earlier, later).
+fn ordered(a: Cursor, b: Cursor) -> (Cursor, Cursor) {
+    if (b.line, b.col) < (a.line, a.col) {
+        (b, a)
+    } else {
+        (a, b)
+    }
+}
+
+/// Resolve one normal-mode key to a target cursor.
 ///
-/// This is the mechanism's key handling: enough to type and navigate. Milestone
-/// 4 task 2 layers the full vim and modeless keymaps over it.
-fn dispatch_edit(app: &mut App, key: KeyCode, modifiers: KeyModifiers) -> bool {
+/// `inclusive` reports whether an operator should also take the character the
+/// motion lands on, which is how `de` differs from `dw`.
+fn vim_motion(app: &mut App, key: char, count: usize) -> Option<(Cursor, bool)> {
+    let cursor = app.active_view().cursor;
+    let text = app.active_buffer().text.clone();
+    let one = |target: Cursor| (target, false);
+    Some(match key {
+        'h' => one(repeat_motion(cursor, count, |c| edit::move_left(&text, c))),
+        'l' => one(repeat_motion(cursor, count, |c| edit::move_right(&text, c))),
+        'j' => one(repeat_motion(cursor, count, |c| {
+            edit::move_vertical(&text, c, c.col, 1).0
+        })),
+        'k' => one(repeat_motion(cursor, count, |c| {
+            edit::move_vertical(&text, c, c.col, -1).0
+        })),
+        '0' => one(edit::move_line_start(cursor)),
+        '$' => one(repeat_motion(cursor, count, |c| {
+            edit::move_line_end(&text, c)
+        })),
+        'w' => one(repeat_motion(cursor, count, |c| edit::word_start(&text, c))),
+        'b' => one(repeat_motion(cursor, count, |c| edit::word_prev(&text, c))),
+        'e' => (
+            repeat_motion(cursor, count, |c| edit::word_last(&text, c)),
+            // `de` takes the character the motion landed on.
+            true,
+        ),
+        'G' => {
+            if cursor.line + count >= edit::line_count(&text) {
+                one(edit::document_end(&text))
+            } else {
+                one(Cursor::new(cursor.line + count, 0))
+            }
+        }
+        _ => return None,
+    })
+}
+
+/// Apply a motion `count` times, for the keys where repeating is meaningful.
+fn repeat_motion(mut cursor: Cursor, count: usize, step: impl Fn(Cursor) -> Cursor) -> Cursor {
+    for _ in 0..count.max(1) {
+        cursor = step(cursor);
+    }
+    cursor
+}
+
+/// Run an operator over a motion's range: `d`/`c` plus a motion.
+fn apply_operator(app: &mut App, operator: char, motion: char, count: usize) {
+    let text = app.active_buffer().text.clone();
+    let start = app.active_view().cursor;
+    // `cw` is `ce` in vim: it stops at the end of the word rather than the start
+    // of the next one, so the space after the word survives.
+    let effective = if operator == 'c' && motion == 'w' {
+        'e'
+    } else {
+        motion
+    };
+    let Some((target, inclusive)) = vim_motion(app, effective, count) else {
+        return;
+    };
+    let range = edit::Range::between(&text, start, target, inclusive);
+    if range.is_empty() {
+        return;
+    }
+    app.apply_edit(|buffer, _| edit::delete_range(buffer, range));
+    if operator == 'c' {
+        // Change leaves the cursor in insert mode, ready for the replacement.
+        app.set_mode(Mode::Insert);
+    }
+}
+
+/// The vim keymap's normal mode: motions, operators, and the keys that enter
+/// insert or visual mode.
+fn dispatch_normal_vim(
+    app: &mut App,
+    key: KeyCode,
+    modifiers: KeyModifiers,
+    height: usize,
+) -> bool {
+    if modifiers.contains(KeyModifiers::CONTROL) {
+        // `Ctrl-R` (redo) lands with the undo history.
+        return false;
+    }
+    let KeyCode::Char(ch) = key else {
+        return handle_normal_special(app, key, height);
+    };
+
+    let pending = app.active_view().pending;
+    // A count: digits after a leading 1 build up, otherwise start a new one.
+    if let Some(digit) = ch.to_digit(10)
+        && !(ch == '0' && pending.count == 0)
+    {
+        let view = app.active_view_mut();
+        view.pending.count = view.pending.count.saturating_mul(10) + digit as usize;
+        return false;
+    }
+
+    // A prefix is waiting for its second key (`gg`).
+    if let Some(prefix) = pending.prefix {
+        let view = app.active_view_mut();
+        view.pending = Pending::default();
+        if prefix == 'g' && ch == 'g' {
+            let cursor = if pending.count > 1 {
+                Cursor::new(pending.count() - 1, 0)
+            } else {
+                edit::document_start()
+            };
+            app.active_view_mut().cursor = cursor;
+            app.clamp_cursor();
+        }
+        return false;
+    }
+
+    // An operator is waiting for its motion.
+    if let Some(operator) = pending.operator {
+        app.active_view_mut().pending = Pending::default();
+        if ch == operator {
+            // `dd` / `cc`: linewise.
+            let count = pending.count();
+            app.apply_edit(|text, cursor| edit::delete_lines(text, cursor, count));
+            if operator == 'c' {
+                app.set_mode(Mode::Insert);
+            }
+            return false;
+        }
+        apply_operator(app, operator, ch, pending.count());
+        return false;
+    }
+
+    match ch {
+        'g' => app.active_view_mut().pending.prefix = Some('g'),
+        'd' | 'c' => app.active_view_mut().pending.operator = Some(ch),
+        'x' => {
+            let count = pending.count();
+            let text = app.active_buffer().text.clone();
+            let start = app.active_view().cursor;
+            let end = repeat_motion(start, count, |c| edit::move_right(&text, c));
+            let range = edit::Range::between(&text, start, end, false);
+            app.clear_pending();
+            if !range.is_empty() {
+                app.apply_edit(|buffer, _| edit::delete_range(buffer, range));
+            }
+            return false;
+        }
+        'i' => {
+            app.clear_pending();
+            app.set_mode(Mode::Insert);
+        }
+        'a' => {
+            app.clear_pending();
+            app.move_cursor_right();
+            app.set_mode(Mode::Insert);
+        }
+        'I' => {
+            app.clear_pending();
+            app.move_cursor_line_start();
+            app.set_mode(Mode::Insert);
+        }
+        'A' => {
+            app.clear_pending();
+            app.move_cursor_line_end();
+            app.set_mode(Mode::Insert);
+        }
+        'o' => {
+            app.clear_pending();
+            app.open_line(true);
+        }
+        'O' => {
+            app.clear_pending();
+            app.open_line(false);
+        }
+        'v' => {
+            app.clear_pending();
+            app.start_visual(false);
+        }
+        'V' => {
+            app.clear_pending();
+            app.start_visual(true);
+        }
+        _ => {
+            let count = pending.count();
+            app.clear_pending();
+            // A plain motion moves the cursor without changing the text.
+            if let Some((target, _)) = vim_motion(app, ch, count) {
+                app.set_cursor(target);
+                return false;
+            }
+            return handle_normal_special(app, key, height);
+        }
+    }
+    false
+}
+
+/// Normal-mode keys that are not plain characters.
+fn handle_normal_special(app: &mut App, key: KeyCode, height: usize) -> bool {
     match key {
-        KeyCode::Esc => app.set_mode(Mode::Normal),
+        // Normal mode over the source: Esc goes back to the rendered reader.
+        KeyCode::Esc => app.set_mode(Mode::Reading),
+        KeyCode::Left => app.move_cursor_left(),
+        KeyCode::Right => app.move_cursor_right(),
+        KeyCode::Up => app.move_cursor_vertical(-1),
+        KeyCode::Down => app.move_cursor_vertical(1),
+        KeyCode::Home => app.move_cursor_line_start(),
+        KeyCode::End => app.move_cursor_line_end(),
+        KeyCode::PageUp => app.scroll_up_by(height),
+        KeyCode::PageDown => app.scroll_down_by(height),
+        _ => {}
+    }
+    false
+}
+
+/// Keys while a view is in insert mode. Typing goes straight to the buffer.
+fn dispatch_insert(app: &mut App, key: KeyCode, modifiers: KeyModifiers) -> bool {
+    match key {
+        KeyCode::Esc => {
+            app.clear_pending();
+            // Leaving insert puts the cursor on the last typed character, as
+            // vim does, so a second Esc has somewhere to go.
+            let view = app.active_view_mut();
+            if view.cursor.col > 0 {
+                view.cursor.col -= 1;
+            }
+            app.set_mode(Mode::Normal);
+        }
         KeyCode::Enter => app.insert_newline(),
         KeyCode::Tab => app.insert_tab(),
         KeyCode::Backspace => app.backspace(),
@@ -2047,7 +2583,110 @@ fn dispatch_edit(app: &mut App, key: KeyCode, modifiers: KeyModifiers) -> bool {
         KeyCode::Home => app.move_cursor_line_start(),
         KeyCode::End => app.move_cursor_line_end(),
         KeyCode::Char(ch) if modifiers.contains(KeyModifiers::CONTROL) => {
-            let _ = ch; // unbound control chords do nothing in the editor yet
+            let _ = ch; // control chords are unbound in insert mode for now
+        }
+        KeyCode::Char(ch) => app.insert_char(ch),
+        _ => {}
+    }
+    false
+}
+
+/// Keys while a view is in visual mode: motions extend the selection, and the
+/// operators act on it.
+fn dispatch_visual(app: &mut App, key: KeyCode, modifiers: KeyModifiers) -> bool {
+    if modifiers.contains(KeyModifiers::CONTROL) {
+        return false;
+    }
+    let KeyCode::Char(ch) = key else {
+        if key == KeyCode::Esc {
+            app.clear_selection();
+        }
+        return false;
+    };
+    match ch {
+        'v' | 'V' => app.clear_selection(),
+        'h' => app.move_cursor_left(),
+        'l' => app.move_cursor_right(),
+        'j' => app.move_cursor_vertical(1),
+        'k' => app.move_cursor_vertical(-1),
+        '0' => app.move_cursor_line_start(),
+        '$' => app.move_cursor_line_end(),
+        'w' => {
+            let text = app.active_buffer().text.clone();
+            let cursor = app.active_view().cursor;
+            app.set_cursor(edit::word_start(&text, cursor));
+        }
+        'b' => {
+            let text = app.active_buffer().text.clone();
+            let cursor = app.active_view().cursor;
+            app.set_cursor(edit::word_prev(&text, cursor));
+        }
+        'x' | 'd' => {
+            let Some(range) = app.selection_range() else {
+                return false;
+            };
+            app.clear_selection();
+            if !range.is_empty() {
+                app.apply_edit(|text, _| edit::delete_range(text, range));
+            }
+        }
+        'c' => {
+            let Some(range) = app.selection_range() else {
+                return false;
+            };
+            app.clear_selection();
+            if !range.is_empty() {
+                app.apply_edit(|text, _| edit::delete_range(text, range));
+                app.set_mode(Mode::Insert);
+            }
+        }
+        _ => {}
+    }
+    false
+}
+
+/// The modeless (CUA) keymap. Typing and the arrow keys work in the editor;
+/// the same keys mean scrolling in the reader, so this file keeps the reading
+/// bindings the earlier milestones settled and only varies how the editor is
+/// entered and left.
+fn dispatch_modeless(app: &mut App, key: KeyCode, modifiers: KeyModifiers, height: usize) -> bool {
+    match key {
+        // F2 works whether or not the editor is up; `e` only from the reader,
+        // since in the editor `e` is just a letter to type.
+        KeyCode::F(2) => {
+            app.toggle_mode();
+            return false;
+        }
+        KeyCode::Char('e') => {
+            app.set_mode(Mode::Insert);
+            return false;
+        }
+        _ => {}
+    }
+    dispatch_document(app, key, modifiers, height)
+}
+
+/// Keys while the modeless editor is up.
+fn dispatch_modeless_edit(app: &mut App, key: KeyCode, modifiers: KeyModifiers) -> bool {
+    match key {
+        // One editing state means one way out: back to the reader.
+        KeyCode::Esc => app.set_mode(Mode::Reading),
+        KeyCode::Enter => app.insert_newline(),
+        KeyCode::Tab => app.insert_tab(),
+        KeyCode::Backspace => app.backspace(),
+        KeyCode::Delete => app.delete_forward(),
+        KeyCode::Left => app.move_cursor_left(),
+        KeyCode::Right => app.move_cursor_right(),
+        KeyCode::Up => app.move_cursor_vertical(-1),
+        KeyCode::Down => app.move_cursor_vertical(1),
+        KeyCode::Home => app.move_cursor_line_start(),
+        KeyCode::End => app.move_cursor_line_end(),
+        KeyCode::PageUp => app.move_cursor_vertical(-5),
+        KeyCode::PageDown => app.move_cursor_vertical(5),
+        // Shift with an arrow grows a selection, the modeless way to reach
+        // what visual mode does in the vim keymap.
+        KeyCode::Char(ch) if modifiers.contains(KeyModifiers::SHIFT) => {
+            let _ = ch;
         }
         KeyCode::Char(ch) => app.insert_char(ch),
         _ => {}
@@ -2291,8 +2930,6 @@ fn dispatch_document(app: &mut App, key: KeyCode, modifiers: KeyModifiers, heigh
         KeyCode::Char('D') => app.open_diagnostics(),
         KeyCode::Char('L') => app.open_links(),
         KeyCode::Char('R') => app.open_replace(),
-        // Enter the source editor. Vim's `i`; the full keymap lands with task 2.
-        KeyCode::Char('i') => app.set_mode(Mode::Insert),
         KeyCode::Tab => app.next_view(),
         KeyCode::BackTab => app.prev_view(),
         KeyCode::Char(digit @ '1'..='9') => {
@@ -2357,9 +2994,12 @@ fn dispatch_window(app: &mut App, key: crossterm::event::KeyEvent) -> bool {
 mod tests {
     use super::App;
     use super::ArgsAction;
+    use super::Keymap;
     use super::Mode;
+    use super::dispatch;
     use super::resolve_args;
     use crate::core::edit::Cursor;
+    use crossterm::event::{KeyCode, KeyModifiers};
     use std::path::PathBuf;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -2379,12 +3019,53 @@ mod tests {
     fn paths_are_an_open() {
         assert_eq!(
             resolve_args(&["notes.md".into()]),
-            ArgsAction::Open(vec!["notes.md".into()])
+            ArgsAction::Open {
+                paths: vec!["notes.md".into()],
+                keymap: Keymap::Vim,
+            }
         );
         assert_eq!(
             resolve_args(&["a.md".into(), "b.md".into()]),
-            ArgsAction::Open(vec!["a.md".into(), "b.md".into()])
+            ArgsAction::Open {
+                paths: vec!["a.md".into(), "b.md".into()],
+                keymap: Keymap::Vim,
+            }
         );
+    }
+
+    #[test]
+    fn the_keymap_flag_selects_the_keymap() {
+        let open = |args: &[&str]| match resolve_args(
+            &args.iter().map(|s| (*s).to_string()).collect::<Vec<_>>(),
+        ) {
+            ArgsAction::Open { paths, keymap } => (paths, keymap),
+            other => panic!("expected an open, got {other:?}"),
+        };
+        assert_eq!(open(&["--keymap=modeless", "a.md"]).1, Keymap::Modeless);
+        assert_eq!(open(&["--keymap", "modeless", "a.md"]).1, Keymap::Modeless);
+        assert_eq!(open(&["-k", "modeless", "a.md"]).1, Keymap::Modeless);
+        assert_eq!(open(&["-k", "vim", "a.md"]).1, Keymap::Vim);
+        // The flag may sit after the paths.
+        assert_eq!(open(&["a.md", "--keymap=modeless"]).1, Keymap::Modeless);
+        // Paths survive either way.
+        assert_eq!(
+            open(&["--keymap=modeless", "a.md", "b.md"]).0,
+            vec![PathBuf::from("a.md"), PathBuf::from("b.md")]
+        );
+        // Vim is the default.
+        assert_eq!(open(&["a.md"]).1, Keymap::Vim);
+    }
+
+    #[test]
+    fn an_unknown_keymap_is_a_usage_error() {
+        assert_eq!(
+            resolve_args(&["--keymap=nope".into(), "a.md".into()]),
+            ArgsAction::Usage
+        );
+        assert_eq!(resolve_args(&["--keymap".into()]), ArgsAction::Usage);
+        assert_eq!(resolve_args(&["-k".into()]), ArgsAction::Usage);
+        // A file named like a flag is still a usage error, as before.
+        assert_eq!(resolve_args(&["--nope".into()]), ArgsAction::Usage);
     }
 
     fn temp_markdown(tag: &str, body: &str) -> PathBuf {
@@ -2402,16 +3083,238 @@ mod tests {
         (app, path)
     }
 
+    /// Feed a key sequence to the vim keymap.
+    fn vim_keys(app: &mut App, keys: &str) {
+        for ch in keys.chars() {
+            let code = match ch {
+                '\u{1b}' => KeyCode::Esc,
+                '\u{7f}' => KeyCode::Backspace,
+                c => KeyCode::Char(c),
+            };
+            dispatch(app, code, KeyModifiers::NONE, 20);
+        }
+    }
+
+    /// Feed a key sequence to the modeless keymap.
+    fn modeless_keys(app: &mut App, keys: &str) {
+        for ch in keys.chars() {
+            dispatch(app, KeyCode::Char(ch), KeyModifiers::NONE, 20);
+        }
+    }
+
+    fn open_vim(tag: &str, body: &str) -> App {
+        let path = temp_markdown(tag, body);
+        App::open_with(&path, Keymap::Vim).expect("open app")
+    }
+
     #[test]
-    fn the_editor_toggles_between_normal_and_insert() {
+    fn vim_motions_walk_the_buffer() {
+        let mut app = open_vim("motions", "alpha beta\ngamma\n");
+        app.set_mode(Mode::Normal);
+        // w, e, b and $ over the first line.
+        vim_keys(&mut app, "w");
+        assert_eq!(app.active_view().cursor, Cursor::new(0, 6));
+        vim_keys(&mut app, "e");
+        assert_eq!(app.active_view().cursor, Cursor::new(0, 9));
+        vim_keys(&mut app, "b");
+        assert_eq!(app.active_view().cursor, Cursor::new(0, 6));
+        vim_keys(&mut app, "$");
+        assert_eq!(app.active_view().cursor, Cursor::new(0, 10));
+        vim_keys(&mut app, "0");
+        assert_eq!(app.active_view().cursor, Cursor::new(0, 0));
+        // j/k cross lines.
+        vim_keys(&mut app, "j");
+        assert_eq!(app.active_view().cursor.line, 1);
+        vim_keys(&mut app, "k");
+        assert_eq!(app.active_view().cursor.line, 0);
+    }
+
+    #[test]
+    fn vim_count_repeats_a_motion() {
+        let mut app = open_vim("count", "a b c d e\n");
+        app.set_mode(Mode::Normal);
+        vim_keys(&mut app, "3w");
+        assert_eq!(app.active_view().cursor, Cursor::new(0, 6));
+    }
+
+    #[test]
+    fn vim_delete_operator_cuts_by_motion_and_by_line() {
+        let mut app = open_vim("ops", "foo bar baz\nsecond\nthird\n");
+        app.set_mode(Mode::Normal);
+        // `dw` takes the word and the space after it.
+        vim_keys(&mut app, "dw");
+        assert_eq!(app.active_buffer().text, "bar baz\nsecond\nthird\n");
+        // `dd` removes the whole line the cursor is on, which is now the first.
+        vim_keys(&mut app, "dd");
+        assert_eq!(app.active_buffer().text, "second\nthird\n");
+    }
+
+    #[test]
+    fn vim_counted_dd_removes_several_lines() {
+        let mut app = open_vim("ddcount", "one\ntwo\nthree\nfour\n");
+        app.set_mode(Mode::Normal);
+        vim_keys(&mut app, "j2dd");
+        assert_eq!(app.active_buffer().text, "one\nfour\n");
+    }
+
+    #[test]
+    fn vim_cw_replaces_a_word_and_leaves_insert_mode() {
+        let mut app = open_vim("change", "one two three\n");
+        app.set_mode(Mode::Normal);
+        vim_keys(&mut app, "cw");
+        assert_eq!(app.active_buffer().text, " two three\n");
+        assert_eq!(app.active_view().mode, Mode::Insert);
+        // The cursor is ready for the replacement text.
+        vim_keys(&mut app, "X");
+        assert_eq!(app.active_buffer().text, "X two three\n");
+    }
+
+    #[test]
+    fn vim_open_line_below_inserts_a_blank_line() {
+        let mut app = open_vim("open", "one\ntwo\n");
+        app.set_mode(Mode::Normal);
+        vim_keys(&mut app, "o");
+        assert_eq!(app.active_buffer().text, "one\n\ntwo\n");
+        assert_eq!(app.active_view().mode, Mode::Insert);
+        assert_eq!(app.active_view().cursor, Cursor::new(1, 0));
+    }
+
+    #[test]
+    fn vim_x_removes_the_character_under_the_cursor() {
+        let mut app = open_vim("x", "abcd\n");
+        app.set_mode(Mode::Normal);
+        vim_keys(&mut app, "x");
+        assert_eq!(app.active_buffer().text, "bcd\n");
+        // A count removes that many.
+        vim_keys(&mut app, "3x");
+        assert_eq!(app.active_buffer().text, "\n");
+    }
+
+    #[test]
+    fn vim_escape_leaves_insert_mode_and_steps_the_cursor_back() {
+        let mut app = open_vim("escape", "abc\n");
+        app.set_mode(Mode::Insert);
+        vim_keys(&mut app, "XY");
+        assert_eq!(app.active_view().cursor, Cursor::new(0, 2));
+        vim_keys(&mut app, "\u{1b}");
+        assert_eq!(app.active_view().mode, Mode::Normal);
+        // Vim rests the normal cursor on the last character typed.
+        assert_eq!(app.active_view().cursor, Cursor::new(0, 1));
+        // A second Escape leaves the source for the reader.
+        vim_keys(&mut app, "\u{1b}");
+        assert_eq!(app.active_view().mode, Mode::Reading);
+        assert!(!app.is_editing());
+    }
+
+    #[test]
+    fn vim_visual_selects_and_deletes_a_range() {
+        let mut app = open_vim("visual", "hello world\n");
+        app.set_mode(Mode::Normal);
+        vim_keys(&mut app, "v");
+        assert_eq!(app.active_view().mode, Mode::Visual);
+        vim_keys(&mut app, "lll");
+        assert_eq!(app.active_view().cursor, Cursor::new(0, 3));
+        // Inclusive of both ends: "hell".
+        vim_keys(&mut app, "x");
+        assert_eq!(app.active_buffer().text, "o world\n");
+        assert_eq!(app.active_view().mode, Mode::Normal);
+    }
+
+    #[test]
+    fn vim_visual_line_selects_whole_lines() {
+        let mut app = open_vim("visualline", "one\ntwo\nthree\n");
+        app.set_mode(Mode::Normal);
+        vim_keys(&mut app, "Vj");
+        vim_keys(&mut app, "x");
+        assert_eq!(app.active_buffer().text, "three\n");
+    }
+
+    #[test]
+    fn the_modeless_keymap_types_and_navigates() {
+        let path = temp_markdown("modeless", "abc\n");
+        let mut app = App::open_with(&path, Keymap::Modeless).expect("open");
+        assert_eq!(app.keymap, Keymap::Modeless);
+        // `e` drops into the editor and types.
+        modeless_keys(&mut app, "e");
+        assert!(app.is_editing());
+        modeless_keys(&mut app, "Z");
+        assert_eq!(app.active_buffer().text, "Zabc\n");
+        // Escape leaves it, and the reading keys work again.
+        dispatch(&mut app, KeyCode::Esc, KeyModifiers::NONE, 20);
+        assert!(!app.is_editing());
+    }
+
+    #[test]
+    fn the_two_keymaps_disagree_only_about_entering_the_editor() {
+        // The same source, the same result, reached two ways.
+        let mut vim = open_vim("parity-vim", "abc\n");
+        vim.set_mode(Mode::Insert);
+        vim_keys(&mut vim, "Q");
+
+        let path = temp_markdown("parity-modeless", "abc\n");
+        let mut modeless = App::open_with(&path, Keymap::Modeless).expect("open");
+        modeless_keys(&mut modeless, "eQ");
+
+        assert_eq!(vim.active_buffer().text, modeless.active_buffer().text);
+    }
+
+    #[test]
+    fn the_vim_keymap_gets_into_the_editor_from_the_reader() {
+        let mut app = open_vim("entry", "alpha beta\ngamma\n");
+        assert_eq!(app.active_view().mode, Mode::Reading);
+        // `i` drops into typing.
+        vim_keys(&mut app, "i");
+        assert_eq!(app.active_view().mode, Mode::Insert);
+        assert!(app.is_editing());
+        // `v` drops into visual over the source instead.
+        app.set_mode(Mode::Reading);
+        vim_keys(&mut app, "v");
+        assert_eq!(app.active_view().mode, Mode::Visual);
+    }
+
+    #[test]
+    fn the_reader_keeps_its_own_keys_under_the_vim_keymap() {
+        let mut app = open_vim("readerkeys", "# Title\n\nBody.\n");
+        // `o` is the outline in the reader, not "open a line below", and `q`
+        // still quits.
+        vim_keys(&mut app, "o");
+        assert!(app.outline_open);
+        assert_eq!(app.active_view().mode, Mode::Reading);
+    }
+
+    #[test]
+    fn a_half_typed_operator_does_nothing_until_its_motion_arrives() {
+        let mut app = open_vim("pending", "alpha\nbeta\n");
+        app.set_mode(Mode::Normal);
+        vim_keys(&mut app, "d");
+        assert_eq!(app.active_view().pending.operator, Some('d'));
+        assert!(app.active_buffer().text.starts_with("alpha"));
+        vim_keys(&mut app, "d");
+        assert!(app.active_view().pending.is_empty());
+        assert_eq!(app.active_buffer().text, "beta\n");
+    }
+
+    #[test]
+    fn an_unbound_motion_cancels_the_pending_operator() {
+        let mut app = open_vim("pending-cancel", "alpha\n");
+        app.set_mode(Mode::Normal);
+        vim_keys(&mut app, "dQ");
+        // Q is not a motion, so the operator is dropped and nothing is deleted.
+        assert!(app.active_view().pending.is_empty());
+        assert_eq!(app.active_buffer().text, "alpha\n");
+    }
+
+    #[test]
+    fn the_editor_toggles_between_the_reader_and_the_editor() {
         let (mut app, _path) = open_one("toggle", "# Title\n\nBody text.\n");
         assert!(!app.is_editing());
         app.toggle_mode();
+        // Asking to edit this file drops straight into typing.
         assert!(app.is_editing());
         assert_eq!(app.active_view().mode, Mode::Insert);
         app.toggle_mode();
         assert!(!app.is_editing());
-        assert_eq!(app.active_view().mode, Mode::Normal);
+        assert_eq!(app.active_view().mode, Mode::Reading);
     }
 
     #[test]

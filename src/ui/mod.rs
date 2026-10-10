@@ -97,6 +97,9 @@ impl Theme {
                 .add_modifier(Modifier::BOLD),
             // Reverse video reads as a block cursor on any background.
             Role::Cursor => Style::default().add_modifier(Modifier::REVERSED),
+            // A muted background so the selection reads as a band behind the
+            // text without competing with the active overlay rows.
+            Role::Selection => Style::default().bg(Color::Indexed(238)),
         }
     }
 }
@@ -541,6 +544,64 @@ pub fn paint_cursor(
         && let Some(slot) = cells.get_mut(x as usize)
     {
         *slot = Role::Cursor;
+    }
+}
+
+/// Paint a visual-mode selection over the source rows.
+///
+/// `start` and `end` are `(line, column)` pairs in source coordinates; the
+/// selection is inclusive of `end`, which is how a characterwise selection
+/// behaves in vim. Rows are scrolled and panned like the rest of the editor,
+/// so the highlight lines up with the text it covers.
+#[allow(clippy::too_many_arguments)]
+pub fn paint_selection(
+    theme: &Theme,
+    area: Rect,
+    start: (usize, usize),
+    end: (usize, usize),
+    scroll: usize,
+    x_scroll: usize,
+    buf: &mut Buffer,
+    mut roles: Option<&mut Vec<Vec<Role>>>,
+) {
+    let (first, last) = if start <= end {
+        (start, end)
+    } else {
+        (end, start)
+    };
+    let style = theme.style(Role::Selection);
+    for line in first.0..=last.0 {
+        let Some(row) = line.checked_sub(scroll) else {
+            continue;
+        };
+        if row >= area.height as usize {
+            continue;
+        }
+        // The first and last rows start and stop at the selection's columns;
+        // rows between them are covered whole.
+        let from = if line == first.0 { first.1 } else { 0 };
+        let to = if line == last.0 {
+            last.1 + 1
+        } else {
+            area.width as usize
+        };
+        let from = from.saturating_sub(x_scroll);
+        let to = to.saturating_sub(x_scroll);
+        if from >= to || from >= area.width as usize {
+            continue;
+        }
+        let to = to.min(area.width as usize);
+        let y = area.y + row as u16;
+        for x in (area.x + from as u16)..(area.x + to as u16) {
+            buf[(x, y)].set_style(style);
+        }
+        mark_row(
+            &mut roles,
+            y as usize,
+            area.x as usize + from,
+            to - from,
+            Role::Selection,
+        );
     }
 }
 
