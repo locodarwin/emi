@@ -353,17 +353,19 @@ pub fn paint_list_overlay(
 }
 
 /// The fuzzy file picker overlay: the query is the title row, matches follow.
+#[allow(clippy::too_many_arguments)]
 pub fn paint_picker(
     theme: &Theme,
     area: Rect,
     query: &str,
+    hint: &str,
     rows: &[String],
     selection: usize,
     buf: &mut Buffer,
     roles: Option<&mut Vec<Vec<Role>>>,
 ) {
     let title = if query.is_empty() {
-        "type to filter files…".to_string()
+        hint.to_string()
     } else {
         query.to_string()
     };

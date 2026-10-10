@@ -124,6 +124,14 @@ pub enum SplitMode {
     Split(Direction),
 }
 
+/// The cross-file search overlay: the query, its hits, and the selected one.
+#[derive(Debug, Clone)]
+pub struct FileSearchState {
+    pub query: String,
+    pub hits: Vec<files::FileHit>,
+    pub selection: usize,
+}
+
 /// A pending "create this missing file?" confirmation: the path to create and
 /// where to open it once created.
 #[derive(Debug, Clone)]
@@ -230,6 +238,8 @@ pub struct App {
     pub root: PathBuf,
     pub browser: Option<FileBrowserState>,
     pub picker: Option<PickerState>,
+    /// The cross-file search overlay.
+    pub file_search: Option<FileSearchState>,
     /// The document link list overlay.
     pub links_open: bool,
     pub link_selection: usize,
@@ -262,6 +272,7 @@ impl App {
             root,
             browser: None,
             picker: None,
+            file_search: None,
             links_open: false,
             link_selection: 0,
             confirm_create: None,
@@ -814,6 +825,60 @@ impl App {
         let _ = self.open_path(&path, width);
     }
 
+    // -- cross-file search --------------------------------------------------
+
+    /// The most hits the overlay will show, to keep a common word from
+    /// ballooning the list (and the scan bounded).
+    const MAX_FILE_HITS: usize = 500;
+
+    fn open_file_search(&mut self) {
+        self.file_search = Some(FileSearchState {
+            query: String::new(),
+            hits: Vec::new(),
+            selection: 0,
+        });
+    }
+
+    fn refresh_file_search(&mut self) {
+        let root = self.root.clone();
+        let Some(state) = &mut self.file_search else {
+            return;
+        };
+        state.hits = files::search_tree(&root, &state.query, Self::MAX_FILE_HITS);
+        state.selection = 0;
+    }
+
+    fn file_search_move(&mut self, delta: i32) {
+        let Some(state) = &mut self.file_search else {
+            return;
+        };
+        let len = state.hits.len();
+        if len > 0 {
+            state.selection = (state.selection as i32 + delta).rem_euclid(len as i32) as usize;
+        }
+    }
+
+    /// Open the selected hit's file and scroll to its line.
+    fn file_search_activate(&mut self) {
+        let Some(state) = &self.file_search else {
+            return;
+        };
+        let Some(hit) = state.hits.get(state.selection).cloned() else {
+            return;
+        };
+        self.file_search = None;
+        let width = self.views[self.active].layout_width();
+        if self.open_path(&hit.path, width).is_err() {
+            return;
+        }
+        if let Some(display) = self.views[self.active]
+            .layout
+            .display_row_for_source_line(hit.line)
+        {
+            self.views[self.active].scroll = display;
+        }
+    }
+
     // -- links --------------------------------------------------------------
 
     /// The links of the focused view's document, in document order.
@@ -1007,6 +1072,24 @@ fn run_loop(
             .unwrap_or_default();
         let browser_dir = app.browser.as_ref().map(|browser| browser.dir.clone());
         let browser_selection = app.browser.as_ref().map_or(0, |browser| browser.selection);
+        let file_search_rows: Vec<String> = app
+            .file_search
+            .as_ref()
+            .map(|state| {
+                state
+                    .hits
+                    .iter()
+                    .map(|hit| {
+                        let rel = hit
+                            .path
+                            .strip_prefix(&app.root)
+                            .map(|p| p.display().to_string())
+                            .unwrap_or_else(|_| hit.path.display().to_string());
+                        format!("{rel}:{}  {}", hit.line, hit.text)
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
         let browser_rows: Vec<(String, Role)> = app
             .browser
             .as_ref()
@@ -1131,8 +1214,20 @@ fn run_loop(
                     theme,
                     active_area,
                     &picker_query,
+                    "type to filter files…",
                     &picker_rows,
                     picker_selection,
+                    frame.buffer_mut(),
+                    None,
+                );
+            } else if let Some(state) = &app.file_search {
+                paint_picker(
+                    theme,
+                    active_area,
+                    &state.query,
+                    "type to search files…",
+                    &file_search_rows,
+                    state.selection,
                     frame.buffer_mut(),
                     None,
                 );
@@ -1237,6 +1332,9 @@ fn dispatch(app: &mut App, key: KeyCode, modifiers: KeyModifiers, height: usize)
     if app.browser.is_some() {
         return dispatch_browser(app, key);
     }
+    if app.file_search.is_some() {
+        return dispatch_file_search(app, key, modifiers);
+    }
     if app.links_open {
         return dispatch_links(app, key);
     }
@@ -1297,6 +1395,30 @@ fn dispatch_picker(app: &mut App, key: KeyCode, modifiers: KeyModifiers) -> bool
         KeyCode::Char('k') | KeyCode::Up => app.picker_move(-1),
         KeyCode::Enter => app.picker_activate(),
         KeyCode::Esc => app.picker = None,
+        _ => {}
+    }
+    false
+}
+
+fn dispatch_file_search(app: &mut App, key: KeyCode, modifiers: KeyModifiers) -> bool {
+    let ctrl = modifiers.contains(KeyModifiers::CONTROL);
+    match key {
+        KeyCode::Char(c) if !c.is_control() && !ctrl => {
+            if let Some(state) = &mut app.file_search {
+                state.query.push(c);
+            }
+            app.refresh_file_search();
+        }
+        KeyCode::Backspace => {
+            if let Some(state) = &mut app.file_search {
+                state.query.pop();
+            }
+            app.refresh_file_search();
+        }
+        KeyCode::Down => app.file_search_move(1),
+        KeyCode::Up => app.file_search_move(-1),
+        KeyCode::Enter => app.file_search_activate(),
+        KeyCode::Esc => app.file_search = None,
         _ => {}
     }
     false
@@ -1383,6 +1505,7 @@ fn dispatch_document(app: &mut App, key: KeyCode, modifiers: KeyModifiers, heigh
             KeyCode::Char('w') => app.want_window_cmd = true,
             KeyCode::Char('p') => app.open_picker(),
             KeyCode::Char('b') => app.open_browser(),
+            KeyCode::Char('f') => app.open_file_search(),
             _ => {}
         }
         // A lone Ctrl-W waits for its command key; other Ctrl combos that are
@@ -1815,6 +1938,49 @@ mod tests {
         app.copy_selected_link();
         assert_eq!(app.status_message.as_deref(), Some("Copied: b.md"));
         assert_eq!(app.views.len(), 1, "copying opens nothing");
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn cross_file_search_finds_and_opens_a_hit() {
+        let root = temp_tree(&["a.md", "sub/b.md"]);
+        std::fs::write(root.join("a.md"), "# A\n\nalpha body\n").expect("write");
+        std::fs::write(root.join("sub/b.md"), "# B\n\nneedle here\nmore\n").expect("write");
+        let mut app = App::open(&root.join("a.md")).expect("open a");
+        app.open_file_search();
+        app.file_search.as_mut().unwrap().query = "needle".to_string();
+        app.refresh_file_search();
+        let state = app.file_search.as_ref().unwrap();
+        assert_eq!(state.hits.len(), 1);
+        assert_eq!(state.hits[0].line, 3);
+
+        app.file_search_activate();
+        assert!(app.file_search.is_none(), "opening closes the overlay");
+        assert!(app.active_buffer().path.ends_with("sub/b.md"));
+        assert!(
+            app.views[app.active].scroll > 0,
+            "the view scrolled to the matching line"
+        );
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn cross_file_search_refreshes_on_each_query() {
+        let root = temp_tree(&["a.md"]);
+        std::fs::write(root.join("a.md"), "alpha\nbeta\n").expect("write");
+        let mut app = App::open(&root.join("a.md")).expect("open a");
+        app.open_file_search();
+        app.refresh_file_search();
+        assert_eq!(
+            app.file_search.as_ref().unwrap().hits.len(),
+            0,
+            "empty query"
+        );
+        app.file_search.as_mut().unwrap().query = "beta".to_string();
+        app.refresh_file_search();
+        assert_eq!(app.file_search.as_ref().unwrap().hits.len(), 1);
+        app.file_search_move(1);
+        assert_eq!(app.file_search.as_ref().unwrap().selection, 0, "wraps");
         let _ = std::fs::remove_dir_all(root);
     }
 }

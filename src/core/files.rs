@@ -156,6 +156,43 @@ fn subsequence_score(query: &str, lower: &str) -> Option<i64> {
     )
 }
 
+/// A full-text hit: which file, which 1-based source line, and the line text.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FileHit {
+    pub path: PathBuf,
+    pub line: usize,
+    pub text: String,
+}
+
+/// Full-text search for `query` across every markdown file under `root`,
+/// case-insensitively, in file order and then line order. Stops once `max_hits`
+/// hits are collected so a common word cannot balloon the overlay.
+pub fn search_tree(root: &Path, query: &str, max_hits: usize) -> Vec<FileHit> {
+    let mut hits = Vec::new();
+    if query.is_empty() || max_hits == 0 {
+        return hits;
+    }
+    let needle = query.to_lowercase();
+    for path in scan_markdown(root) {
+        let Ok(text) = std::fs::read_to_string(&path) else {
+            continue;
+        };
+        for (index, line) in text.lines().enumerate() {
+            if line.to_lowercase().contains(&needle) {
+                hits.push(FileHit {
+                    path: path.clone(),
+                    line: index + 1,
+                    text: line.trim().to_string(),
+                });
+                if hits.len() >= max_hits {
+                    return hits;
+                }
+            }
+        }
+    }
+    hits
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -245,5 +282,42 @@ mod tests {
         // even though both are subsequence matches.
         let idx = fuzzy_match("em", &candidates);
         assert_eq!(idx.first(), Some(&0));
+    }
+
+    #[test]
+    fn search_tree_reports_file_line_and_text() {
+        let root = scratch_tree(&["a.md", "sub/b.md"]);
+        std::fs::write(root.join("a.md"), "hello\nworld\nHELLO again\n").expect("write a");
+        std::fs::write(root.join("sub/b.md"), "nothing\nhello there\n").expect("write b");
+        let hits = search_tree(&root, "hello", 100);
+        let rel: Vec<(String, usize, String)> = hits
+            .iter()
+            .map(|h| {
+                (
+                    h.path.strip_prefix(&root).unwrap().display().to_string(),
+                    h.line,
+                    h.text.clone(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            rel,
+            vec![
+                ("a.md".to_string(), 1, "hello".to_string()),
+                ("a.md".to_string(), 3, "HELLO again".to_string()),
+                ("sub/b.md".to_string(), 2, "hello there".to_string()),
+            ],
+            "case-insensitive, file order then line order"
+        );
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn search_tree_respects_the_hit_cap_and_skips_empty_queries() {
+        let root = scratch_tree(&["a.md"]);
+        std::fs::write(root.join("a.md"), "x\nx\nx\nx\nx\n").expect("write");
+        assert_eq!(search_tree(&root, "x", 2).len(), 2);
+        assert!(search_tree(&root, "", 100).is_empty());
+        let _ = std::fs::remove_dir_all(root);
     }
 }

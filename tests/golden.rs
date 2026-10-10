@@ -91,14 +91,14 @@ fn role_code(role: Role) -> char {
         Role::Tab => 'a',
         Role::TabActive => 'A',
         Role::Picker => 'p',
-        Role::PickerActive => 'P',
+        Role::PickerActive => 'Q',
         Role::BrowserDir => 'D',
         Role::BrowserFile => 'f',
         Role::BrowserActive => 'B',
-        Role::BrowserTitle => 't',
+        Role::BrowserTitle => 'W',
         Role::LinkItem => 'k',
         Role::LinkActive => 'K',
-        Role::LinkTitle => 'T',
+        Role::LinkTitle => 'Y',
     }
 }
 
@@ -491,6 +491,7 @@ fn golden_fuzzy_picker() {
                 &theme,
                 Rect::new(0, 0, w, h),
                 query,
+                "type to filter files…",
                 &rows,
                 selection,
                 buf,
@@ -549,4 +550,28 @@ fn golden_links_overlay() {
         );
     });
     emit("links.open", w, h, 0, &screen, &attr);
+}
+
+#[test]
+fn golden_cross_file_search() {
+    let theme = Theme;
+    let rows: Vec<String> = vec![
+        "a.md:1  alpha".to_string(),
+        "sub/b.md:3  needle here".to_string(),
+        "sub/b.md:4  more needle".to_string(),
+    ];
+    let (w, h) = (52u16, 7u16);
+    let (screen, attr) = capture_with(w, h, |buf, roles| {
+        paint_picker(
+            &theme,
+            Rect::new(0, 0, w, h),
+            "needle",
+            "type to search files…",
+            &rows,
+            1,
+            buf,
+            Some(roles),
+        );
+    });
+    emit("file_search.query", w, h, 0, &screen, &attr);
 }
