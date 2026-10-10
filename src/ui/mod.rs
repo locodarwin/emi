@@ -67,6 +67,22 @@ impl Theme {
                 .bg(Color::Blue)
                 .fg(Color::White)
                 .add_modifier(Modifier::BOLD),
+            Role::Picker => Style::default(),
+            Role::PickerActive => Style::default()
+                .bg(Color::Blue)
+                .fg(Color::White)
+                .add_modifier(Modifier::BOLD),
+            Role::BrowserDir => Style::default()
+                .fg(Color::LightBlue)
+                .add_modifier(Modifier::BOLD),
+            Role::BrowserFile => Style::default().fg(Color::Gray),
+            Role::BrowserActive => Style::default()
+                .bg(Color::Blue)
+                .fg(Color::White)
+                .add_modifier(Modifier::BOLD),
+            Role::BrowserTitle => Style::default()
+                .fg(Color::Cyan)
+                .add_modifier(Modifier::BOLD),
             Role::StatusLine => Style::default()
                 .fg(Color::White)
                 .bg(Color::Blue)
@@ -266,6 +282,118 @@ pub fn paint_tabs(
             x += 1;
         }
     }
+}
+
+/// Paint a title row plus a centered, clipped list of rows over a window
+/// area. Each row carries its own role; the selected row uses `active_role`.
+/// Shared by the file browser and the fuzzy picker overlays.
+#[allow(clippy::too_many_arguments)]
+pub fn paint_list_overlay(
+    theme: &Theme,
+    area: Rect,
+    title: &str,
+    title_role: Role,
+    rows: &[(String, Role)],
+    selection: usize,
+    active_role: Role,
+    buf: &mut Buffer,
+    mut roles: Option<&mut Vec<Vec<Role>>>,
+) {
+    if area.width == 0 || area.height == 0 {
+        return;
+    }
+    let width = area.width as usize;
+    // Clear the overlay so it reads as a panel over the document.
+    for y in area.y..area.y + area.height {
+        for x in area.x..area.x + area.width {
+            buf[(x, y)].reset();
+        }
+    }
+    buf.set_stringn(area.x, area.y, title, width, theme.style(title_role));
+    mark_row(
+        &mut roles,
+        area.y as usize,
+        area.x as usize,
+        title.chars().count().min(width),
+        title_role,
+    );
+    // Keep the selection visible by centering it on the list viewport.
+    let list_height = (area.height.saturating_sub(1)) as usize;
+    let visible_start = selection.saturating_sub(list_height / 2);
+    for (offset, (index, (row, row_role))) in rows
+        .iter()
+        .enumerate()
+        .skip(visible_start)
+        .take(list_height)
+        .enumerate()
+    {
+        let used_role = if index == selection {
+            active_role
+        } else {
+            *row_role
+        };
+        let y = area.y + 1 + offset as u16;
+        buf.set_stringn(area.x, y, row, width, theme.style(used_role));
+        mark_row(
+            &mut roles,
+            y as usize,
+            area.x as usize,
+            row.chars().count().min(width),
+            used_role,
+        );
+    }
+}
+
+/// The fuzzy file picker overlay: the query is the title row, matches follow.
+pub fn paint_picker(
+    theme: &Theme,
+    area: Rect,
+    query: &str,
+    rows: &[String],
+    selection: usize,
+    buf: &mut Buffer,
+    roles: Option<&mut Vec<Vec<Role>>>,
+) {
+    let title = if query.is_empty() {
+        "type to filter files…".to_string()
+    } else {
+        query.to_string()
+    };
+    let pairs: Vec<(String, Role)> = rows.iter().map(|row| (row.clone(), Role::Picker)).collect();
+    paint_list_overlay(
+        theme,
+        area,
+        &title,
+        Role::Prompt,
+        &pairs,
+        selection,
+        Role::PickerActive,
+        buf,
+        roles,
+    );
+}
+
+/// The file browser overlay: the current directory is the title row.
+pub fn paint_browser(
+    theme: &Theme,
+    area: Rect,
+    dir: &Path,
+    rows: &[(String, Role)],
+    selection: usize,
+    buf: &mut Buffer,
+    roles: Option<&mut Vec<Vec<Role>>>,
+) {
+    paint_list_overlay(
+        theme,
+        area,
+        &dir.display().to_string(),
+        Role::BrowserTitle,
+        rows,
+        selection,
+        Role::BrowserActive,
+        buf,
+        roles,
+    );
 }
 
 /// Paint the status line: file name, source line, page percent, scroll and

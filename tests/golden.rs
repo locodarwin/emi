@@ -17,7 +17,8 @@ use emi::core::md::render;
 use emi::core::model::Role;
 use emi::core::stats;
 use emi::ui::{
-    Theme, paint, paint_diagnostics, paint_outline, paint_stats, paint_status, paint_tabs,
+    Theme, paint, paint_browser, paint_diagnostics, paint_outline, paint_picker, paint_stats,
+    paint_status, paint_tabs,
 };
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
@@ -89,6 +90,12 @@ fn role_code(role: Role) -> char {
         Role::StatusLine => 'S',
         Role::Tab => 'a',
         Role::TabActive => 'A',
+        Role::Picker => 'p',
+        Role::PickerActive => 'P',
+        Role::BrowserDir => 'D',
+        Role::BrowserFile => 'f',
+        Role::BrowserActive => 'B',
+        Role::BrowserTitle => 't',
     }
 }
 
@@ -463,4 +470,54 @@ fn golden_split_windows() {
         );
     });
     emit("split.stacked", 80, 24, 0, &screen, &attr);
+}
+
+#[test]
+fn golden_fuzzy_picker() {
+    let theme = Theme;
+    let rows: Vec<String> = vec![
+        "notes/emi.md".to_string(),
+        "notes/roadmap.md".to_string(),
+        "docs/readme-notes.md".to_string(),
+        "archive/old-readme.md".to_string(),
+    ];
+    let (w, h) = (44u16, 7u16);
+    for (query, selection, tag) in [("", 0usize, "empty"), ("read", 1, "query")] {
+        let (screen, attr) = capture_with(w, h, |buf, roles| {
+            paint_picker(
+                &theme,
+                Rect::new(0, 0, w, h),
+                query,
+                &rows,
+                selection,
+                buf,
+                Some(roles),
+            );
+        });
+        emit(&format!("picker.{tag}"), w, h, 0, &screen, &attr);
+    }
+}
+
+#[test]
+fn golden_file_browser() {
+    let theme = Theme;
+    let rows: Vec<(String, Role)> = vec![
+        ("notes/".to_string(), Role::BrowserDir),
+        ("src/".to_string(), Role::BrowserDir),
+        ("README.md".to_string(), Role::BrowserFile),
+        ("emi.md".to_string(), Role::BrowserFile),
+    ];
+    let (w, h) = (44u16, 7u16);
+    let (screen, attr) = capture_with(w, h, |buf, roles| {
+        paint_browser(
+            &theme,
+            Rect::new(0, 0, w, h),
+            Path::new("~/Projects/emi"),
+            &rows,
+            2,
+            buf,
+            Some(roles),
+        );
+    });
+    emit("browser.open", w, h, 0, &screen, &attr);
 }

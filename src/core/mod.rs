@@ -1,4 +1,5 @@
 pub mod diag;
+pub mod files;
 pub mod layout;
 pub mod md;
 pub mod model;

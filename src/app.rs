@@ -19,14 +19,15 @@ use ratatui::backend::CrosstermBackend;
 use ratatui::layout::Rect;
 
 use crate::core::diag::{self, Diagnostic};
+use crate::core::files::{self, Entry};
 use crate::core::layout::Layout;
 use crate::core::md;
-use crate::core::model::RenderedDoc;
+use crate::core::model::{RenderedDoc, Role};
 use crate::core::search::{self, SearchMatch};
 use crate::core::stats::{self, ReadingStats};
 use crate::ui::{
-    Theme, paint, paint_diagnostics, paint_outline, paint_prompt, paint_stats, paint_status,
-    paint_tabs,
+    Theme, paint, paint_browser, paint_diagnostics, paint_outline, paint_picker, paint_prompt,
+    paint_stats, paint_status, paint_tabs,
 };
 use crate::window::{Axis, Direction, Grow, Window};
 
@@ -67,6 +68,8 @@ Keys (reading mode):
   Ctrl-W o                       keep only the focused window
   Ctrl-W + - < >                 resize the focused window
   Ctrl-W =                       equalize window sizes
+  Ctrl-P                         fuzzy file picker
+  Ctrl-B                         file browser
   z                              toggle soft wrap
   o                              toggle the outline panel
   [  ]                           previous / next heading
@@ -87,6 +90,27 @@ pub struct SearchState {
     pub matches: Vec<SearchMatch>,
     /// Index of the current match in `matches`.
     pub cursor: usize,
+}
+
+/// The file browser overlay: the directory on screen, its entries, and the
+/// cursor.
+#[derive(Debug, Clone)]
+pub struct FileBrowserState {
+    pub dir: PathBuf,
+    pub entries: Vec<Entry>,
+    pub selection: usize,
+}
+
+/// The fuzzy file picker overlay: the query plus the tree's markdown files,
+/// filtered best-first.
+#[derive(Debug, Clone)]
+pub struct PickerState {
+    pub query: String,
+    /// Every markdown file under the tree root, in scan order.
+    pub all: Vec<PathBuf>,
+    /// Files matching `query`, best-first.
+    pub results: Vec<PathBuf>,
+    pub selection: usize,
 }
 
 /// A file loaded into the workspace: its path, canonical identity, raw text,
@@ -183,6 +207,10 @@ pub struct App {
     pub tree: Window,
     /// Set while a `Ctrl-W` window command prefix is awaiting its next key.
     pub want_window_cmd: bool,
+    /// Tree root for the browser and picker: the directory of the first file.
+    pub root: PathBuf,
+    pub browser: Option<FileBrowserState>,
+    pub picker: Option<PickerState>,
     pub outline_open: bool,
     pub outline_selection: usize,
     pub stats_open: bool,
@@ -195,12 +223,19 @@ impl App {
     pub fn open(path: &Path) -> Result<Self, String> {
         let buffer = Buffer::open(path)?;
         let view = View::new(0, &buffer.doc, 80);
+        let root = std::fs::canonicalize(path)
+            .ok()
+            .and_then(|resolved| resolved.parent().map(Path::to_path_buf))
+            .unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
         Ok(Self {
             buffers: vec![buffer],
             views: vec![view],
             active: 0,
             tree: Window::new(0),
             want_window_cmd: false,
+            root,
+            browser: None,
+            picker: None,
             outline_open: false,
             outline_selection: 0,
             stats_open: false,
@@ -596,6 +631,126 @@ impl App {
             }
         }
     }
+
+    // -- file browser -------------------------------------------------------
+
+    fn open_browser(&mut self) {
+        let dir = self
+            .active_buffer()
+            .path
+            .parent()
+            .map(Path::to_path_buf)
+            .unwrap_or_else(|| self.root.clone());
+        self.browser = Some(FileBrowserState {
+            entries: files::dir_entries(&dir),
+            dir,
+            selection: 0,
+        });
+    }
+
+    /// Enter in the browser: descend into a directory or open a file.
+    fn browser_activate(&mut self) {
+        let Some(browser) = &self.browser else {
+            return;
+        };
+        let Some(entry) = browser.entries.get(browser.selection) else {
+            return;
+        };
+        if entry.is_dir {
+            let dir = entry.path.clone();
+            self.browser = Some(FileBrowserState {
+                entries: files::dir_entries(&dir),
+                dir,
+                selection: 0,
+            });
+        } else {
+            let path = entry.path.clone();
+            let width = self.views[self.active].layout_width();
+            self.browser = None;
+            let _ = self.open_path(&path, width);
+        }
+    }
+
+    /// Move to the parent directory, keeping the directory we came from
+    /// selected.
+    fn browser_up(&mut self) {
+        let Some(browser) = &self.browser else {
+            return;
+        };
+        let current = browser.dir.clone();
+        let Some(parent) = current.parent().map(Path::to_path_buf) else {
+            return;
+        };
+        let entries = files::dir_entries(&parent);
+        let selection = entries
+            .iter()
+            .position(|entry| entry.path == current)
+            .unwrap_or(0);
+        self.browser = Some(FileBrowserState {
+            dir: parent,
+            entries,
+            selection,
+        });
+    }
+
+    fn browser_move(&mut self, delta: i32) {
+        if let Some(browser) = &mut self.browser
+            && !browser.entries.is_empty()
+        {
+            let len = browser.entries.len() as i32;
+            browser.selection = (browser.selection as i32 + delta).rem_euclid(len) as usize;
+        }
+    }
+
+    // -- fuzzy picker -------------------------------------------------------
+
+    fn open_picker(&mut self) {
+        let all = files::scan_markdown(&self.root);
+        self.picker = Some(PickerState {
+            query: String::new(),
+            results: all.clone(),
+            all,
+            selection: 0,
+        });
+    }
+
+    fn refresh_picker(&mut self) {
+        let Some(picker) = &mut self.picker else {
+            return;
+        };
+        let candidates: Vec<String> = picker
+            .all
+            .iter()
+            .map(|path| path.display().to_string())
+            .collect();
+        let ranked = files::fuzzy_match(&picker.query, &candidates);
+        picker.results = ranked
+            .into_iter()
+            .map(|index| picker.all[index].clone())
+            .collect();
+        picker.selection = 0;
+    }
+
+    fn picker_move(&mut self, delta: i32) {
+        if let Some(picker) = &mut self.picker
+            && !picker.results.is_empty()
+        {
+            let len = picker.results.len() as i32;
+            picker.selection = (picker.selection as i32 + delta).rem_euclid(len) as usize;
+        }
+    }
+
+    fn picker_activate(&mut self) {
+        let Some(picker) = &self.picker else {
+            return;
+        };
+        let Some(path) = picker.results.get(picker.selection).cloned() else {
+            return;
+        };
+        let width = self.views[self.active].layout_width();
+        self.picker = None;
+        let _ = self.open_path(&path, width);
+    }
 }
 
 fn file_name(path: &Path) -> String {
@@ -674,6 +829,48 @@ fn run_loop(
                 None
             }
         };
+        // Picker and browser overlays are precomputed so the draw closure only
+        // borrows them.
+        let picker_query = app
+            .picker
+            .as_ref()
+            .map(|p| p.query.clone())
+            .unwrap_or_default();
+        let picker_selection = app.picker.as_ref().map_or(0, |p| p.selection);
+        let picker_rows: Vec<String> = app
+            .picker
+            .as_ref()
+            .map(|picker| {
+                picker
+                    .results
+                    .iter()
+                    .map(|path| {
+                        path.strip_prefix(&app.root)
+                            .map(|rel| rel.display().to_string())
+                            .unwrap_or_else(|_| path.display().to_string())
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        let browser_dir = app.browser.as_ref().map(|browser| browser.dir.clone());
+        let browser_selection = app.browser.as_ref().map_or(0, |browser| browser.selection);
+        let browser_rows: Vec<(String, Role)> = app
+            .browser
+            .as_ref()
+            .map(|browser| {
+                browser
+                    .entries
+                    .iter()
+                    .map(|entry| {
+                        if entry.is_dir {
+                            (format!("{}/", entry.name), Role::BrowserDir)
+                        } else {
+                            (entry.name.clone(), Role::BrowserFile)
+                        }
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
 
         let views = &app.views;
         let buffers = &app.buffers;
@@ -753,6 +950,26 @@ fn run_loop(
                     )
                 };
                 paint_prompt(theme, prompt_area, &shown, frame.buffer_mut(), None);
+            } else if app.picker.is_some() {
+                paint_picker(
+                    theme,
+                    active_area,
+                    &picker_query,
+                    &picker_rows,
+                    picker_selection,
+                    frame.buffer_mut(),
+                    None,
+                );
+            } else if let Some(dir) = &browser_dir {
+                paint_browser(
+                    theme,
+                    active_area,
+                    dir,
+                    &browser_rows,
+                    browser_selection,
+                    frame.buffer_mut(),
+                    None,
+                );
             } else if app.diag_open {
                 paint_diagnostics(
                     theme,
@@ -802,6 +1019,12 @@ fn dispatch(app: &mut App, key: KeyCode, modifiers: KeyModifiers, height: usize)
     if app.active_view().search.open {
         return dispatch_search(app, key, modifiers);
     }
+    if app.picker.is_some() {
+        return dispatch_picker(app, key, modifiers);
+    }
+    if app.browser.is_some() {
+        return dispatch_browser(app, key);
+    }
     if app.stats_open {
         return dispatch_stats(app, key);
     }
@@ -812,6 +1035,42 @@ fn dispatch(app: &mut App, key: KeyCode, modifiers: KeyModifiers, height: usize)
         return dispatch_outline(app, key);
     }
     dispatch_document(app, key, modifiers, height)
+}
+
+fn dispatch_picker(app: &mut App, key: KeyCode, modifiers: KeyModifiers) -> bool {
+    let ctrl = modifiers.contains(KeyModifiers::CONTROL);
+    match key {
+        KeyCode::Char(c) if !c.is_control() && !ctrl => {
+            if let Some(picker) = &mut app.picker {
+                picker.query.push(c);
+            }
+            app.refresh_picker();
+        }
+        KeyCode::Backspace => {
+            if let Some(picker) = &mut app.picker {
+                picker.query.pop();
+            }
+            app.refresh_picker();
+        }
+        KeyCode::Char('j') | KeyCode::Down => app.picker_move(1),
+        KeyCode::Char('k') | KeyCode::Up => app.picker_move(-1),
+        KeyCode::Enter => app.picker_activate(),
+        KeyCode::Esc => app.picker = None,
+        _ => {}
+    }
+    false
+}
+
+fn dispatch_browser(app: &mut App, key: KeyCode) -> bool {
+    match key {
+        KeyCode::Char('j') | KeyCode::Down => app.browser_move(1),
+        KeyCode::Char('k') | KeyCode::Up => app.browser_move(-1),
+        KeyCode::Enter => app.browser_activate(),
+        KeyCode::Char('h') | KeyCode::Backspace => app.browser_up(),
+        KeyCode::Esc | KeyCode::Char('q') => app.browser = None,
+        _ => {}
+    }
+    false
 }
 
 fn dispatch_search(app: &mut App, key: KeyCode, modifiers: KeyModifiers) -> bool {
@@ -879,11 +1138,14 @@ fn dispatch_outline(app: &mut App, key: KeyCode) -> bool {
 
 fn dispatch_document(app: &mut App, key: KeyCode, modifiers: KeyModifiers, height: usize) -> bool {
     if modifiers.contains(KeyModifiers::CONTROL) {
-        if matches!(key, KeyCode::Char('w')) {
-            app.want_window_cmd = true;
+        match key {
+            KeyCode::Char('w') => app.want_window_cmd = true,
+            KeyCode::Char('p') => app.open_picker(),
+            KeyCode::Char('b') => app.open_browser(),
+            _ => {}
         }
-        // A lone Ctrl-W waits for its command key; other Ctrl combos do nothing
-        // in reading mode.
+        // A lone Ctrl-W waits for its command key; other Ctrl combos that are
+        // unbound do nothing in reading mode.
         return false;
     }
     match key {
@@ -1020,6 +1282,25 @@ mod tests {
         path
     }
 
+    /// A fresh temp directory containing `spec` (a trailing `/` marks a dir).
+    fn temp_tree(spec: &[&str]) -> PathBuf {
+        static COUNTER: AtomicUsize = AtomicUsize::new(0);
+        let n = COUNTER.fetch_add(1, Ordering::Relaxed);
+        let root = std::env::temp_dir().join(format!("emi-app-test-{}-{n}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).expect("create root");
+        for item in spec {
+            let path = root.join(item);
+            if item.ends_with('/') {
+                std::fs::create_dir_all(&path).expect("create dir");
+            } else {
+                std::fs::create_dir_all(path.parent().expect("parent")).expect("parent");
+                std::fs::write(&path, "# x\n").expect("write");
+            }
+        }
+        root
+    }
+
     #[test]
     fn opening_a_second_file_makes_it_active() {
         let a = temp_markdown("a", "# A\n");
@@ -1142,5 +1423,57 @@ mod tests {
         assert_eq!(app.active, 0);
         let _ = std::fs::remove_file(a);
         let _ = std::fs::remove_file(b);
+    }
+
+    #[test]
+    fn picker_lists_the_tree_and_opens_a_match() {
+        let root = temp_tree(&["a.md", "sub/b.md", "notes.txt"]);
+        let mut app = App::open(&root.join("a.md")).expect("open a");
+        assert_eq!(app.root, root);
+        app.open_picker();
+        assert_eq!(app.picker.as_ref().unwrap().all.len(), 2, "only markdown");
+
+        // Filter to the second file and open it.
+        if let Some(picker) = &mut app.picker {
+            picker.query = "b".to_string();
+        }
+        app.refresh_picker();
+        assert_eq!(app.picker.as_ref().unwrap().results.len(), 1);
+        app.picker_activate();
+        assert!(app.picker.is_none(), "opening closes the picker");
+        assert_eq!(app.buffers.len(), 2);
+        assert!(app.active_buffer().path.ends_with("sub/b.md"));
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn browser_descends_into_directories_and_opens_files() {
+        let root = temp_tree(&["a.md", "sub/b.md", "notes.txt"]);
+        let mut app = App::open(&root.join("a.md")).expect("open a");
+        app.open_browser();
+        // Entries: "sub" (dir) then "a.md" (markdown); notes.txt is filtered out.
+        let entries = app.browser.as_ref().unwrap().entries.clone();
+        assert_eq!(entries.len(), 2);
+        assert!(entries[0].is_dir && entries[0].name == "sub");
+        assert!(!entries[1].is_dir && entries[1].name == "a.md");
+
+        app.browser_move(1);
+        assert_eq!(app.browser.as_ref().unwrap().selection, 1);
+        app.browser_activate();
+        assert!(app.browser.is_none(), "opening a file closes the browser");
+        assert_eq!(app.buffers.len(), 1, "a.md was already open");
+
+        // Reopen the browser, descend into `sub`, then climb back out.
+        app.open_browser();
+        app.browser_activate();
+        assert!(app.browser.as_ref().unwrap().dir.ends_with("sub"));
+        app.browser_up();
+        assert_eq!(app.browser.as_ref().unwrap().dir, root);
+        assert_eq!(
+            app.browser.as_ref().unwrap().selection,
+            0,
+            "the directory we came from stays selected"
+        );
+        let _ = std::fs::remove_dir_all(root);
     }
 }

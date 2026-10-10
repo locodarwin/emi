@@ -31,6 +31,18 @@ pub enum Role {
     Tab,
     /// The active tab in the top tab bar.
     TabActive,
+    /// A row in the fuzzy file picker.
+    Picker,
+    /// The selected row in the fuzzy file picker.
+    PickerActive,
+    /// A directory row in the file browser.
+    BrowserDir,
+    /// A markdown-file row in the file browser.
+    BrowserFile,
+    /// The selected row in the file browser.
+    BrowserActive,
+    /// The file browser's breadcrumb/title row.
+    BrowserTitle,
 }
 
 /// One styled run of text in a rendered row.
