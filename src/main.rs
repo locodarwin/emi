@@ -14,7 +14,11 @@ fn main() -> ExitCode {
             print!("{}", emi::app::usage());
             ExitCode::SUCCESS
         }
-        ArgsAction::Open { paths, keymap } => {
+        ArgsAction::Open {
+            paths,
+            keymap,
+            theme,
+        } => {
             // A missing config file is not an error; a broken one is, and it
             // says which file and which key so it can actually be fixed.
             let mut settings = match config::load() {
@@ -36,6 +40,10 @@ fn main() -> ExitCode {
                         return ExitCode::FAILURE;
                     }
                 };
+            // Same precedence as the keymap: the flag wins.
+            if let Some(theme) = theme {
+                settings.theme = theme;
+            }
             let mut app = match App::open_many_with(&paths, settings) {
                 Ok(app) => app,
                 Err(err) => {

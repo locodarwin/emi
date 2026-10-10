@@ -19,7 +19,7 @@ use ratatui::backend::CrosstermBackend;
 use ratatui::layout::Rect;
 
 use crate::core::clipboard;
-use crate::core::config::{Config, Keymap};
+use crate::core::config::{Config, Keymap, ThemeName};
 use crate::core::diag::{self, Diagnostic};
 use crate::core::edit::{self, Cursor, History};
 use crate::core::files::{self, Entry};
@@ -32,9 +32,9 @@ use crate::core::replace::{self, Occurrence};
 use crate::core::search::{self, SearchMatch};
 use crate::core::stats::{self, ReadingStats};
 use crate::ui::{
-    EditStatus, Theme, ansi_document, paint, paint_browser, paint_cursor, paint_diagnostics,
-    paint_list_overlay, paint_outline, paint_picker, paint_prompt, paint_selection, paint_stats,
-    paint_status, paint_status_edit, paint_tabs,
+    EditStatus, Theme, ansi_document, detect_depth, paint, paint_browser, paint_cursor,
+    paint_diagnostics, paint_list_overlay, paint_outline, paint_picker, paint_prompt,
+    paint_selection, paint_stats, paint_status, paint_status_edit, paint_tabs,
 };
 use crate::window::{Axis, Direction, Grow, Window};
 
@@ -50,12 +50,14 @@ pub enum ArgsAction {
     Open {
         paths: Vec<PathBuf>,
         keymap: Option<Keymap>,
+        theme: Option<ThemeName>,
     },
 }
 
 pub fn resolve_args(args: &[String]) -> ArgsAction {
     let mut paths: Vec<PathBuf> = Vec::new();
     let mut keymap: Option<Keymap> = None;
+    let mut theme: Option<ThemeName> = None;
     let mut index = 0usize;
     while index < args.len() {
         let arg = &args[index];
@@ -65,6 +67,22 @@ pub fn resolve_args(args: &[String]) -> ArgsAction {
         if let Some(value) = arg.strip_prefix("--keymap=") {
             match Keymap::parse(value) {
                 Some(parsed) => keymap = Some(parsed),
+                None => return ArgsAction::Usage,
+            }
+        } else if let Some(value) = arg.strip_prefix("--theme=") {
+            match ThemeName::parse(value) {
+                Some(parsed) => theme = Some(parsed),
+                None => return ArgsAction::Usage,
+            }
+        } else if arg == "--theme" {
+            match args
+                .get(index + 1)
+                .and_then(|value| ThemeName::parse(value))
+            {
+                Some(parsed) => {
+                    theme = Some(parsed);
+                    index += 1;
+                }
                 None => return ArgsAction::Usage,
             }
         } else if arg == "--keymap" || arg == "-k" {
@@ -86,7 +104,11 @@ pub fn resolve_args(args: &[String]) -> ArgsAction {
     if paths.is_empty() {
         return ArgsAction::Usage;
     }
-    ArgsAction::Open { paths, keymap }
+    ArgsAction::Open {
+        paths,
+        keymap,
+        theme,
+    }
 }
 
 pub fn usage() -> &'static str {
@@ -98,7 +120,10 @@ Usage: emi [--keymap vim|modeless] [file.md ...]
 Options:
   -V, --version           print the version
   -k, --keymap <name>     keymap: vim (default) or modeless
-                          (EMI_KEYMAP overrides the default)
+      --theme <name>      default, light or minimal
+  Both default to $XDG_CONFIG_HOME/emi/config.toml, falling back to
+  ~/.config/emi/config.toml, and a flag overrides the file.
+  EMI_KEYMAP overrides the keymap the same way.
 
 Commands (type `:` then Enter):
   w / wall                 write this file / every changed file
@@ -569,6 +594,9 @@ pub struct App {
     /// Which keymap the session responds to.
     /// The user's settings, loaded once at startup.
     pub config: Config,
+    /// The resolved theme. Built once, at the terminal's colour depth, so
+    /// no style call has to reduce a colour while painting.
+    pub theme: Theme,
 }
 
 impl App {
@@ -624,6 +652,7 @@ impl App {
             command_text: String::new(),
             clipboard: None,
             clipboard_linewise: false,
+            theme: Theme::new(config.theme, detect_depth()),
             config,
         })
         .map(|mut app| {
@@ -1688,7 +1717,7 @@ impl App {
 
     /// Copy the rendered document with the reader's colours as ANSI.
     pub fn copy_rendered_ansi(&mut self) {
-        let text = ansi_document(&self.active_buffer().doc, &Theme);
+        let text = ansi_document(&self.active_buffer().doc, &self.theme);
         self.copy_text(&text, "rendered, ANSI");
     }
 
@@ -2225,7 +2254,10 @@ pub fn run(app: &mut App) -> io::Result<()> {
     let backend = CrosstermBackend::new(stdout);
     let mut terminal = Terminal::new(backend)?;
 
-    let theme = Theme;
+    // The theme lives on the app so `:copy ansi` resolves roles through the same
+    // table the screen does. The loop needs it mutably borrowed alongside the
+    // app, so it takes its own handle rather than re-detecting the depth.
+    let theme = app.theme.clone();
     let result = run_loop(&mut terminal, app, &theme);
 
     // Restore the terminal even if something in the loop failed.
@@ -3655,7 +3687,7 @@ mod tests {
     use super::Mode;
     use super::dispatch;
     use super::resolve_args;
-    use crate::core::config::Config;
+    use crate::core::config::{Config, ThemeName};
     use crate::core::edit::Cursor;
     use crate::core::model::Role;
     use crossterm::event::{KeyCode, KeyModifiers};
@@ -3681,6 +3713,7 @@ mod tests {
             ArgsAction::Open {
                 paths: vec!["notes.md".into()],
                 keymap: None,
+                theme: None,
             }
         );
         assert_eq!(
@@ -3688,6 +3721,7 @@ mod tests {
             ArgsAction::Open {
                 paths: vec!["a.md".into(), "b.md".into()],
                 keymap: None,
+                theme: None,
             }
         );
     }
@@ -3697,7 +3731,7 @@ mod tests {
         let open = |args: &[&str]| match resolve_args(
             &args.iter().map(|s| (*s).to_string()).collect::<Vec<_>>(),
         ) {
-            ArgsAction::Open { paths, keymap } => (paths, keymap),
+            ArgsAction::Open { paths, keymap, .. } => (paths, keymap),
             other => panic!("expected an open, got {other:?}"),
         };
         assert_eq!(
@@ -3723,6 +3757,30 @@ mod tests {
         // No flag means no flag, so the environment and the file still
         // get their say.
         assert_eq!(open(&["a.md"]).1, None);
+    }
+
+    #[test]
+    fn the_theme_flag_selects_the_theme() {
+        let open = |args: &[&str]| match resolve_args(
+            &args.iter().map(|s| (*s).to_string()).collect::<Vec<_>>(),
+        ) {
+            ArgsAction::Open { theme, .. } => theme,
+            other => panic!("expected an open, got {other:?}"),
+        };
+        assert_eq!(open(&["--theme=light", "a.md"]), Some(ThemeName::Light));
+        assert_eq!(
+            open(&["--theme", "minimal", "a.md"]),
+            Some(ThemeName::Minimal)
+        );
+        assert_eq!(open(&["a.md", "--theme=light"]), Some(ThemeName::Light));
+        // Absent means absent, so the config file still has its say.
+        assert_eq!(open(&["a.md"]), None);
+        // A mistyped theme is a usage error, not a silent default.
+        assert_eq!(
+            resolve_args(&["--theme=dark".into(), "a.md".into()]),
+            ArgsAction::Usage
+        );
+        assert_eq!(resolve_args(&["--theme".into()]), ArgsAction::Usage);
     }
 
     #[test]

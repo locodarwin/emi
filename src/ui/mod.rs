@@ -16,93 +16,9 @@ use crate::core::layout::Layout;
 use crate::core::model::{HeadingEntry, RenderedDoc, Role};
 use crate::core::stats::ReadingStats;
 
-/// Resolves a semantic [`Role`] to a terminal style. The default theme is the
-/// built-in look; milestone 5 adds user themes and a config file.
-pub struct Theme;
+pub mod theme;
 
-impl Theme {
-    pub fn style(&self, role: Role) -> Style {
-        match role {
-            Role::Plain => Style::default(),
-            Role::Heading(_) => Style::default()
-                .fg(Color::LightBlue)
-                .add_modifier(Modifier::BOLD),
-            Role::Emphasis => Style::default()
-                .fg(Color::LightYellow)
-                .add_modifier(Modifier::ITALIC),
-            Role::Strong => Style::default()
-                .fg(Color::LightYellow)
-                .add_modifier(Modifier::BOLD),
-            Role::InlineCode => Style::default().fg(Color::LightGreen),
-            Role::CodeBlock => Style::default().fg(Color::LightGreen),
-            Role::BlockQuote => Style::default().fg(Color::DarkGray),
-            Role::ListBullet => Style::default().fg(Color::LightBlue),
-            Role::ListNumber => Style::default().fg(Color::LightBlue),
-            Role::Link => Style::default()
-                .fg(Color::LightCyan)
-                .add_modifier(Modifier::UNDERLINED),
-            Role::ImagePlaceholder => Style::default().fg(Color::LightMagenta),
-            Role::ThematicBreak => Style::default().fg(Color::DarkGray),
-            Role::Strikethrough => Style::default()
-                .fg(Color::DarkGray)
-                .add_modifier(Modifier::CROSSED_OUT),
-            Role::TaskList => Style::default().fg(Color::LightCyan),
-            Role::Frontmatter => Style::default()
-                .fg(Color::DarkGray)
-                .add_modifier(Modifier::ITALIC),
-            Role::Table => Style::default().fg(Color::DarkGray),
-            Role::TableHeader => Style::default()
-                .fg(Color::LightCyan)
-                .add_modifier(Modifier::BOLD),
-            Role::Match => Style::default().bg(Color::Yellow).fg(Color::Black),
-            Role::Prompt => Style::default().bg(Color::Blue).fg(Color::White),
-            Role::OutlineItem => Style::default().fg(Color::LightBlue),
-            Role::OutlineActive => Style::default()
-                .bg(Color::Blue)
-                .fg(Color::White)
-                .add_modifier(Modifier::BOLD),
-            Role::Diagnostic => Style::default().fg(Color::LightRed),
-            Role::Tab => Style::default().fg(Color::Gray),
-            Role::TabActive => Style::default()
-                .bg(Color::Blue)
-                .fg(Color::White)
-                .add_modifier(Modifier::BOLD),
-            Role::Picker => Style::default(),
-            Role::PickerActive => Style::default()
-                .bg(Color::Blue)
-                .fg(Color::White)
-                .add_modifier(Modifier::BOLD),
-            Role::BrowserDir => Style::default()
-                .fg(Color::LightBlue)
-                .add_modifier(Modifier::BOLD),
-            Role::BrowserFile => Style::default().fg(Color::Gray),
-            Role::BrowserActive => Style::default()
-                .bg(Color::Blue)
-                .fg(Color::White)
-                .add_modifier(Modifier::BOLD),
-            Role::BrowserTitle => Style::default()
-                .fg(Color::Cyan)
-                .add_modifier(Modifier::BOLD),
-            Role::LinkItem => Style::default().fg(Color::LightBlue),
-            Role::LinkActive => Style::default()
-                .bg(Color::Blue)
-                .fg(Color::White)
-                .add_modifier(Modifier::BOLD),
-            Role::LinkTitle => Style::default()
-                .fg(Color::Cyan)
-                .add_modifier(Modifier::BOLD),
-            Role::StatusLine => Style::default()
-                .fg(Color::White)
-                .bg(Color::Blue)
-                .add_modifier(Modifier::BOLD),
-            // Reverse video reads as a block cursor on any background.
-            Role::Cursor => Style::default().add_modifier(Modifier::REVERSED),
-            // A muted background so the selection reads as a band behind the
-            // text without competing with the active overlay rows.
-            Role::Selection => Style::default().bg(Color::Indexed(238)),
-        }
-    }
-}
+pub use theme::{Theme, detect_depth};
 
 /// Paint the visible slice of `layout` into `buf` within `area`.
 ///
@@ -932,14 +848,20 @@ mod tests {
 
     #[test]
     fn matching_roles_resolve_to_styles() {
-        let theme = Theme;
+        // The built-in dark theme: a match is drawn as dark text on a pale
+        // yellow, which is the same contrast the old hard-coded
+        // black-on-yellow gave, from the palette rather than a named colour.
+        let theme = Theme::default();
         assert_eq!(
             theme.style(Role::Match),
             ratatui::style::Style::default()
-                .bg(Color::Yellow)
-                .fg(Color::Black)
+                .fg(Color::Rgb(0x11, 0x11, 0x1b))
+                .bg(Color::Rgb(0xf9, 0xe2, 0xaf))
         );
-        assert_eq!(theme.style(Role::Strikethrough).fg, Some(Color::DarkGray));
+        assert_eq!(
+            theme.style(Role::Strikethrough).fg,
+            Some(Color::Rgb(0x6c, 0x70, 0x86))
+        );
         assert!(
             theme
                 .style(Role::Strong)

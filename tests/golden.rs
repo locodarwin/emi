@@ -11,6 +11,8 @@
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 
+use emi::core::color::Depth;
+use emi::core::config::ThemeName;
 use emi::core::diag;
 use emi::core::edit::source_doc;
 use emi::core::layout::Layout;
@@ -157,7 +159,7 @@ fn capture_document(
 ) -> (Vec<String>, Vec<String>) {
     let doc = render(md);
     let layout = Layout::build(&doc, w as usize, wrap, false);
-    let theme = Theme;
+    let theme = Theme::default();
     let area = Rect::new(0, 0, w, h);
     capture_with(w, h, |buf, roles| {
         paint(
@@ -339,7 +341,7 @@ fn golden_in_file_search_highlight() {
 fn golden_outline_panel() {
     let md = read_fixture("headings");
     let doc = render(&md);
-    let theme = Theme;
+    let theme = Theme::default();
     let (w, h) = (80u16, 24u16);
     let layout = Layout::build(&doc, 52, true, false);
     let (screen, attr) = capture_with(w, h, |buf, roles| {
@@ -370,7 +372,7 @@ fn golden_outline_panel() {
 fn golden_reading_stats_overlay() {
     let md = read_fixture("headings");
     let stats = stats::compute(&md);
-    let theme = Theme;
+    let theme = Theme::default();
     let (w, h) = (52u16, 8u16);
     let (screen, attr) = capture_with(w, h, |buf, roles| {
         paint_stats(
@@ -389,7 +391,7 @@ fn golden_reading_stats_overlay() {
 fn golden_diagnostics_overlay() {
     let md = "Before.\n\n```rust\nfn main() {}\n\n| a | b |\n|---|---|\n| x | y | extra |\n";
     let diagnostics = diag::scan(md);
-    let theme = Theme;
+    let theme = Theme::default();
     let (w, h) = (60u16, 6u16);
     let (screen, attr) = capture_with(w, h, |buf, roles| {
         paint_diagnostics(
@@ -406,7 +408,7 @@ fn golden_diagnostics_overlay() {
 
 #[test]
 fn golden_tab_bar() {
-    let theme = Theme;
+    let theme = Theme::default();
     let names = vec![
         "emi.md".to_string(),
         "README.md".to_string(),
@@ -442,7 +444,7 @@ fn capture_editor(
         false,
         false,
     );
-    let theme = Theme;
+    let theme = Theme::default();
     let content_h = h.saturating_sub(1);
     let content = Rect::new(0, 0, w, content_h);
     let (line, col) = cursor;
@@ -600,7 +602,7 @@ fn capture_editor_with_selection(
         false,
         false,
     );
-    let theme = Theme;
+    let theme = Theme::default();
     let content_h = h.saturating_sub(1);
     let content = Rect::new(0, 0, w, content_h);
     let (line, col) = cursor;
@@ -738,7 +740,7 @@ fn golden_reader_status_shows_the_modified_marker() {
     // on the reader's status line too, not only the editor's.
     let md = "# Title\n\nA paragraph.\n";
     let doc = render(md);
-    let theme = Theme;
+    let theme = Theme::default();
     for &(w, h) in &[(80u16, 12u16), (40, 8)] {
         let layout = Layout::build(&doc, w as usize, true, false);
         let content_h = h.saturating_sub(1);
@@ -766,7 +768,7 @@ fn golden_reader_status_shows_the_modified_marker() {
 fn golden_command_line_and_quit_prompt() {
     let md = "# Title\n\nBody.\n";
     let doc = render(md);
-    let theme = Theme;
+    let theme = Theme::default();
     let w = 60u16;
     let h = 10u16;
     let layout = Layout::build(&doc, w as usize, true, false);
@@ -788,8 +790,83 @@ fn golden_command_line_and_quit_prompt() {
 }
 
 #[test]
+fn every_theme_paints_the_same_document_the_same_way() {
+    // The golden harness records roles, not colours - it is deliberately
+    // colour-blind - so a per-theme snapshot could not fail on the thing it
+    // claims to cover. What matters is that a theme changes colour and
+    // nothing else: same text, same cells, same roles, at every size. That is
+    // an assertion about the captures, not a file per theme.
+    let source = "# Title\n\nSome *emphasis*, **strong** and `code`.\n\n- [ ] a task\n\n                  > a quote\n\n| a | b |\n|---|---|\n| 1 | 2 |\n";
+    for &(w, h) in SIZES {
+        let mut baseline: Option<(Vec<String>, Vec<String>)> = None;
+        for theme_name in ThemeName::all() {
+            let theme = Theme::new(theme_name, Depth::TrueColor);
+            let doc = render(source);
+            let layout = Layout::build(&doc, w as usize, true, false);
+            let content_h = h.saturating_sub(1);
+            let content = Rect::new(0, 0, w, content_h);
+            let (screen, attr) = capture_with(w, h, |buf, roles| {
+                paint(&layout, &theme, content, 0, 0, None, buf, Some(roles));
+                paint_status(
+                    Path::new("notes.md"),
+                    &layout,
+                    0,
+                    0,
+                    true,
+                    false,
+                    true,
+                    &theme,
+                    Rect::new(0, content_h, w, 1),
+                    buf,
+                );
+            });
+            match &baseline {
+                None => baseline = Some((screen, attr)),
+                Some((want_screen, want_attr)) => {
+                    assert_eq!(
+                        &screen, want_screen,
+                        "{theme_name:?} changed the text at {w}x{h}"
+                    );
+                    assert_eq!(&attr, want_attr, "{theme_name:?} changed a role at {w}x{h}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn colour_reduction_changes_the_colour_and_nothing_else() {
+    // The same property one level down: dropping to 256 or 16 colours must
+    // leave every role exactly where it was.
+    let source = "# Title\n\nSome **strong** text and a `code` run.\n";
+    let truecolor = Theme::new(ThemeName::Default, Depth::TrueColor);
+    let (_, full_roles) = capture_document_with_theme(source, 40, 10, &truecolor);
+    for depth in [Depth::Ansi256, Depth::Ansi16] {
+        let theme = Theme::new(ThemeName::Default, depth);
+        let (screen, attr) = capture_document_with_theme(source, 40, 10, &theme);
+        assert_eq!(attr, full_roles, "roles moved at {depth:?}");
+        assert_eq!(screen.len(), 10);
+    }
+}
+
+/// Capture a document with an explicit theme.
+fn capture_document_with_theme(
+    md: &str,
+    w: u16,
+    h: u16,
+    theme: &Theme,
+) -> (Vec<String>, Vec<String>) {
+    let doc = render(md);
+    let layout = Layout::build(&doc, w as usize, true, false);
+    let area = Rect::new(0, 0, w, h);
+    capture_with(w, h, |buf, roles| {
+        paint(&layout, theme, area, 0, 0, None, buf, Some(roles));
+    })
+}
+
+#[test]
 fn golden_split_windows() {
-    let theme = Theme;
+    let theme = Theme::default();
     let headings_doc = render(&read_fixture("headings"));
     let gfm_doc = render(&read_fixture("gfm"));
     let top_layout = Layout::build(&headings_doc, 80, true, false);
@@ -853,7 +930,7 @@ fn golden_split_windows() {
 
 #[test]
 fn golden_fuzzy_picker() {
-    let theme = Theme;
+    let theme = Theme::default();
     let rows: Vec<String> = vec![
         "notes/emi.md".to_string(),
         "notes/roadmap.md".to_string(),
@@ -880,7 +957,7 @@ fn golden_fuzzy_picker() {
 
 #[test]
 fn golden_file_browser() {
-    let theme = Theme;
+    let theme = Theme::default();
     let rows: Vec<(String, Role)> = vec![
         ("notes/".to_string(), Role::BrowserDir),
         ("src/".to_string(), Role::BrowserDir),
@@ -904,7 +981,7 @@ fn golden_file_browser() {
 
 #[test]
 fn golden_links_overlay() {
-    let theme = Theme;
+    let theme = Theme::default();
     let rows: Vec<(String, Role)> = vec![
         ("docs  →  docs/a.md".to_string(), Role::LinkItem),
         ("the note  →  Note Name".to_string(), Role::LinkItem),
@@ -930,7 +1007,7 @@ fn golden_links_overlay() {
 
 #[test]
 fn golden_cross_file_search() {
-    let theme = Theme;
+    let theme = Theme::default();
     let rows: Vec<String> = vec![
         "a.md:1  alpha".to_string(),
         "sub/b.md:3  needle here".to_string(),
@@ -954,7 +1031,7 @@ fn golden_cross_file_search() {
 
 #[test]
 fn golden_replace_all_overlay() {
-    let theme = Theme;
+    let theme = Theme::default();
     let rows: Vec<(String, Role)> = vec![
         ("[x] a.md:1  one cat two cat".to_string(), Role::Picker),
         ("[x] sub/b.md:4  cat again".to_string(), Role::Picker),

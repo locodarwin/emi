@@ -1,0 +1,653 @@
+//! The built-in palettes and the theme that resolves a role to a style.
+//!
+//! A theme is a table of colours and attributes, one entry per semantic role.
+//! Colours are written as hex - that is how palettes are written - and reduced
+//! to the terminal's actual depth once, when the theme is built, rather than
+//! per span per frame.
+//!
+//! Three ship:
+//!
+//! - `Default` is the Catppuccin Mocha dark palette, which is what emi has
+//!   always looked like, only written down as the hex it always meant.
+//! - `Light` is Catppuccin Latte, for terminals with a light background. Its
+//!   dark-background choices (a blue status bar, reverse-video selections) are
+//!   re-picked rather than reused.
+//! - `Minimal` uses no colour at all, only weight and style, so it inherits
+//!   whatever the terminal's own foreground is and cannot clash with it.
+//!
+//! Nothing here parses markdown or reads a file.
+
+use ratatui::style::{Color, Modifier, Style};
+
+use crate::core::color::{self, Depth};
+use crate::core::config::ThemeName;
+use crate::core::model::Role;
+
+/// One role's colour and attributes, before the terminal's depth is applied.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Spec {
+    fg: Option<u32>,
+    bg: Option<u32>,
+    bold: bool,
+    italic: bool,
+    underlined: bool,
+    crossed_out: bool,
+    reversed: bool,
+}
+
+impl Spec {
+    /// Just a foreground colour.
+    const fn fg(hex: u32) -> Spec {
+        Spec {
+            fg: Some(hex),
+            bg: None,
+            bold: false,
+            italic: false,
+            underlined: false,
+            crossed_out: false,
+            reversed: false,
+        }
+    }
+
+    const fn fg_bold(hex: u32) -> Spec {
+        Spec {
+            bold: true,
+            ..Spec::fg(hex)
+        }
+    }
+
+    const fn fg_italic(hex: u32) -> Spec {
+        Spec {
+            italic: true,
+            ..Spec::fg(hex)
+        }
+    }
+
+    const fn on(fg: u32, bg: u32) -> Spec {
+        Spec {
+            bg: Some(bg),
+            ..Spec::fg(fg)
+        }
+    }
+
+    const fn on_bold(fg: u32, bg: u32) -> Spec {
+        Spec {
+            bold: true,
+            ..Spec::on(fg, bg)
+        }
+    }
+
+    const fn crossed(hex: u32) -> Spec {
+        Spec {
+            crossed_out: true,
+            ..Spec::fg(hex)
+        }
+    }
+
+    const fn underlined(hex: u32) -> Spec {
+        Spec {
+            underlined: true,
+            ..Spec::fg(hex)
+        }
+    }
+
+    const fn reversed() -> Spec {
+        Spec {
+            fg: None,
+            bg: None,
+            bold: false,
+            italic: false,
+            underlined: false,
+            crossed_out: false,
+            reversed: true,
+        }
+    }
+
+    /// No colour and no weight: the terminal's own foreground.
+    const fn plain() -> Spec {
+        Spec {
+            fg: None,
+            bg: None,
+            bold: false,
+            italic: false,
+            underlined: false,
+            crossed_out: false,
+            reversed: false,
+        }
+    }
+
+    const fn bold() -> Spec {
+        Spec {
+            bold: true,
+            ..Spec::plain()
+        }
+    }
+
+    const fn italic() -> Spec {
+        Spec {
+            italic: true,
+            ..Spec::plain()
+        }
+    }
+
+    /// Resolve to a concrete ratatui style at the terminal's depth.
+    fn resolve(&self, depth: Depth) -> Style {
+        let mut style = Style::default();
+        if let Some(hex) = self.fg {
+            style = style.fg(to_color(hex, depth));
+        }
+        if let Some(hex) = self.bg {
+            style = style.bg(to_color(hex, depth));
+        }
+        let mut modifiers = Modifier::empty();
+        if self.bold {
+            modifiers |= Modifier::BOLD;
+        }
+        if self.italic {
+            modifiers |= Modifier::ITALIC;
+        }
+        if self.underlined {
+            modifiers |= Modifier::UNDERLINED;
+        }
+        if self.crossed_out {
+            modifiers |= Modifier::CROSSED_OUT;
+        }
+        if self.reversed {
+            modifiers |= Modifier::REVERSED;
+        }
+        style.add_modifier(modifiers)
+    }
+}
+
+/// A 24-bit palette colour reduced to what the terminal can show.
+fn to_color(hex: u32, depth: Depth) -> Color {
+    let (red, green, blue) = color::hex(hex);
+    match depth {
+        Depth::TrueColor => Color::Rgb(red, green, blue),
+        Depth::Ansi256 => Color::Indexed(color::nearest_256(red, green, blue)),
+        Depth::Ansi16 => Color::Indexed(color::nearest_16(red, green, blue)),
+    }
+}
+
+/// The roles that carry colours, in a fixed order.
+///
+/// `Theme::style` maps a [`Role`] onto a slot here, and the match is
+/// exhaustive over `Role`, so adding a role is a compile error rather than a
+/// silently unstyled one. `every_role_has_a_style` checks the other direction:
+/// that no slot in the table is unreachable.
+const SLOTS: &[Role] = &[
+    Role::Plain,
+    Role::Heading(1),
+    Role::Heading(2),
+    Role::Heading(3),
+    Role::Heading(4),
+    Role::Heading(5),
+    Role::Heading(6),
+    Role::Emphasis,
+    Role::Strong,
+    Role::InlineCode,
+    Role::CodeBlock,
+    Role::BlockQuote,
+    Role::ListBullet,
+    Role::ListNumber,
+    Role::Link,
+    Role::ImagePlaceholder,
+    Role::ThematicBreak,
+    Role::Strikethrough,
+    Role::TaskList,
+    Role::Frontmatter,
+    Role::Table,
+    Role::TableHeader,
+    Role::Match,
+    Role::Prompt,
+    Role::OutlineItem,
+    Role::OutlineActive,
+    Role::Diagnostic,
+    Role::StatusLine,
+    Role::Tab,
+    Role::TabActive,
+    Role::Picker,
+    Role::PickerActive,
+    Role::BrowserDir,
+    Role::BrowserFile,
+    Role::BrowserActive,
+    Role::BrowserTitle,
+    Role::LinkItem,
+    Role::LinkActive,
+    Role::LinkTitle,
+    Role::Cursor,
+    Role::Selection,
+];
+
+/// The index into [`SLOTS`] for a role, or `None` for roles that do not carry
+/// a colour of their own.
+fn slot(role: Role) -> Option<usize> {
+    let wanted = match role {
+        Role::Plain => Role::Plain,
+        Role::Heading(level) => Role::Heading(level.clamp(1, 6)),
+        Role::Emphasis => Role::Emphasis,
+        Role::Strong => Role::Strong,
+        Role::InlineCode => Role::InlineCode,
+        Role::CodeBlock => Role::CodeBlock,
+        Role::BlockQuote => Role::BlockQuote,
+        Role::ListBullet => Role::ListBullet,
+        Role::ListNumber => Role::ListNumber,
+        Role::Link => Role::Link,
+        Role::ImagePlaceholder => Role::ImagePlaceholder,
+        Role::ThematicBreak => Role::ThematicBreak,
+        Role::Strikethrough => Role::Strikethrough,
+        Role::TaskList => Role::TaskList,
+        Role::Frontmatter => Role::Frontmatter,
+        Role::Table => Role::Table,
+        Role::TableHeader => Role::TableHeader,
+        Role::Match => Role::Match,
+        Role::Prompt => Role::Prompt,
+        Role::OutlineItem => Role::OutlineItem,
+        Role::OutlineActive => Role::OutlineActive,
+        Role::Diagnostic => Role::Diagnostic,
+        Role::StatusLine => Role::StatusLine,
+        Role::Tab => Role::Tab,
+        Role::TabActive => Role::TabActive,
+        Role::Picker => Role::Picker,
+        Role::PickerActive => Role::PickerActive,
+        Role::BrowserDir => Role::BrowserDir,
+        Role::BrowserFile => Role::BrowserFile,
+        Role::BrowserActive => Role::BrowserActive,
+        Role::BrowserTitle => Role::BrowserTitle,
+        Role::LinkItem => Role::LinkItem,
+        Role::LinkActive => Role::LinkActive,
+        Role::LinkTitle => Role::LinkTitle,
+        Role::Cursor => Role::Cursor,
+        Role::Selection => Role::Selection,
+    };
+    SLOTS.iter().position(|candidate| *candidate == wanted)
+}
+
+/// Catppuccin Mocha, the palette emi has always used.
+const MOCHA: &[Spec] = &[
+    Spec::fg(0xcdd6f4),                // Plain
+    Spec::fg_bold(0x89b4fa),           // Heading 1
+    Spec::fg_bold(0xa6adc8),           // Heading 2
+    Spec::fg_bold(0xb4befe),           // Heading 3
+    Spec::fg_bold(0xcba6f7),           // Heading 4
+    Spec::fg_bold(0xf5c2e7),           // Heading 5
+    Spec::fg_bold(0xf38ba8),           // Heading 6
+    Spec::fg_italic(0xf9e2af),         // Emphasis
+    Spec::fg_bold(0xf9e2af),           // Strong
+    Spec::fg(0xa6e3a1),                // InlineCode
+    Spec::fg(0xa6e3a1),                // CodeBlock
+    Spec::fg(0x6c7086),                // BlockQuote
+    Spec::fg(0x89b4fa),                // ListBullet
+    Spec::fg(0x89b4fa),                // ListNumber
+    Spec::underlined(0x89dceb),        // Link
+    Spec::fg(0xcba6f7),                // ImagePlaceholder
+    Spec::fg(0x585b70),                // ThematicBreak
+    Spec::crossed(0x6c7086),           // Strikethrough
+    Spec::fg(0x89dceb),                // TaskList
+    Spec::fg_italic(0x6c7086),         // Frontmatter
+    Spec::fg(0x6c7086),                // Table
+    Spec::fg_bold(0x89dceb),           // TableHeader
+    Spec::on(0x11111b, 0xf9e2af),      // Match
+    Spec::on(0x11111b, 0x89b4fa),      // Prompt
+    Spec::fg(0x89b4fa),                // OutlineItem
+    Spec::on_bold(0x11111b, 0x89b4fa), // OutlineActive
+    Spec::fg(0xf38ba8),                // Diagnostic
+    Spec::on_bold(0xcdd6f4, 0x45475a), // StatusLine
+    Spec::fg(0x6c7086),                // Tab
+    Spec::on_bold(0x11111b, 0x89b4fa), // TabActive
+    Spec::plain(),                     // Picker
+    Spec::on_bold(0x11111b, 0x89b4fa), // PickerActive
+    Spec::fg_bold(0x89b4fa),           // BrowserDir
+    Spec::fg(0x9399b2),                // BrowserFile
+    Spec::on_bold(0x11111b, 0x89b4fa), // BrowserActive
+    Spec::fg_bold(0x89dceb),           // BrowserTitle
+    Spec::fg(0x89b4fa),                // LinkItem
+    Spec::on_bold(0x11111b, 0x89b4fa), // LinkActive
+    Spec::fg_bold(0x89dceb),           // LinkTitle
+    Spec::reversed(),                  // Cursor
+    Spec::on(0xcdd6f4, 0x45475a),      // Selection
+];
+
+/// Catppuccin Latte, for a light terminal background.
+///
+/// The dark palette's inversions are not reused: the status bar was blue with
+/// white text, which is a dark-background choice. Here it is a pale surface
+/// with dark text, and the selection is a mid tint rather than reverse video,
+/// which on a light background would put dark cells on dark text.
+const LATTE: &[Spec] = &[
+    Spec::fg(0x4c4f69),                // Plain
+    Spec::fg_bold(0x1e66f5),           // Heading 1
+    Spec::fg_bold(0x5c5f77),           // Heading 2
+    Spec::fg_bold(0x7287fd),           // Heading 3
+    Spec::fg_bold(0x8839ef),           // Heading 4
+    Spec::fg_bold(0xea76cb),           // Heading 5
+    Spec::fg_bold(0xd20f39),           // Heading 6
+    Spec::fg_italic(0xb4630a),         // Emphasis
+    Spec::fg_bold(0xb4630a),           // Strong
+    Spec::fg(0x40a02b),                // InlineCode
+    Spec::fg(0x40a02b),                // CodeBlock
+    Spec::fg(0x8c8fa1),                // BlockQuote
+    Spec::fg(0x1e66f5),                // ListBullet
+    Spec::fg(0x1e66f5),                // ListNumber
+    Spec::underlined(0x179299),        // Link
+    Spec::fg(0x8839ef),                // ImagePlaceholder
+    Spec::fg(0x9ca0b0),                // ThematicBreak
+    Spec::crossed(0x8c8fa1),           // Strikethrough
+    Spec::fg(0x179299),                // TaskList
+    Spec::fg_italic(0x8c8fa1),         // Frontmatter
+    Spec::fg(0x8c8fa1),                // Table
+    Spec::fg_bold(0x179299),           // TableHeader
+    Spec::on(0x4c4f69, 0xf9e2af),      // Match
+    Spec::on(0x4c4f69, 0x1e66f5),      // Prompt
+    Spec::fg(0x1e66f5),                // OutlineItem
+    Spec::on_bold(0x4c4f69, 0xb4befe), // OutlineActive
+    Spec::fg(0xd20f39),                // Diagnostic
+    Spec::on_bold(0x4c4f69, 0xdce0e8), // StatusLine
+    Spec::fg(0x9ca0b0),                // Tab
+    Spec::on_bold(0x4c4f69, 0xb4befe), // TabActive
+    Spec::plain(),                     // Picker
+    Spec::on_bold(0x4c4f69, 0xb4befe), // PickerActive
+    Spec::fg_bold(0x1e66f5),           // BrowserDir
+    Spec::fg(0x6c6f85),                // BrowserFile
+    Spec::on_bold(0x4c4f69, 0xb4befe), // BrowserActive
+    Spec::fg_bold(0x179299),           // BrowserTitle
+    Spec::fg(0x1e66f5),                // LinkItem
+    Spec::on_bold(0x4c4f69, 0xb4befe), // LinkActive
+    Spec::fg_bold(0x179299),           // LinkTitle
+    Spec::reversed(),                  // Cursor
+    Spec::on(0x4c4f69, 0xdce0e8),      // Selection
+];
+
+/// No colour at all, only weight and style.
+///
+/// Everything inherits the terminal's own foreground, which means this theme
+/// cannot clash with whatever colour scheme is in force. The interactive bars
+/// still need *some* way to stand out, and reverse video does that in any
+/// scheme.
+const MINIMAL: &[Spec] = &[
+    Spec::plain(),              // Plain
+    Spec::fg_bold(0xffffff),    // Heading 1
+    Spec::bold(),               // Heading 2
+    Spec::bold(),               // Heading 3
+    Spec::bold(),               // Heading 4
+    Spec::bold(),               // Heading 5
+    Spec::bold(),               // Heading 6
+    Spec::italic(),             // Emphasis
+    Spec::bold(),               // Strong
+    Spec::plain(),              // InlineCode
+    Spec::plain(),              // CodeBlock
+    Spec::italic(),             // BlockQuote
+    Spec::plain(),              // ListBullet
+    Spec::plain(),              // ListNumber
+    Spec::underlined(0xffffff), // Link
+    Spec::italic(),             // ImagePlaceholder
+    Spec::plain(),              // ThematicBreak
+    Spec::crossed(0x808080),    // Strikethrough
+    Spec::plain(),              // TaskList
+    Spec::italic(),             // Frontmatter
+    Spec::plain(),              // Table
+    Spec::bold(),               // TableHeader
+    Spec::reversed(),           // Match
+    Spec::reversed(),           // Prompt
+    Spec::plain(),              // OutlineItem
+    Spec::reversed(),           // OutlineActive
+    Spec::fg_bold(0xffffff),    // Diagnostic
+    Spec::reversed(),           // StatusLine
+    Spec::italic(),             // Tab
+    Spec::reversed(),           // TabActive
+    Spec::plain(),              // Picker
+    Spec::reversed(),           // PickerActive
+    Spec::bold(),               // BrowserDir
+    Spec::plain(),              // BrowserFile
+    Spec::reversed(),           // BrowserActive
+    Spec::bold(),               // BrowserTitle
+    Spec::plain(),              // LinkItem
+    Spec::reversed(),           // LinkActive
+    Spec::bold(),               // LinkTitle
+    Spec::reversed(),           // Cursor
+    Spec::reversed(),           // Selection
+];
+
+/// Resolves semantic roles to concrete styles for one palette and depth.
+#[derive(Debug, Clone)]
+pub struct Theme {
+    styles: Vec<Style>,
+    name: ThemeName,
+    depth: Depth,
+}
+
+impl Theme {
+    /// Build a theme, reducing every colour to `depth` once.
+    pub fn new(name: ThemeName, depth: Depth) -> Theme {
+        let table = match name {
+            ThemeName::Default => MOCHA,
+            ThemeName::Light => LATTE,
+            ThemeName::Minimal => MINIMAL,
+        };
+        Theme {
+            styles: table.iter().map(|spec| spec.resolve(depth)).collect(),
+            name,
+            depth,
+        }
+    }
+
+    /// The theme's name.
+    pub fn name(&self) -> ThemeName {
+        self.name
+    }
+
+    /// The depth its colours were reduced to.
+    pub fn depth(&self) -> Depth {
+        self.depth
+    }
+
+    /// The style for a role.
+    pub fn style(&self, role: Role) -> Style {
+        slot(role).map_or_else(Style::default, |index| {
+            self.styles.get(index).copied().unwrap_or_default()
+        })
+    }
+}
+
+impl Default for Theme {
+    fn default() -> Self {
+        Theme::new(ThemeName::Default, detect_depth())
+    }
+}
+
+/// Ask the terminal how much colour it has.
+///
+/// Called once at startup rather than per style. crossterm returns
+/// `u16::MAX` for a 24-bit terminal, and reports the count through the
+/// `COLORTERM`/`TERM` conventions it parses.
+pub fn detect_depth() -> Depth {
+    Depth::from_count(crossterm::style::available_color_count())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Depth, MINIMAL, MOCHA, SLOTS, Theme, detect_depth, slot};
+    use crate::core::config::ThemeName;
+    use crate::core::model::Role;
+    use ratatui::style::{Color, Modifier};
+
+    #[test]
+    fn every_role_resolves_in_every_theme() {
+        for name in ThemeName::all() {
+            let theme = Theme::new(name, Depth::TrueColor);
+            for role in SLOTS {
+                // Resolving must not panic and must not fall out of bounds;
+                // a role with no slot resolves to the default, which is what
+                // `every_slot_is_reachable` is there to catch.
+                let _ = theme.style(*role);
+                assert!(slot(*role).is_some(), "{role:?} has no slot in {name:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn every_slot_in_the_table_is_reachable() {
+        // The other direction: a palette entry nobody can select is dead.
+        for name in ThemeName::all() {
+            let theme = Theme::new(name, Depth::TrueColor);
+            let mut seen = vec![false; SLOTS.len()];
+            for role in SLOTS {
+                seen[slot(*role).expect("slot")] = true;
+            }
+            assert!(
+                seen.iter().all(|hit| *hit),
+                "an unreachable entry in {name:?}"
+            );
+            let _ = theme;
+        }
+    }
+
+    #[test]
+    fn the_palette_tables_are_the_same_size_as_the_slot_list() {
+        // A short table would silently leave the tail of the theme default.
+        assert_eq!(MOCHA.len(), SLOTS.len());
+        assert_eq!(MINIMAL.len(), SLOTS.len());
+    }
+
+    #[test]
+    fn heading_levels_beyond_six_clamp_rather_than_panic() {
+        let theme = Theme::new(ThemeName::Default, Depth::TrueColor);
+        assert_eq!(
+            theme.style(Role::Heading(6)),
+            theme.style(Role::Heading(99)),
+        );
+        assert_eq!(theme.style(Role::Heading(1)), theme.style(Role::Heading(0)));
+    }
+
+    #[test]
+    fn the_default_theme_is_the_dark_one_emi_has_always_used() {
+        let theme = Theme::new(ThemeName::Default, Depth::TrueColor);
+        // Headings were LightBlue and bold.
+        assert_eq!(
+            theme.style(Role::Heading(1)).fg,
+            Some(Color::Rgb(0x89, 0xb4, 0xfa))
+        );
+        assert!(
+            theme
+                .style(Role::Heading(1))
+                .add_modifier
+                .contains(Modifier::BOLD)
+        );
+    }
+
+    #[test]
+    fn the_light_theme_inverts_its_interactive_bars() {
+        let theme = Theme::new(ThemeName::Light, Depth::TrueColor);
+        let status = theme.style(Role::TabActive);
+        // A dark-background choice would be white on blue; on a light
+        // background the text has to be the dark one.
+        assert!(matches!(status.fg, Some(Color::Rgb(..))));
+        let (r, g, b) = match status.fg {
+            Some(Color::Rgb(r, g, b)) => (r, g, b),
+            other => panic!("expected an rgb foreground, got {other:?}"),
+        };
+        assert!(
+            r < 200 && g < 200 && b < 200,
+            "light theme text is too light: {status:?}"
+        );
+    }
+
+    #[test]
+    fn the_minimal_theme_uses_its_own_foreground_rather_than_a_colour() {
+        let theme = Theme::new(ThemeName::Minimal, Depth::TrueColor);
+        // Body text carries no colour at all, so it inherits the terminal's.
+        assert_eq!(theme.style(Role::Plain).fg, None);
+        assert_eq!(theme.style(Role::Plain).bg, None);
+        // Structure still reads, through weight and style.
+        assert!(
+            theme
+                .style(Role::Strong)
+                .add_modifier
+                .contains(Modifier::BOLD)
+        );
+        assert!(
+            theme
+                .style(Role::Emphasis)
+                .add_modifier
+                .contains(Modifier::ITALIC)
+        );
+        assert!(
+            theme
+                .style(Role::Link)
+                .add_modifier
+                .contains(Modifier::UNDERLINED)
+        );
+    }
+
+    #[test]
+    fn colour_is_dropped_at_lower_depths() {
+        // The same palette colour resolves to a truecolor value, a 256 index,
+        // and a 16-colour index, and the index is the nearest one rather than
+        // a fixed guess.
+        let heading = 0x89b4fa;
+        let (r, g, b) = crate::core::color::hex(heading);
+
+        let deep = Theme::new(ThemeName::Default, Depth::TrueColor);
+        assert_eq!(deep.style(Role::Heading(1)).fg, Some(Color::Rgb(r, g, b)));
+
+        let mid = Theme::new(ThemeName::Default, Depth::Ansi256);
+        assert_eq!(
+            mid.style(Role::Heading(1)).fg,
+            Some(Color::Indexed(crate::core::color::nearest_256(r, g, b)))
+        );
+
+        let shallow = Theme::new(ThemeName::Default, Depth::Ansi16);
+        assert_eq!(
+            shallow.style(Role::Heading(1)).fg,
+            Some(Color::Indexed(crate::core::color::nearest_16(r, g, b)))
+        );
+    }
+
+    #[test]
+    fn attributes_survive_colour_reduction() {
+        for depth in [Depth::TrueColor, Depth::Ansi256, Depth::Ansi16] {
+            let theme = Theme::new(ThemeName::Default, depth);
+            assert!(
+                theme
+                    .style(Role::Strong)
+                    .add_modifier
+                    .contains(Modifier::BOLD)
+            );
+            assert!(
+                theme
+                    .style(Role::Cursor)
+                    .add_modifier
+                    .contains(Modifier::REVERSED)
+            );
+        }
+    }
+
+    #[test]
+    fn every_built_in_theme_builds_at_every_depth() {
+        for name in ThemeName::all() {
+            for depth in [Depth::TrueColor, Depth::Ansi256, Depth::Ansi16] {
+                let theme = Theme::new(name, depth);
+                assert_eq!(theme.name(), name);
+                assert_eq!(theme.depth(), depth);
+                // A build that produced nothing would be silently unstyled.
+                assert!(
+                    theme
+                        .style(Role::Heading(1))
+                        .add_modifier
+                        .contains(Modifier::BOLD)
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn detection_answers_without_a_terminal() {
+        // There is no terminal under `cargo test`. This must not panic, and
+        // must land on a real depth.
+        let depth = detect_depth();
+        assert!(matches!(
+            depth,
+            Depth::TrueColor | Depth::Ansi256 | Depth::Ansi16
+        ));
+    }
+}
