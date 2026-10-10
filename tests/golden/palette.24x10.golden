@@ -1,0 +1,23 @@
+SIZE=24x10
+SCREEN:
+type a command…         
+:save             Write 
+:save-all         Write 
+:quit             Leave,
+:quit-force       Leave 
+:copy-plain       Copy t
+:copy-ansi        Copy t
+:copy-source      Copy t
+:next-view        Focus 
+:previous-view    Focus 
+ATTRS:
+PPPPPPPPPPPPPPP.........
+QQQQQQQQQQQQQQQQQQQQQQQQ
+pppppppppppppppppppppppp
+pppppppppppppppppppppppp
+pppppppppppppppppppppppp
+pppppppppppppppppppppppp
+pppppppppppppppppppppppp
+pppppppppppppppppppppppp
+pppppppppppppppppppppppp
+pppppppppppppppppppppppp

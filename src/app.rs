@@ -18,6 +18,7 @@ use ratatui::Terminal;
 use ratatui::backend::CrosstermBackend;
 use ratatui::layout::Rect;
 
+use crate::command::{Command, Outcome};
 use crate::core::clipboard;
 use crate::core::config::{Config, Keymap, ThemeName};
 use crate::core::diag::{self, Diagnostic};
@@ -259,65 +260,27 @@ pub struct PendingCreate {
     pub mode: SplitMode,
 }
 
-/// The commands reachable from the `:` prefix.
+/// The command palette: what has been typed, the commands it matches, and
+/// which one is selected.
 ///
-/// The roadmap puts the full command palette and command line in milestone 5,
-/// but `:w` has to exist now: the save model is part of the write path, and
-/// making users learn a Ctrl chord for the one command the save model is named
-/// after would be a poor trade. Keeping it as an enum rather than a string
-/// means the parser milestone 5 grows is a lookup, not a rewrite.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Command {
-    /// Write the focused buffer.
-    Write,
-    /// Write every modified buffer.
-    WriteAll,
-    /// Leave emi, prompting if anything is unsaved.
-    Quit,
-    /// Leave without writing anything.
-    QuitForce,
-    /// Copy the rendered document as plain text.
-    CopyPlain,
-    /// Copy the rendered document with the reader's colours.
-    CopyAnsi,
-    /// Copy the buffer's raw source.
-    CopySource,
+/// The rows are the *filtered* command table, recomputed on every keystroke
+/// rather than stored twice - the table is small enough that keeping a copy
+/// in sync would be more code than recomputing it.
+#[derive(Debug, Clone, Default)]
+pub struct PaletteState {
+    pub query: String,
+    /// Indices into [`Command::table`], best match first.
+    pub matches: Vec<usize>,
+    pub selection: usize,
 }
 
-impl Command {
-    /// The name as typed after the `:`.
-    pub fn name(self) -> &'static str {
-        match self {
-            Command::Write => "w",
-            Command::WriteAll => "wall",
-            Command::Quit => "q",
-            Command::QuitForce => "q!",
-            Command::CopyPlain => "copy plain",
-            Command::CopyAnsi => "copy ansi",
-            Command::CopySource => "copy source",
+impl PaletteState {
+    pub fn new() -> Self {
+        Self {
+            query: String::new(),
+            matches: (0..Command::table().len()).collect(),
+            selection: 0,
         }
-    }
-
-    /// Resolve the text typed after `:`.
-    pub fn parse(text: &str) -> Option<Command> {
-        // Commands run together as they are typed on one line, so the space
-        // separates the verb from its argument rather than ending the command.
-        let mut words = text.split_whitespace();
-        let verb = words.next()?;
-        let argument = words.next().unwrap_or("");
-        if words.next().is_some() {
-            return None;
-        }
-        Some(match (verb, argument) {
-            ("w", "") => Command::Write,
-            ("wall", "") | ("wa", "") => Command::WriteAll,
-            ("q", "") => Command::Quit,
-            ("q!", "") => Command::QuitForce,
-            ("copy", "plain") => Command::CopyPlain,
-            ("copy", "ansi") => Command::CopyAnsi,
-            ("copy", "source") => Command::CopySource,
-            _ => return None,
-        })
     }
 }
 
@@ -591,6 +554,10 @@ pub struct App {
     /// Whether the last copy came from a linewise yank, which pastes as a
     /// whole line rather than characterwise.
     pub clipboard_linewise: bool,
+    /// Content rows in the focused window as of the last frame.
+    pub view_height: usize,
+    /// The command palette: the query and the filtered rows.
+    pub palette: Option<PaletteState>,
     /// Which keymap the session responds to.
     /// The user's settings, loaded once at startup.
     pub config: Config,
@@ -652,6 +619,8 @@ impl App {
             command_text: String::new(),
             clipboard: None,
             clipboard_linewise: false,
+            view_height: 20,
+            palette: None,
             theme: Theme::new(config.theme, detect_depth()),
             config,
         })
@@ -833,13 +802,13 @@ impl App {
         }
     }
 
-    fn next_view(&mut self) {
+    pub fn next_view(&mut self) {
         if !self.views.is_empty() {
             self.select_view((self.active + 1) % self.views.len());
         }
     }
 
-    fn prev_view(&mut self) {
+    pub fn previous_view(&mut self) {
         if !self.views.is_empty() {
             self.select_view((self.active + self.views.len() - 1) % self.views.len());
         }
@@ -848,7 +817,14 @@ impl App {
     /// Open a second window onto the active buffer (a split). The focused
     /// window keeps the active view; the new view gets the same buffer and
     /// viewport properties but a clean scroll.
-    fn split_active(&mut self, direction: Direction) {
+    /// Open another view on the focused window's buffer. `SameView` is not a
+    /// split and falls back to stacking rather than splitting sideways by
+    /// accident.
+    pub fn split(&mut self, mode: SplitMode) {
+        let direction = match mode {
+            SplitMode::SameView => Direction::Stacked,
+            SplitMode::Split(direction) => direction,
+        };
         let active = self.active;
         let buffer_index = self.views[active].buffer;
         let width = self.views[active].layout_width();
@@ -871,7 +847,7 @@ impl App {
 
     /// Move focus to the next (`dir = 1`) or previous (`dir = -1`) visible
     /// window in tree order.
-    fn focus_window(&mut self, dir: i32) {
+    pub fn focus_window(&mut self, dir: i32) {
         let mut leaves = Vec::new();
         self.tree.leaves(&mut leaves);
         if leaves.len() < 2 {
@@ -885,7 +861,7 @@ impl App {
     }
 
     /// Close every window except the focused one, dropping the other views.
-    fn close_other_windows(&mut self) {
+    pub fn keep_only(&mut self) {
         if self.views.len() <= 1 {
             return;
         }
@@ -927,7 +903,7 @@ impl App {
         self.tree.adjust(self.active, axis, grow);
     }
 
-    fn equalize_windows(&mut self) {
+    pub fn equalize(&mut self) {
         self.tree.equalize();
     }
 
@@ -969,19 +945,19 @@ impl App {
         self.clamp_view_scroll(self.active, view_height);
     }
 
-    fn scroll_up(&mut self) {
+    pub fn scroll_up(&mut self) {
         self.active_view_mut().scroll = self.active_view().scroll.saturating_sub(1);
     }
 
-    fn scroll_down(&mut self) {
+    pub fn scroll_down(&mut self) {
         self.active_view_mut().scroll = self.active_view().scroll.saturating_add(1);
     }
 
-    fn scroll_up_by(&mut self, amount: usize) {
+    pub fn scroll_up_by(&mut self, amount: usize) {
         self.active_view_mut().scroll = self.active_view().scroll.saturating_sub(amount);
     }
 
-    fn scroll_down_by(&mut self, amount: usize) {
+    pub fn scroll_down_by(&mut self, amount: usize) {
         self.active_view_mut().scroll = self.active_view().scroll.saturating_add(amount);
     }
 
@@ -1008,7 +984,7 @@ impl App {
 
     /// Jump to the previous (`dir < 0`) or next (`dir > 0`) heading relative
     /// to the current scroll position.
-    fn step_heading(&mut self, dir: i32) {
+    pub fn step_heading(&mut self, dir: i32) {
         let buffer_index = self.views[self.active].buffer;
         if self.buffers[buffer_index].doc.headings.is_empty() {
             return;
@@ -1041,7 +1017,7 @@ impl App {
 
     // -- search -------------------------------------------------------------
 
-    fn open_search(&mut self) {
+    pub fn open_search(&mut self) {
         let view = self.active_view_mut();
         view.search.open = true;
         view.search.query.clear();
@@ -1093,13 +1069,13 @@ impl App {
 
     // -- overlays -----------------------------------------------------------
 
-    fn open_stats(&mut self) {
+    pub fn open_stats(&mut self) {
         let buffer_index = self.views[self.active].buffer;
         self.stats = stats::compute(&self.buffers[buffer_index].text);
         self.stats_open = true;
     }
 
-    fn open_diagnostics(&mut self) {
+    pub fn open_diagnostics(&mut self) {
         self.diag_open = true;
         self.diag_selection = 0;
     }
@@ -1123,7 +1099,7 @@ impl App {
 
     // -- file browser -------------------------------------------------------
 
-    fn open_browser(&mut self) {
+    pub fn open_browser(&mut self) {
         let dir = self
             .active_buffer()
             .path
@@ -1193,7 +1169,7 @@ impl App {
 
     // -- fuzzy picker -------------------------------------------------------
 
-    fn open_picker(&mut self) {
+    pub fn open_picker(&mut self) {
         let all = files::scan_markdown(&self.root);
         self.picker = Some(PickerState {
             query: String::new(),
@@ -1247,7 +1223,7 @@ impl App {
     /// ballooning the list (and the scan bounded).
     const MAX_FILE_HITS: usize = 500;
 
-    fn open_file_search(&mut self) {
+    pub fn open_file_search(&mut self) {
         self.file_search = Some(FileSearchState {
             query: String::new(),
             hits: Vec::new(),
@@ -1300,7 +1276,7 @@ impl App {
     /// The most occurrences the replace form will list, across all buffers.
     const MAX_REPLACE_HITS: usize = 500;
 
-    fn open_replace(&mut self) {
+    pub fn open_replace(&mut self) {
         self.replace = Some(ReplaceState {
             find: String::new(),
             replace: String::new(),
@@ -1834,6 +1810,159 @@ impl App {
         true
     }
 
+    // -- the command palette --------------------------------------------------
+
+    /// Open the palette with an empty query, showing every command.
+    pub fn open_palette(&mut self) {
+        self.palette = Some(PaletteState::new());
+    }
+
+    /// Re-filter the palette for its current query.
+    fn refresh_palette(&mut self) {
+        let Some(palette) = &mut self.palette else {
+            return;
+        };
+        let table = Command::table();
+        palette.matches = if palette.query.trim().is_empty() {
+            (0..table.len()).collect()
+        } else {
+            // Match the name and the description, so "task" finds the command
+            // whose *description* mentions a checkbox.
+            let names: Vec<String> = table.iter().map(|spec| spec.name.to_string()).collect();
+            let mut order = files::fuzzy_match(&palette.query, &names);
+            let described: Vec<String> = table
+                .iter()
+                .map(|spec| format!("{} {}", spec.name, spec.description))
+                .collect();
+            let mut extra = files::fuzzy_match(&palette.query, &described);
+            for index in extra.drain(..) {
+                if !order.contains(&index) {
+                    order.push(index);
+                }
+            }
+            order
+        };
+        palette.selection = 0;
+    }
+
+    /// Move the palette selection.
+    fn palette_move(&mut self, delta: i32) {
+        let Some(palette) = &mut self.palette else {
+            return;
+        };
+        if palette.matches.is_empty() {
+            return;
+        }
+        let len = palette.matches.len() as i32;
+        palette.selection = (palette.selection as i32 + delta).rem_euclid(len) as usize;
+    }
+
+    /// Close the palette, leaving the reader exactly as it was.
+    pub fn close_palette(&mut self) {
+        self.palette = None;
+    }
+
+    /// The command the palette has selected, if any.
+    pub fn palette_command(&self) -> Option<Command> {
+        let palette = self.palette.as_ref()?;
+        palette
+            .matches
+            .get(palette.selection)
+            .map(|index| Command::table()[*index].command)
+    }
+
+    // -- actions the command table performs ---------------------------------
+
+    /// Ask to leave. `force` skips the unsaved-changes question entirely.
+    ///
+    /// The prompt is raised here rather than at the call site so that `q`,
+    /// `:q` and the palette all get the same rule.
+    pub fn request_quit(&mut self, force: bool) -> bool {
+        if force || !self.any_modified() {
+            return true;
+        }
+        self.quit_names = self
+            .buffers
+            .iter()
+            .filter(|buffer| buffer.modified)
+            .map(|buffer| file_name(&buffer.path))
+            .collect();
+        self.quit_save_all = false;
+        self.confirm_quit = true;
+        false
+    }
+
+    /// Rows of content in the focused window, as of the last frame.
+    ///
+    /// The command table needs a page size, and only the event loop knows the
+    /// geometry. Recorded each frame rather than threaded through every call.
+    pub fn view_height(&self) -> usize {
+        self.view_height.max(1)
+    }
+
+    /// Go to the top of the document.
+    pub fn scroll_to_top(&mut self) {
+        self.active_view_mut().scroll = 0;
+    }
+
+    /// Go to the last full screen of the document.
+    pub fn scroll_to_bottom(&mut self) {
+        let height = self.view_height();
+        self.active_view_mut().scroll = self.max_scroll(height);
+    }
+
+    /// Turn soft wrap on or off for the focused view.
+    pub fn toggle_wrap(&mut self) {
+        let wrap = self.active_view().wrap;
+        self.active_view_mut().wrap = !wrap;
+        self.invalidate_layout();
+    }
+
+    /// Collapse or expand the frontmatter block.
+    pub fn toggle_frontmatter(&mut self) {
+        let collapsed = self.active_view().frontmatter_collapsed;
+        self.active_view_mut().frontmatter_collapsed = !collapsed;
+        self.invalidate_layout();
+    }
+
+    /// Open the heading outline.
+    pub fn open_outline(&mut self) {
+        self.outline_open = true;
+        self.outline_selection = 0;
+    }
+
+    /// Copy the cursor's line to the clipboard, as `yy` does.
+    pub fn yank_line(&mut self) {
+        let index = self.active;
+        let buffer_index = self.views[index].buffer;
+        let text = self.buffers[buffer_index].text.clone();
+        let cursor = self.views[index].cursor;
+        let range = edit::Range::between(
+            &text,
+            Cursor::new(cursor.line, 0),
+            Cursor::new(cursor.line + 1, 0),
+            false,
+        );
+        let copied = slice(text.as_str(), range);
+        self.copy_text(&copied, "line");
+        self.clipboard_linewise = true;
+    }
+
+    /// Switch theme for this session. The config file is not rewritten; the
+    /// change is reported so the user can put it there if they want it kept.
+    pub fn set_theme(&mut self, theme: ThemeName) {
+        let depth = self.theme.depth();
+        self.theme = Theme::new(theme, depth);
+        self.config.theme = theme;
+        self.status_message = Some(format!("theme: {}", theme.label()));
+    }
+
+    /// Switch keymap for this session, with the same rule as the theme.
+    pub fn set_keymap(&mut self, keymap: Keymap) {
+        self.config.keymap = keymap;
+        self.status_message = Some(format!("keymap: {}", keymap.label()));
+    }
+
     // -- the save model ---------------------------------------------------------
 
     /// Write the focused buffer to its file.
@@ -2153,7 +2282,7 @@ impl App {
         &self.buffers[self.views[self.active].buffer].doc.links
     }
 
-    fn open_links(&mut self) {
+    pub fn open_links(&mut self) {
         self.links_open = true;
         self.link_selection = 0;
     }
@@ -2311,6 +2440,33 @@ fn run_loop(
         {
             app.ensure_cursor_visible(area.height.saturating_sub(1) as usize, area.width as usize);
         }
+        let palette_rows: Vec<String> = app
+            .palette
+            .as_ref()
+            .map(|palette| {
+                palette
+                    .matches
+                    .iter()
+                    .map(|index| {
+                        let spec = &Command::table()[*index];
+                        // The key hint is right-aligned in the painter, but
+                        // keeping it in the text keeps one row per command.
+                        let keys = if spec.keys.is_empty() {
+                            String::new()
+                        } else {
+                            format!("   {}", spec.keys)
+                        };
+                        format!(":{:<16} {}{}", spec.name, spec.description, keys)
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        let palette_selection = app.palette.as_ref().map_or(0, |palette| palette.selection);
+        let palette_query = app
+            .palette
+            .as_ref()
+            .map(|palette| palette.query.clone())
+            .unwrap_or_default();
         let edit_statuses: Vec<EditStatus> = (0..app.views.len())
             .map(|index| app.edit_status_for(index))
             .collect();
@@ -2325,6 +2481,8 @@ fn run_loop(
             .map(|(_, area)| *area)
             .unwrap_or(tree_area);
         let active_content_h = active_area.height.saturating_sub(1) as usize;
+        // Recorded so the command table can page by a real height.
+        app.view_height = active_content_h;
         let tab_names = app.tab_names();
         let search_query: Option<String> = {
             let view = app.active_view();
@@ -2592,6 +2750,17 @@ fn run_loop(
                     )
                 };
                 paint_prompt(theme, prompt_area, &shown, frame.buffer_mut(), None);
+            } else if app.palette.is_some() {
+                paint_picker(
+                    theme,
+                    active_area,
+                    &palette_query,
+                    "type a command…",
+                    &palette_rows,
+                    palette_selection,
+                    frame.buffer_mut(),
+                    None,
+                );
             } else if app.picker.is_some() {
                 paint_picker(
                     theme,
@@ -2729,6 +2898,14 @@ fn dispatch(app: &mut App, key: KeyCode, modifiers: KeyModifiers, height: usize)
     if app.confirm_create.is_some() || app.confirm_replace || app.confirm_quit {
         return dispatch_confirm(app, key);
     }
+    // Ctrl-S saves from anywhere - the reader, an overlay, a prompt. It was
+    // bound only in the editor's normal mode, which meant the key that is
+    // supposed to mean "write this file" did nothing in the place most of a
+    // session is spent.
+    if key == KeyCode::Char('s') && modifiers.contains(KeyModifiers::CONTROL) {
+        app.save_active();
+        return false;
+    }
     // A pending `:` line owns the keyboard until it resolves or is cancelled.
     if app.command.is_some() {
         return dispatch_command(app, key, modifiers);
@@ -2748,6 +2925,9 @@ fn dispatch(app: &mut App, key: KeyCode, modifiers: KeyModifiers, height: usize)
     }
     if app.active_view().search.open {
         return dispatch_search(app, key, modifiers);
+    }
+    if app.palette.is_some() {
+        return dispatch_palette(app, key, modifiers);
     }
     if app.picker.is_some() {
         return dispatch_picker(app, key, modifiers);
@@ -2800,7 +2980,7 @@ fn dispatch_reading_vim(
     {
         match ch {
             'i' => app.set_mode(Mode::Insert),
-            ':' => app.command = Some(Command::Write),
+            ':' => app.command = Some(Command::Save),
             'a' => {
                 app.move_cursor_right();
                 app.set_mode(Mode::Insert);
@@ -2946,15 +3126,8 @@ fn dispatch_normal_vim(
     height: usize,
 ) -> bool {
     if modifiers.contains(KeyModifiers::CONTROL) {
-        match key {
-            KeyCode::Char('r') => {
-                app.redo();
-            }
-            // Ctrl-S is the explicit save, in both keymaps.
-            KeyCode::Char('s') => {
-                app.save_active();
-            }
-            _ => {}
+        if key == KeyCode::Char('r') {
+            app.redo();
         }
         return false;
     }
@@ -3045,7 +3218,7 @@ fn dispatch_normal_vim(
         }
         ':' => {
             app.clear_pending();
-            app.command = Some(Command::Write);
+            app.command = Some(Command::Save);
         }
         'x' => {
             let count = pending.count();
@@ -3242,7 +3415,7 @@ fn dispatch_modeless(app: &mut App, key: KeyCode, modifiers: KeyModifiers, heigh
         }
         // The command line is reachable from the reader under either keymap.
         KeyCode::Char(':') => {
-            app.command = Some(Command::Write);
+            app.command = Some(Command::Save);
             return false;
         }
         _ => {}
@@ -3324,25 +3497,13 @@ fn dispatch_command(app: &mut App, key: KeyCode, modifiers: KeyModifiers) -> boo
         }
         KeyCode::Enter => {
             // Parse what was typed, not which command the `:` opened with:
-            // the stored enum is only a marker that a line is open, and
+            // the stored value is only a marker that a line is open, and
             // running that instead would make `:z` silently save.
             let text = std::mem::take(&mut app.command_text);
             app.command = None;
             match Command::parse(&text) {
-                Some(Command::Write) => {
-                    app.save_active();
-                }
-                Some(Command::WriteAll) => {
-                    app.save_all_modified();
-                }
-                Some(Command::Quit) => return request_quit(app),
-                Some(Command::QuitForce) => return true,
-                Some(Command::CopyPlain) => app.copy_rendered_plain(),
-                Some(Command::CopyAnsi) => app.copy_rendered_ansi(),
-                Some(Command::CopySource) => app.copy_source(),
-                None => {
-                    app.status_message = Some("not a command".to_string());
-                }
+                Some(command) => return run_command(app, command),
+                None => app.status_message = Some("not a command".to_string()),
             }
         }
         KeyCode::Backspace => {
@@ -3354,6 +3515,21 @@ fn dispatch_command(app: &mut App, key: KeyCode, modifiers: KeyModifiers) -> boo
         _ => {}
     }
     false
+}
+
+/// Run a command and turn its outcome into the event loop's quit flag.
+///
+/// `Unavailable` closes the palette: an entry that cannot run right now
+/// should not leave the palette up claiming success.
+fn run_command(app: &mut App, command: Command) -> bool {
+    match command.run(app) {
+        Outcome::Quit => true,
+        Outcome::Done => false,
+        Outcome::Unavailable => {
+            app.palette = None;
+            false
+        }
+    }
 }
 
 /// The file-creation, replace-all and quit confirmations.
@@ -3436,6 +3612,41 @@ fn dispatch_links(app: &mut App, key: KeyCode) -> bool {
         KeyCode::Char('s') => app.follow_link(SplitMode::Split(Direction::Stacked)),
         KeyCode::Char('y') => app.copy_selected_link(),
         KeyCode::Esc | KeyCode::Char('q') => app.links_open = false,
+        _ => {}
+    }
+    false
+}
+
+/// Keys while the palette is up: type to filter, arrows to move, Enter to
+/// run, Esc to leave.
+fn dispatch_palette(app: &mut App, key: KeyCode, modifiers: KeyModifiers) -> bool {
+    match key {
+        KeyCode::Esc => app.close_palette(),
+        KeyCode::Enter => {
+            let Some(command) = app.palette_command() else {
+                app.close_palette();
+                return false;
+            };
+            // Close first: the command may want the whole screen.
+            app.close_palette();
+            return run_command(app, command);
+        }
+        KeyCode::Up => app.palette_move(-1),
+        KeyCode::Down => app.palette_move(1),
+        KeyCode::PageUp => app.palette_move(-10),
+        KeyCode::PageDown => app.palette_move(10),
+        KeyCode::Backspace => {
+            if let Some(palette) = &mut app.palette {
+                palette.query.pop();
+            }
+            app.refresh_palette();
+        }
+        KeyCode::Char(ch) if !modifiers.contains(KeyModifiers::CONTROL) => {
+            if let Some(palette) = &mut app.palette {
+                palette.query.push(ch);
+            }
+            app.refresh_palette();
+        }
         _ => {}
     }
     false
@@ -3565,9 +3776,21 @@ fn dispatch_outline(app: &mut App, key: KeyCode) -> bool {
 }
 
 fn dispatch_document(app: &mut App, key: KeyCode, modifiers: KeyModifiers, height: usize) -> bool {
+    // F1 opens the palette too. Ctrl-Shift-P is the conventional chord, but
+    // not every terminal can send it, and a feature reachable only through a
+    // chord some terminals lack is not really reachable.
+    if key == KeyCode::F(1) {
+        app.open_palette();
+        return false;
+    }
     if modifiers.contains(KeyModifiers::CONTROL) {
         match key {
             KeyCode::Char('w') => app.want_window_cmd = true,
+            // Ctrl-Shift-P opens the command palette; Ctrl-P is still the
+            // file picker, which is what it has always been. Matched on the
+            // upper case character rather than on the SHIFT modifier, because
+            // that is what a terminal reports for the chord.
+            KeyCode::Char('P') => app.open_palette(),
             KeyCode::Char('p') => app.open_picker(),
             KeyCode::Char('b') => app.open_browser(),
             KeyCode::Char('f') => app.open_file_search(),
@@ -3619,7 +3842,7 @@ fn dispatch_document(app: &mut App, key: KeyCode, modifiers: KeyModifiers, heigh
         KeyCode::Char('L') => app.open_links(),
         KeyCode::Char('R') => app.open_replace(),
         KeyCode::Tab => app.next_view(),
-        KeyCode::BackTab => app.prev_view(),
+        KeyCode::BackTab => app.previous_view(),
         KeyCode::Char(digit @ '1'..='9') => {
             let index = digit as usize - '1' as usize;
             app.select_view(index);
@@ -3642,20 +3865,20 @@ fn dispatch_window(app: &mut App, key: crossterm::event::KeyEvent) -> bool {
             false
         }
         KeyCode::Char('s') => {
-            app.split_active(Direction::Stacked);
+            app.split(SplitMode::Split(Direction::Stacked));
             false
         }
         KeyCode::Char('v') => {
-            app.split_active(Direction::SideBySide);
+            app.split(SplitMode::Split(Direction::SideBySide));
             false
         }
         KeyCode::Char('q') => app.close_active(),
         KeyCode::Char('o') => {
-            app.close_other_windows();
+            app.keep_only();
             false
         }
         KeyCode::Char('=') => {
-            app.equalize_windows();
+            app.equalize();
             false
         }
         KeyCode::Char('+') => {
@@ -3685,6 +3908,8 @@ mod tests {
     use super::Command;
     use super::Keymap;
     use super::Mode;
+    use super::PaletteState;
+    use super::SplitMode;
     use super::dispatch;
     use super::resolve_args;
     use crate::core::config::{Config, ThemeName};
@@ -4121,16 +4346,16 @@ mod tests {
 
     #[test]
     fn the_command_line_parses_the_names_it_documents() {
-        assert_eq!(Command::parse("w"), Some(Command::Write));
-        assert_eq!(Command::parse(" wall "), Some(Command::WriteAll));
+        assert_eq!(Command::parse("w"), Some(Command::Save));
+        assert_eq!(Command::parse(" wall "), Some(Command::SaveAll));
         assert_eq!(Command::parse("q"), Some(Command::Quit));
         assert_eq!(Command::parse("q!"), Some(Command::QuitForce));
         assert_eq!(Command::parse(""), None);
         assert_eq!(Command::parse("nonsense"), None);
         // Each command round-trips through the name it is typed as.
         for command in [
-            Command::Write,
-            Command::WriteAll,
+            Command::Save,
+            Command::SaveAll,
             Command::Quit,
             Command::QuitForce,
         ] {
@@ -4582,6 +4807,157 @@ mod tests {
     }
 
     #[test]
+    fn the_palette_opens_showing_every_command() {
+        let mut app = open_vim("palette", "# Title\n");
+        app.open_palette();
+        let palette = app.palette.as_ref().expect("open");
+        assert_eq!(palette.query, "");
+        assert_eq!(palette.matches.len(), Command::table().len());
+        assert_eq!(palette.selection, 0);
+        assert_eq!(app.palette_command(), Some(Command::Save));
+    }
+
+    #[test]
+    fn typing_filters_the_palette_by_name_and_description() {
+        let mut app = open_vim("palette-filter", "# Title\n");
+        app.open_palette();
+        // By name. Name matches rank ahead of description matches, so the two
+        // commands literally called "save*" come first even though other
+        // descriptions also contain the letters.
+        for ch in "save".chars() {
+            dispatch(&mut app, KeyCode::Char(ch), KeyModifiers::NONE, 20);
+        }
+        let names: Vec<&str> = app
+            .palette
+            .as_ref()
+            .expect("open")
+            .matches
+            .iter()
+            .map(|index| Command::table()[*index].name)
+            .collect();
+        assert_eq!(&names[..2], &["save", "save-all"]);
+        // By description: "checkbox" appears only in a description.
+        app.palette = Some(PaletteState::new());
+        for ch in "checkbox".chars() {
+            dispatch(&mut app, KeyCode::Char(ch), KeyModifiers::NONE, 20);
+        }
+        let found = app
+            .palette
+            .as_ref()
+            .expect("open")
+            .matches
+            .iter()
+            .map(|index| Command::table()[*index].name)
+            .collect::<Vec<_>>();
+        assert_eq!(found, vec!["toggle-task"]);
+    }
+
+    #[test]
+    fn a_query_matching_nothing_leaves_the_palette_empty_rather_than_guessing() {
+        let mut app = open_vim("palette-empty", "# Title\n");
+        app.open_palette();
+        for ch in "zzzzz".chars() {
+            dispatch(&mut app, KeyCode::Char(ch), KeyModifiers::NONE, 20);
+        }
+        assert!(app.palette.as_ref().expect("open").matches.is_empty());
+        assert_eq!(app.palette_command(), None);
+    }
+
+    #[test]
+    fn backspace_widens_the_filter_again() {
+        let mut app = open_vim("palette-back", "# Title\n");
+        app.open_palette();
+        for ch in "sav".chars() {
+            dispatch(&mut app, KeyCode::Char(ch), KeyModifiers::NONE, 20);
+        }
+        let narrow = app.palette.as_ref().expect("open").matches.len();
+        dispatch(&mut app, KeyCode::Backspace, KeyModifiers::NONE, 20);
+        let wider = app.palette.as_ref().expect("open").matches.len();
+        assert!(wider > narrow, "{wider} should be wider than {narrow}");
+    }
+
+    #[test]
+    fn the_palette_selection_wraps_at_both_ends() {
+        let mut app = open_vim("palette-wrap", "# Title\n");
+        app.open_palette();
+        let len = app.palette.as_ref().expect("open").matches.len();
+        dispatch(&mut app, KeyCode::Up, KeyModifiers::NONE, 20);
+        assert_eq!(app.palette.as_ref().expect("open").selection, len - 1);
+        dispatch(&mut app, KeyCode::Down, KeyModifiers::NONE, 20);
+        assert_eq!(app.palette.as_ref().expect("open").selection, 0);
+    }
+
+    #[test]
+    fn enter_runs_the_selected_command_and_closes() {
+        let mut app = open_vim("palette-run", "# Title\n\nBody.\n");
+        // "toggle-wrap" flips the focused view's wrap.
+        app.open_palette();
+        for ch in "wrap".chars() {
+            dispatch(&mut app, KeyCode::Char(ch), KeyModifiers::NONE, 20);
+        }
+        assert_eq!(app.palette_command(), Some(Command::ToggleWrap));
+        let before = app.active_view().wrap;
+        dispatch(&mut app, KeyCode::Enter, KeyModifiers::NONE, 20);
+        assert!(app.palette.is_none(), "the palette should close");
+        assert_eq!(app.active_view().wrap, !before);
+    }
+
+    #[test]
+    fn escape_closes_the_palette_without_running_anything() {
+        let mut app = open_vim("palette-esc", "# Title\n");
+        app.open_palette();
+        for ch in "wrap".chars() {
+            dispatch(&mut app, KeyCode::Char(ch), KeyModifiers::NONE, 20);
+        }
+        let before = app.active_view().wrap;
+        dispatch(&mut app, KeyCode::Esc, KeyModifiers::NONE, 20);
+        assert!(app.palette.is_none());
+        assert_eq!(app.active_view().wrap, before);
+    }
+
+    #[test]
+    fn a_palette_command_that_cannot_run_closes_instead_of_pretending() {
+        let mut app = open_vim("palette-unavailable", "Just prose.\n");
+        // Undo with nothing to undo, reached through the palette.
+        assert!(!app.active_buffer().history.can_undo());
+        app.open_palette();
+        for ch in "undo".chars() {
+            dispatch(&mut app, KeyCode::Char(ch), KeyModifiers::NONE, 20);
+        }
+        assert_eq!(app.palette_command(), Some(Command::Undo));
+        dispatch(&mut app, KeyCode::Enter, KeyModifiers::NONE, 20);
+        assert!(app.palette.is_none());
+    }
+
+    #[test]
+    fn the_quit_command_raises_the_prompt_rather_than_leaving() {
+        let mut app = open_vim("palette-quit", "# Title\n");
+        app.set_mode(Mode::Insert);
+        app.insert_char('X');
+        app.set_mode(Mode::Reading);
+        app.open_palette();
+        for ch in "quit".chars() {
+            dispatch(&mut app, KeyCode::Char(ch), KeyModifiers::NONE, 20);
+        }
+        assert_eq!(app.palette_command(), Some(Command::Quit));
+        dispatch(&mut app, KeyCode::Enter, KeyModifiers::NONE, 20);
+        assert!(app.palette.is_none());
+        assert!(app.confirm_quit, "quitting with edits must still ask");
+    }
+
+    #[test]
+    fn the_colon_line_runs_the_same_commands_as_the_palette() {
+        let mut app = open_vim("parity-colon", "# Title\n");
+        let before = app.active_view().wrap;
+        dispatch(&mut app, KeyCode::Char(':'), KeyModifiers::NONE, 20);
+        for ch in "toggle-wrap".chars() {
+            dispatch(&mut app, KeyCode::Char(ch), KeyModifiers::NONE, 20);
+        }
+        dispatch(&mut app, KeyCode::Enter, KeyModifiers::NONE, 20);
+        assert_eq!(app.active_view().wrap, !before);
+    }
+
+    #[test]
     fn a_half_typed_operator_does_nothing_until_its_motion_arrives() {
         let mut app = open_vim("pending", "alpha\nbeta\n");
         app.set_mode(Mode::Normal);
@@ -4784,7 +5160,7 @@ mod tests {
     fn splitting_creates_two_windows_on_the_same_buffer() {
         let a = temp_markdown("a", "# A\n");
         let mut app = App::open(&a).expect("open a");
-        app.split_active(crate::window::Direction::Stacked);
+        app.split(SplitMode::Split(crate::window::Direction::Stacked));
         assert_eq!(app.views.len(), 2);
         assert_eq!(app.views[0].buffer, app.views[1].buffer);
         let mut leaves = Vec::new();
@@ -4798,7 +5174,7 @@ mod tests {
     fn focus_cycles_through_visible_windows_only() {
         let a = temp_markdown("a", "# A\n");
         let mut app = App::open(&a).expect("open a");
-        app.split_active(crate::window::Direction::SideBySide);
+        app.split(SplitMode::Split(crate::window::Direction::SideBySide));
         app.focus_window(1);
         assert_eq!(app.active, 1);
         app.focus_window(1);
@@ -4812,7 +5188,7 @@ mod tests {
     fn closing_a_window_focuses_a_survivor() {
         let a = temp_markdown("a", "# A\n");
         let mut app = App::open(&a).expect("open a");
-        app.split_active(crate::window::Direction::Stacked);
+        app.split(SplitMode::Split(crate::window::Direction::Stacked));
         app.focus_window(1);
         assert_eq!(app.active, 1);
         assert!(!app.close_active());
@@ -4829,7 +5205,7 @@ mod tests {
     fn closing_a_window_drops_the_buffer_only_when_unused() {
         let a = temp_markdown("a", "# A\n");
         let mut app = App::open(&a).expect("open a");
-        app.split_active(crate::window::Direction::Stacked);
+        app.split(SplitMode::Split(crate::window::Direction::Stacked));
         // Both windows share one buffer: closing the second window keeps it.
         app.focus_window(1);
         assert!(!app.close_active());
@@ -4843,10 +5219,10 @@ mod tests {
         let b = temp_markdown("b", "# B\n");
         let mut app = App::open(&a).expect("open a");
         app.open_path(&b, 80).expect("open b");
-        app.split_active(crate::window::Direction::Stacked);
+        app.split(SplitMode::Split(crate::window::Direction::Stacked));
         // views: 0=a, 1=b, 2=b; focus view 1 (b).
         app.select_view(1);
-        app.close_other_windows();
+        app.keep_only();
         assert_eq!(app.views.len(), 1);
         assert_eq!(app.buffers.len(), 1, "unreferenced file a is dropped");
         assert!(app.tab_names()[0].contains("-b-"));
