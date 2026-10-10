@@ -13,7 +13,7 @@ use ratatui::style::{Color, Modifier, Style};
 
 use crate::core::diag::Diagnostic;
 use crate::core::layout::Layout;
-use crate::core::model::{HeadingEntry, Role};
+use crate::core::model::{HeadingEntry, RenderedDoc, Role};
 use crate::core::stats::ReadingStats;
 
 /// Resolves a semantic [`Role`] to a terminal style. The default theme is the
@@ -608,6 +608,96 @@ pub fn paint_selection(
             Role::Selection,
         );
     }
+}
+
+/// The rendered document as ANSI-coloured text, for copying out of emi and
+/// pasting into another terminal.
+///
+/// Roles resolve through the same [`Theme`] the screen uses, so the clipboard
+/// carries the colours the reader showed rather than a second opinion about
+/// them. Each styled run is wrapped in its own SGR pair rather than tracking
+/// state across the document, which keeps the output valid even when it is
+/// pasted a line at a time.
+pub fn ansi_document(doc: &RenderedDoc, theme: &Theme) -> String {
+    let mut out = String::new();
+    for (index, row) in doc.rows.iter().enumerate() {
+        if index > 0 {
+            out.push('\n');
+        }
+        for span in &row.spans {
+            let codes = sgr(theme.style(span.role));
+            if codes.is_empty() {
+                out.push_str(&span.text);
+            } else {
+                out.push_str("\x1b[");
+                out.push_str(&codes);
+                out.push('m');
+                out.push_str(&span.text);
+                out.push_str("\x1b[0m");
+            }
+        }
+    }
+    out
+}
+
+/// SGR parameters for a style, or an empty string when it is the default.
+///
+/// Only the attributes the built-in theme actually uses are emitted; anything
+/// else is skipped rather than guessed at, so an unstyled run costs no escapes.
+fn sgr(style: Style) -> String {
+    let mut codes: Vec<String> = Vec::new();
+    if let Some(code) = style.fg.and_then(color_code) {
+        codes.push(code);
+    }
+    if let Some(code) = style.bg.and_then(color_code) {
+        codes.push(code);
+    }
+    for modifier in style.add_modifier.iter() {
+        if let Some(code) = modifier_code(modifier) {
+            codes.push(code.to_string());
+        }
+    }
+    codes.join(";")
+}
+
+/// The SGR colour parameter for a ratatui colour.
+fn color_code(color: Color) -> Option<String> {
+    Some(match color {
+        Color::Reset => "0".to_string(),
+        Color::Black => "30".to_string(),
+        Color::Red => "31".to_string(),
+        Color::Green => "32".to_string(),
+        Color::Yellow => "33".to_string(),
+        Color::Blue => "34".to_string(),
+        Color::Magenta => "35".to_string(),
+        Color::Cyan => "36".to_string(),
+        Color::Gray => "37".to_string(),
+        Color::DarkGray => "90".to_string(),
+        Color::LightRed => "91".to_string(),
+        Color::LightGreen => "92".to_string(),
+        Color::LightYellow => "93".to_string(),
+        Color::LightBlue => "94".to_string(),
+        Color::LightMagenta => "95".to_string(),
+        Color::LightCyan => "96".to_string(),
+        Color::White => "97".to_string(),
+        Color::Indexed(index) => format!("38;5;{index}"),
+        Color::Rgb(r, g, b) => format!("38;2;{r};{g};{b}"),
+    })
+}
+
+/// The SGR parameter for a text modifier.
+fn modifier_code(modifier: Modifier) -> Option<u16> {
+    Some(match modifier {
+        Modifier::BOLD => 1,
+        Modifier::DIM => 2,
+        Modifier::ITALIC => 3,
+        Modifier::UNDERLINED => 4,
+        Modifier::SLOW_BLINK => 5,
+        Modifier::REVERSED => 7,
+        Modifier::HIDDEN => 8,
+        Modifier::CROSSED_OUT => 9,
+        _ => return None,
+    })
 }
 
 /// Paint the outline panel: a title bar plus the headings, indented by level,

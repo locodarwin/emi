@@ -26,13 +26,14 @@ use crate::core::layout::Layout;
 use crate::core::links::{self, Resolution};
 use crate::core::md;
 use crate::core::model::{LinkEntry, RenderedDoc, Role};
+use crate::core::render_out;
 use crate::core::replace::{self, Occurrence};
 use crate::core::search::{self, SearchMatch};
 use crate::core::stats::{self, ReadingStats};
 use crate::ui::{
-    EditStatus, Theme, paint, paint_browser, paint_cursor, paint_diagnostics, paint_list_overlay,
-    paint_outline, paint_picker, paint_prompt, paint_selection, paint_stats, paint_status,
-    paint_status_edit, paint_tabs,
+    EditStatus, Theme, ansi_document, paint, paint_browser, paint_cursor, paint_diagnostics,
+    paint_list_overlay, paint_outline, paint_picker, paint_prompt, paint_selection, paint_stats,
+    paint_status, paint_status_edit, paint_tabs,
 };
 use crate::window::{Axis, Direction, Grow, Window};
 
@@ -130,6 +131,11 @@ Options:
   -k, --keymap <name>     keymap: vim (default) or modeless
                           (EMI_KEYMAP overrides the default)
 
+Commands (type `:` then Enter):
+  w / wall                 write this file / every changed file
+  q / q!                   quit (asking about changes) / quit regardless
+  copy plain|ansi|source   copy the rendered view, or the raw source
+
 Keys (reading mode):
   j/k, arrows, PgUp/PgDn, Home/End  scroll
   h/l                            pan horizontally (code, tables)
@@ -158,6 +164,7 @@ Keys (vim keymap, editor):
   h j k l, 0, $, w b e, gg G    motions
   d + motion, dd, c + motion, cc delete or change
   x                             delete the character
+  y + motion, yy                yank; p / P paste after / before
   u / Ctrl-R                    undo / redo
   Esc                           back to normal mode
 
@@ -166,6 +173,7 @@ Keys (modeless keymap, editor):
   arrows, Home/End, PgUp/PgDn    move the cursor
   typing, Enter, Backspace       edit the source
   Ctrl-U / Ctrl-R                undo / redo
+  Ctrl-C / Ctrl-V                copy the line or selection / paste
   Esc                            back to reading
 "
 }
@@ -273,6 +281,12 @@ pub enum Command {
     Quit,
     /// Leave without writing anything.
     QuitForce,
+    /// Copy the rendered document as plain text.
+    CopyPlain,
+    /// Copy the rendered document with the reader's colours.
+    CopyAnsi,
+    /// Copy the buffer's raw source.
+    CopySource,
 }
 
 impl Command {
@@ -283,18 +297,32 @@ impl Command {
             Command::WriteAll => "wall",
             Command::Quit => "q",
             Command::QuitForce => "q!",
+            Command::CopyPlain => "copy plain",
+            Command::CopyAnsi => "copy ansi",
+            Command::CopySource => "copy source",
         }
     }
 
     /// Resolve the text typed after `:`.
     pub fn parse(text: &str) -> Option<Command> {
-        match text.trim() {
-            "w" => Some(Command::Write),
-            "wall" | "wa" => Some(Command::WriteAll),
-            "q" => Some(Command::Quit),
-            "q!" => Some(Command::QuitForce),
-            _ => None,
+        // Commands run together as they are typed on one line, so the space
+        // separates the verb from its argument rather than ending the command.
+        let mut words = text.split_whitespace();
+        let verb = words.next()?;
+        let argument = words.next().unwrap_or("");
+        if words.next().is_some() {
+            return None;
         }
+        Some(match (verb, argument) {
+            ("w", "") => Command::Write,
+            ("wall", "") | ("wa", "") => Command::WriteAll,
+            ("q", "") => Command::Quit,
+            ("q!", "") => Command::QuitForce,
+            ("copy", "plain") => Command::CopyPlain,
+            ("copy", "ansi") => Command::CopyAnsi,
+            ("copy", "source") => Command::CopySource,
+            _ => return None,
+        })
     }
 }
 
@@ -551,6 +579,12 @@ pub struct App {
     pub command: Option<Command>,
     /// The text typed after the `:` prefix.
     pub command_text: String,
+    /// Text copied during this session, used by `p`/`P` before falling back to
+    /// the system clipboard. `None` until something is copied.
+    pub clipboard: Option<String>,
+    /// Whether the last copy came from a linewise yank, which pastes as a
+    /// whole line rather than characterwise.
+    pub clipboard_linewise: bool,
     /// Which keymap the session responds to.
     pub keymap: Keymap,
 }
@@ -601,6 +635,8 @@ impl App {
             diag_selection: 0,
             command: None,
             command_text: String::new(),
+            clipboard: None,
+            clipboard_linewise: false,
             keymap,
         })
         .map(|mut app| {
@@ -1585,6 +1621,116 @@ impl App {
         self.set_mode(next);
     }
 
+    // -- clipboard --------------------------------------------------------------
+
+    /// Copy text to the terminal's clipboard through OSC 52.
+    pub fn copy_text(&mut self, text: &str, what: &str) {
+        // Emit OSC 52 straight away: the terminal processes the sequence where
+        // it lands, so holding it back for the next frame would put the copy
+        // after whatever else the frame draws.
+        use std::io::Write;
+        let sequence = clipboard::osc52(text);
+        let mut stdout = std::io::stdout();
+        let _ = stdout.write_all(sequence.as_bytes());
+        let _ = stdout.flush();
+        self.clipboard = Some(text.to_string());
+        let lines = text.lines().count().max(1);
+        self.status_message = Some(format!("copied {what} ({lines} line(s))"));
+    }
+
+    /// Paste from the system clipboard at the cursor.
+    ///
+    /// Newlines in the pasted text become real newlines in the buffer: it is
+    /// inserted through the same path as typing, so it lands as one undoable
+    /// step rather than a line at a time.
+    pub fn paste(&mut self) -> bool {
+        let Some(text) = clipboard::read() else {
+            self.status_message = Some("no clipboard available".to_string());
+            return false;
+        };
+        let at = self.active_view().cursor;
+        self.apply_edit(|buffer, _| edit::insert_text(buffer, at, &text));
+        self.status_message = Some("pasted".to_string());
+        true
+    }
+
+    /// The clipboard contents emi holds from this session's own copies.
+    pub fn clipboard_text(&self) -> Option<&str> {
+        self.clipboard.as_deref()
+    }
+
+    /// Copy the rendered document as plain text.
+    pub fn copy_rendered_plain(&mut self) {
+        let text = render_out::plain(&self.active_buffer().doc);
+        self.copy_text(&text, "rendered, plain");
+    }
+
+    /// Copy the rendered document with the reader's colours as ANSI.
+    pub fn copy_rendered_ansi(&mut self) {
+        let text = ansi_document(&self.active_buffer().doc, &Theme);
+        self.copy_text(&text, "rendered, ANSI");
+    }
+
+    /// Copy the buffer's raw source.
+    pub fn copy_source(&mut self) {
+        let text = self.active_buffer().text.clone();
+        self.copy_text(&text, "source");
+    }
+
+    /// Copy the selection, or the cursor's line when nothing is selected.
+    pub fn copy_selection(&mut self) {
+        let Some(range) = self.selection_range() else {
+            let index = self.active;
+            let buffer_index = self.views[index].buffer;
+            let text = self.buffers[buffer_index].text.clone();
+            let cursor = self.views[index].cursor;
+            let from = Cursor::new(cursor.line, 0);
+            let to = Cursor::new(cursor.line + 1, 0);
+            let range = edit::Range::between(&text, from, to, false);
+            let slice = slice(text.as_str(), range);
+            self.copy_text(&slice, "line");
+            return;
+        };
+        let buffer_index = self.active_view().buffer;
+        let text = self.buffers[buffer_index].text.clone();
+        let slice = slice(text.as_str(), range);
+        self.copy_text(&slice, "selection");
+    }
+
+    /// Paste the text a yank put aside, after the cursor (`p`) or before it
+    /// (`P`). Emi's own clipboard is tried before the system one so a yank
+    /// inside emi pastes even on a terminal with no clipboard helper.
+    ///
+    /// A linewise yank pastes as a line: `p` starts a new line below and `P`
+    /// one above, which is what makes `yy` then `p` duplicate a line instead
+    /// of splicing the text into the middle of it.
+    pub fn paste_after(&mut self, before: bool) {
+        let linewise = self.clipboard_linewise;
+        let text = match self.clipboard.clone() {
+            Some(text) if !text.is_empty() => text,
+            _ => match clipboard::read() {
+                Some(text) => text,
+                None => {
+                    self.status_message = Some("no clipboard available".to_string());
+                    return;
+                }
+            },
+        };
+        let index = self.active;
+        let buffer_index = self.views[index].buffer;
+        let source = self.buffers[buffer_index].text.clone();
+        let cursor = self.views[index].cursor;
+        let at = if linewise {
+            Cursor::new(cursor.line + usize::from(!before), 0)
+        } else if before {
+            cursor
+        } else {
+            edit::move_right(&source, cursor)
+        };
+        self.apply_edit(|buffer, _| edit::insert_text(buffer, at, &text));
+        self.status_message = Some("pasted".to_string());
+    }
+
     // -- the save model ---------------------------------------------------------
 
     /// Write the focused buffer to its file.
@@ -2557,6 +2703,22 @@ fn dispatch_reading_vim(
     dispatch_document(app, key, modifiers, height)
 }
 
+/// The byte range as text, clamped to the string.
+fn slice(text: &str, range: edit::Range) -> String {
+    let from = floor_boundary(text, range.from.min(text.len()));
+    let to = floor_boundary(text, range.to.min(text.len())).max(from);
+    text[from..to].to_string()
+}
+
+/// The largest byte offset `<= offset` on a char boundary.
+fn floor_boundary(text: &str, offset: usize) -> usize {
+    let mut at = offset;
+    while at > 0 && !text.is_char_boundary(at) {
+        at -= 1;
+    }
+    at
+}
+
 /// Order two cursors into (earlier, later).
 fn ordered(a: Cursor, b: Cursor) -> (Cursor, Cursor) {
     if (b.line, b.col) < (a.line, a.col) {
@@ -2611,6 +2773,21 @@ fn repeat_motion(mut cursor: Cursor, count: usize, step: impl Fn(Cursor) -> Curs
         cursor = step(cursor);
     }
     cursor
+}
+
+/// Yank the span a motion covers, the mirror of [`apply_operator`].
+fn yank_motion(app: &mut App, motion: char, count: usize) {
+    let index = app.active;
+    let buffer_index = app.views[index].buffer;
+    let text = app.buffers[buffer_index].text.clone();
+    let start = app.views[index].cursor;
+    let Some((target, inclusive)) = vim_motion(app, motion, count) else {
+        return;
+    };
+    let range = edit::Range::between(&text, start, target, inclusive);
+    let copied = slice(text.as_str(), range);
+    app.copy_text(&copied, "motion");
+    app.clipboard_linewise = false;
 }
 
 /// Run an operator over a motion's range: `d`/`c` plus a motion.
@@ -2693,12 +2870,36 @@ fn dispatch_normal_vim(
     if let Some(operator) = pending.operator {
         app.active_view_mut().pending = Pending::default();
         if ch == operator {
-            // `dd` / `cc`: linewise.
+            // `dd` / `cc` / `yy`: linewise.
             let count = pending.count();
+            if operator == 'y' {
+                let index = app.active;
+                let buffer_index = app.views[index].buffer;
+                let text = app.buffers[buffer_index].text.clone();
+                let cursor = app.views[index].cursor;
+                let mut end = Cursor::new(cursor.line, 0);
+                for _ in 1..count {
+                    end.line += 1;
+                }
+                let range = edit::Range::between(
+                    &text,
+                    Cursor::new(cursor.line, 0),
+                    Cursor::new(end.line + 1, 0),
+                    false,
+                );
+                let copied = slice(text.as_str(), range);
+                app.copy_text(&copied, "line");
+                app.clipboard_linewise = true;
+                return false;
+            }
             app.apply_edit(|text, cursor| edit::delete_lines(text, cursor, count));
             if operator == 'c' {
                 app.set_mode(Mode::Insert);
             }
+            return false;
+        }
+        if operator == 'y' {
+            yank_motion(app, ch, pending.count());
             return false;
         }
         apply_operator(app, operator, ch, pending.count());
@@ -2707,7 +2908,15 @@ fn dispatch_normal_vim(
 
     match ch {
         'g' => app.active_view_mut().pending.prefix = Some('g'),
-        'd' | 'c' => app.active_view_mut().pending.operator = Some(ch),
+        'd' | 'c' | 'y' => app.active_view_mut().pending.operator = Some(ch),
+        'p' => {
+            app.clear_pending();
+            app.paste_after(false);
+        }
+        'P' => {
+            app.clear_pending();
+            app.paste_after(true);
+        }
         'u' => {
             app.clear_pending();
             app.undo();
@@ -2866,6 +3075,18 @@ fn dispatch_visual(app: &mut App, key: KeyCode, modifiers: KeyModifiers) -> bool
                 app.apply_edit(|text, _| edit::delete_range(text, range));
             }
         }
+        'y' => {
+            let linewise = app.active_view().visual_linewise;
+            let Some(range) = app.selection_range() else {
+                return false;
+            };
+            let buffer_index = app.active_view().buffer;
+            let text = app.buffers[buffer_index].text.clone();
+            let copied = slice(text.as_str(), range);
+            app.copy_text(&copied, "selection");
+            app.clipboard_linewise = linewise;
+            app.clear_selection();
+        }
         'c' => {
             let Some(range) = app.selection_range() else {
                 return false;
@@ -2921,6 +3142,13 @@ fn dispatch_modeless_edit(app: &mut App, key: KeyCode, modifiers: KeyModifiers) 
         }
         KeyCode::Char('r') if modifiers.contains(KeyModifiers::CONTROL) => {
             app.redo();
+        }
+        // Copy and paste, the CUA-shaped equivalents of the vim yank keys.
+        KeyCode::Char('c') if modifiers.contains(KeyModifiers::CONTROL) => {
+            app.copy_selection();
+        }
+        KeyCode::Char('v') if modifiers.contains(KeyModifiers::CONTROL) => {
+            app.paste();
         }
         KeyCode::Enter => app.insert_newline(),
         KeyCode::Tab => app.insert_tab(),
@@ -2987,6 +3215,9 @@ fn dispatch_command(app: &mut App, key: KeyCode, modifiers: KeyModifiers) -> boo
                 }
                 Some(Command::Quit) => return request_quit(app),
                 Some(Command::QuitForce) => return true,
+                Some(Command::CopyPlain) => app.copy_rendered_plain(),
+                Some(Command::CopyAnsi) => app.copy_rendered_ansi(),
+                Some(Command::CopySource) => app.copy_source(),
                 None => {
                     app.status_message = Some("not a command".to_string());
                 }
@@ -3873,6 +4104,115 @@ mod tests {
         assert_eq!(app.quit_names.len(), 1);
         dispatch(&mut app, KeyCode::Char('w'), KeyModifiers::NONE, 20);
         assert_eq!(std::fs::read_to_string(&second).expect("reread"), "bbbX\n");
+    }
+
+    #[test]
+    fn the_command_line_copies_the_rendered_document() {
+        let mut app = open_vim("copy-render", "# Title\n\nA paragraph of prose.\n");
+        // `:` opens the line; the argument runs together with the verb.
+        let run = |app: &mut App, text: &str| {
+            dispatch(app, KeyCode::Char(':'), KeyModifiers::NONE, 20);
+            for ch in text.chars() {
+                dispatch(app, KeyCode::Char(ch), KeyModifiers::NONE, 20);
+            }
+            dispatch(app, KeyCode::Enter, KeyModifiers::NONE, 20);
+        };
+        run(&mut app, "copy plain");
+        let plain = app.clipboard_text().expect("copied").to_string();
+        // The markup is gone but the words remain.
+        assert!(plain.contains("Title"), "got {plain:?}");
+        assert!(plain.contains("A paragraph of prose."), "got {plain:?}");
+        assert!(!plain.contains('#'), "got {plain:?}");
+
+        run(&mut app, "copy ansi");
+        let ansi = app.clipboard_text().expect("copied").to_string();
+        // The same text, carrying SGR sequences for the heading's colour.
+        assert!(ansi.contains("\x1b["), "got {ansi:?}");
+        assert!(ansi.contains("Title"), "got {ansi:?}");
+
+        run(&mut app, "copy source");
+        let source = app.clipboard_text().expect("copied").to_string();
+        assert_eq!(source, "# Title\n\nA paragraph of prose.\n");
+    }
+
+    #[test]
+    fn copy_source_keeps_the_raw_markup() {
+        let mut app = open_vim("copy-src", "# Title\n\n- [ ] task\n");
+        app.copy_source();
+        assert_eq!(
+            app.clipboard_text(),
+            Some("# Title\n\n- [ ] task\n"),
+            "the raw source is what a paste back into the file needs"
+        );
+    }
+
+    #[test]
+    fn yanking_a_line_and_pasting_it_duplicates_the_line() {
+        let mut app = open_vim("yank-line", "alpha\nbeta\n");
+        app.set_mode(Mode::Normal);
+        vim_keys(&mut app, "yy");
+        assert_eq!(app.clipboard_text(), Some("alpha\n"));
+        // `p` puts the yanked text after the cursor.
+        vim_keys(&mut app, "p");
+        assert_eq!(app.active_buffer().text, "alpha\nalpha\nbeta\n");
+    }
+
+    #[test]
+    fn pasting_before_the_cursor_puts_the_text_first() {
+        let mut app = open_vim("paste-before", "ab\n");
+        app.set_mode(Mode::Normal);
+        vim_keys(&mut app, "x");
+        assert_eq!(app.active_buffer().text, "b\n");
+        // Put something in the clipboard: nothing is in it yet, and `P`
+        // falls back to the system clipboard, which a test machine may not
+        // have.
+        app.copy_text("b", "test");
+        app.clipboard_linewise = false;
+        vim_keys(&mut app, "P");
+        assert_eq!(app.active_buffer().text, "bb\n");
+    }
+
+    #[test]
+    fn yanking_a_word_takes_it_with_its_trailing_space() {
+        let mut app = open_vim("yank-word", "foo bar baz\n");
+        app.set_mode(Mode::Normal);
+        vim_keys(&mut app, "yw");
+        assert_eq!(app.clipboard_text(), Some("foo "));
+        // The text is untouched: a yank is not a delete.
+        assert_eq!(app.active_buffer().text, "foo bar baz\n");
+    }
+
+    #[test]
+    fn visual_yank_copies_the_selection_and_keeps_the_text() {
+        let mut app = open_vim("yank-visual", "hello world\n");
+        app.set_mode(Mode::Normal);
+        vim_keys(&mut app, "v");
+        vim_keys(&mut app, "llll");
+        vim_keys(&mut app, "y");
+        assert_eq!(app.clipboard_text(), Some("hello"));
+        assert_eq!(app.active_buffer().text, "hello world\n");
+        // Yank leaves visual mode.
+        assert_eq!(app.active_view().mode, Mode::Normal);
+    }
+
+    #[test]
+    fn paste_is_one_undoable_step_even_with_newlines() {
+        let mut app = open_vim("paste-undo", "end\n");
+        app.set_mode(Mode::Normal);
+        app.copy_text("one\ntwo\n", "test");
+        app.clipboard_linewise = false;
+        vim_keys(&mut app, "P");
+        assert_eq!(app.active_buffer().text, "one\ntwo\nend\n");
+        undo_times(&mut app, 1);
+        assert_eq!(app.active_buffer().text, "end\n");
+    }
+
+    #[test]
+    fn copying_a_selection_falls_back_to_the_line_when_nothing_is_selected() {
+        let mut app = open_vim("copy-line", "first\nsecond\n");
+        app.set_mode(Mode::Normal);
+        app.copy_selection();
+        assert_eq!(app.clipboard_text(), Some("first\n"));
     }
 
     #[test]
