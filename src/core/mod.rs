@@ -4,6 +4,7 @@ pub mod config;
 pub mod diag;
 pub mod edit;
 pub mod files;
+pub mod keys;
 pub mod layout;
 pub mod links;
 pub mod md;

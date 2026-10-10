@@ -20,6 +20,7 @@ use ratatui::layout::Rect;
 
 use crate::command::{Command, Outcome};
 use crate::core::clipboard;
+use crate::core::config;
 use crate::core::config::{Config, Keymap, ThemeName};
 use crate::core::diag::{self, Diagnostic};
 use crate::core::edit::{self, Cursor, History};
@@ -556,6 +557,8 @@ pub struct App {
     pub clipboard_linewise: bool,
     /// Content rows in the focused window as of the last frame.
     pub view_height: usize,
+    /// The user's keybinding overrides, resolved to keys at startup.
+    pub bindings: config::Resolved,
     /// The command palette: the query and the filtered rows.
     pub palette: Option<PaletteState>,
     /// Which keymap the session responds to.
@@ -622,6 +625,11 @@ impl App {
             view_height: 20,
             palette: None,
             theme: Theme::new(config.theme, detect_depth()),
+            bindings: config
+                .keys
+                .as_ref()
+                .and_then(|bindings| config::resolve_bindings(bindings).ok())
+                .unwrap_or_default(),
             config,
         })
         .map(|mut app| {
@@ -2898,6 +2906,17 @@ fn dispatch(app: &mut App, key: KeyCode, modifiers: KeyModifiers, height: usize)
     if app.confirm_create.is_some() || app.confirm_replace || app.confirm_quit {
         return dispatch_confirm(app, key);
     }
+    // A user's override beats every built-in key, chords included. Checked
+    // before anything else so a binding can shadow even the chords emi
+    // handles itself, which is the point of being able to rebind them.
+    //
+    // `Ctrl-W` is the exception: it is a prefix whose second key is read by
+    // the event loop before dispatch ever sees it, so a binding for it would
+    // silently never fire.
+    let is_ctrl_w = key == KeyCode::Char('w') && modifiers.contains(KeyModifiers::CONTROL);
+    if !is_ctrl_w && let Some(command) = rebound_command(app, key, modifiers, app.is_editing()) {
+        return run_command(app, command);
+    }
     // Ctrl-S saves from anywhere - the reader, an overlay, a prompt. It was
     // bound only in the editor's normal mode, which meant the key that is
     // supposed to mean "write this file" did nothing in the place most of a
@@ -3115,6 +3134,22 @@ fn apply_operator(app: &mut App, operator: char, motion: char, count: usize) {
         // Change leaves the cursor in insert mode, ready for the replacement.
         app.set_mode(Mode::Insert);
     }
+}
+
+/// Look up a keybinding override, if the user set one for this mode.
+///
+/// `editor` selects the insert table over the normal one. Returns `None` when
+/// no override applies, and the caller falls through to the built-in keys.
+fn rebound_command(
+    app: &App,
+    code: KeyCode,
+    modifiers: KeyModifiers,
+    editor: bool,
+) -> Option<Command> {
+    let bindings = config::lookup(&app.bindings, code, modifiers, editor)?;
+    // An override naming a command that no longer exists is ignored rather
+    // than fatal: the config was valid when written.
+    Command::parse(bindings)
 }
 
 /// The vim keymap's normal mode: motions, operators, and the keys that enter
@@ -3912,11 +3947,12 @@ mod tests {
     use super::SplitMode;
     use super::dispatch;
     use super::resolve_args;
+    use crate::core::config;
     use crate::core::config::{Config, ThemeName};
     use crate::core::edit::Cursor;
     use crate::core::model::Role;
     use crossterm::event::{KeyCode, KeyModifiers};
-    use std::path::PathBuf;
+    use std::path::{Path, PathBuf};
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     #[test]
@@ -4955,6 +4991,147 @@ mod tests {
         }
         dispatch(&mut app, KeyCode::Enter, KeyModifiers::NONE, 20);
         assert_eq!(app.active_view().wrap, !before);
+    }
+
+    #[test]
+    fn a_config_binding_replaces_a_built_in_key() {
+        let path = temp_markdown("bind-1", "# Title\n\nBody.\n");
+        let config = Config {
+            keys: Some(bindings(&[("normal", "j", "scroll-up")])),
+            ..Config::default()
+        };
+        // `j` scrolls down by default.
+        let mut plain = App::open_with(&path, Config::default()).expect("open");
+        dispatch(&mut plain, KeyCode::Char('j'), KeyModifiers::NONE, 20);
+        assert_eq!(plain.active_view().scroll, 1);
+        // With the binding it scrolls up instead, so nothing moves.
+        let mut app = App::open_with(&path, config).expect("open");
+        dispatch(&mut app, KeyCode::Char('j'), KeyModifiers::NONE, 20);
+        assert_eq!(app.active_view().scroll, 0);
+    }
+
+    #[test]
+    fn the_two_modes_have_separate_bindings() {
+        // Long enough that the viewport has somewhere to scroll to.
+        let path = temp_markdown("bind-2", &"line\n".repeat(60));
+        let config = Config {
+            keys: Some(bindings(&[
+                ("normal", "q", "top"),
+                ("insert", "q", "bottom"),
+            ])),
+            ..Config::default()
+        };
+        let mut app = App::open_with(&path, config).expect("open");
+        // While reading, `q` goes to the top rather than quitting.
+        app.active_view_mut().scroll = 1;
+        dispatch(&mut app, KeyCode::Char('q'), KeyModifiers::NONE, 20);
+        assert_eq!(app.active_view().scroll, 0);
+
+        // While typing, the same key means something else again.
+        app.set_mode(Mode::Insert);
+        app.active_view_mut().scroll = 0;
+        dispatch(&mut app, KeyCode::Char('q'), KeyModifiers::NONE, 20);
+        assert!(
+            app.active_view().scroll > 0,
+            "the insert binding should have run"
+        );
+    }
+
+    #[test]
+    fn a_binding_can_add_a_key_emi_did_not_have() {
+        let path = temp_markdown("bind-3", &"line\n".repeat(60));
+        let config = Config {
+            keys: Some(bindings(&[("normal", "w", "bottom")])),
+            ..Config::default()
+        };
+        let mut app = App::open_with(&path, config).expect("open");
+        dispatch(&mut app, KeyCode::Char('w'), KeyModifiers::NONE, 20);
+        assert!(app.active_view().scroll > 0, "the binding should have run");
+    }
+
+    #[test]
+    fn a_chord_can_be_rebound_too() {
+        let path = temp_markdown("bind-4", "# Title\n");
+        let config = Config {
+            keys: Some(bindings(&[("normal", "Ctrl-B", "stats")])),
+            ..Config::default()
+        };
+        let mut app = App::open_with(&path, config).expect("open");
+        dispatch(&mut app, KeyCode::Char('b'), KeyModifiers::CONTROL, 20);
+        assert!(app.stats_open, "the binding should have opened stats");
+        assert!(
+            app.browser.is_none(),
+            "the built-in browser must not also run"
+        );
+    }
+
+    #[test]
+    fn a_binding_naming_an_unknown_command_is_ignored_rather_than_fatal() {
+        // The config was valid when it was written; a command may have been
+        // renamed since. That is not a reason to refuse to start.
+        let path = temp_markdown("bind-5", "# Title\n");
+        let config = Config {
+            keys: Some(bindings(&[("normal", "j", "no-such-command")])),
+            ..Config::default()
+        };
+        let mut app = App::open_with(&path, config).expect("open");
+        // Falls through to the built-in key.
+        dispatch(&mut app, KeyCode::Char('j'), KeyModifiers::NONE, 20);
+        assert_eq!(app.active_view().scroll, 1);
+    }
+
+    #[test]
+    fn a_config_file_with_an_unusable_key_is_rejected_at_load() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let path = dir.path().join("config.toml");
+        std::fs::write(&path, "[keys.normal]\nqq = \"save\"\n").expect("write");
+        let err = config::load_from(&path).expect_err("should reject");
+        let message = err.to_string();
+        assert!(message.contains("keys.normal"), "{message}");
+        assert!(message.contains("qq"), "{message}");
+    }
+
+    #[test]
+    fn a_config_file_with_valid_bindings_loads() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let path = dir.path().join("config.toml");
+        std::fs::write(
+            &path,
+            "[keys.normal]\nj = \"scroll-up\"\nCtrl-S = \"save\"\n\n[keys.insert]\nesc = \"read\"\n",
+        )
+        .expect("write");
+        let loaded = config::load_from(&path).expect("should load");
+        let resolved = config::resolve_bindings(loaded.keys.as_ref().expect("keys")).expect("ok");
+        assert_eq!(resolved.normal.len(), 2);
+        assert_eq!(resolved.insert.len(), 1);
+    }
+
+    #[test]
+    fn bindings_round_trip_through_serialization() {
+        let parsed = config::parse(
+            "[keys.normal]\nj = \"scroll-up\"\n",
+            Path::new("config.toml"),
+        )
+        .expect("parse");
+        let text = toml::to_string_pretty(&parsed).expect("serialize");
+        assert_eq!(
+            config::parse(&text, Path::new("config.toml")).expect("reparse"),
+            parsed
+        );
+    }
+
+    /// Build a `Bindings` from `(mode, key, command)` triples.
+    fn bindings(entries: &[(&str, &str, &str)]) -> config::Bindings {
+        let mut built = config::Bindings::default();
+        for (mode, key, command) in entries {
+            let table = if *mode == "insert" {
+                &mut built.insert
+            } else {
+                &mut built.normal
+            };
+            table.insert((*key).to_string(), (*command).to_string());
+        }
+        built
     }
 
     #[test]

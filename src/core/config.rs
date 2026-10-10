@@ -21,9 +21,45 @@
 //! Nothing here touches a terminal, so the whole parsing and resolution path
 //! is unit-testable headless.
 
+use std::collections::BTreeMap;
+
+use crossterm::event::{KeyCode, KeyModifiers};
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
+
+use crate::core::keys::Key;
+
+/// A user's resolved bindings, one table per mode.
+///
+/// A short `Vec` per mode rather than a map, because `Key` wraps crossterm
+/// types that are not `Ord` and a hand-rolled ordering would be arbitrary. A
+/// user has a handful of overrides, so a scan is not worth optimising away.
+/// The two modes stay apart: the same key can mean one thing while reading
+/// and another while typing, which is the whole point of having both tables.
+#[derive(Debug, Clone, Default)]
+pub struct Resolved {
+    pub normal: Vec<(Key, String)>,
+    pub insert: Vec<(Key, String)>,
+}
+
+/// Find the command name bound to a key in the given mode, if any.
+pub fn lookup(
+    bindings: &Resolved,
+    code: KeyCode,
+    modifiers: KeyModifiers,
+    editor: bool,
+) -> Option<&str> {
+    let table = if editor {
+        &bindings.insert
+    } else {
+        &bindings.normal
+    };
+    table
+        .iter()
+        .find(|(key, _)| key.matches(code, modifiers))
+        .map(|(_, command)| command.as_str())
+}
 
 /// Which keymap the editor and reader respond to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -107,6 +143,9 @@ pub struct Config {
     /// Directory the file browser and picker start from. Defaults to the
     /// directory of the first file opened.
     pub root: Option<PathBuf>,
+    /// Keybinding overrides. Milestone 5 task 4.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub keys: Option<Bindings>,
 }
 
 impl Default for Config {
@@ -118,6 +157,7 @@ impl Default for Config {
             wrap: true,
             tab_width: 4,
             root: None,
+            keys: None,
         }
     }
 }
@@ -147,6 +187,84 @@ pub fn resolve_keymap(
         Some(name) => Keymap::parse(name)
             .ok_or_else(|| format!("EMI_KEYMAP: {name:?} is not a keymap (try vim or modeless)")),
     }
+}
+
+/// A user's keybinding overrides, by mode.
+///
+/// Each table maps a written key to a command *name*, not to a variant: names
+/// are what the command table and the `:` line use, so one spelling works in
+/// all three places. An unknown command name is a parse error rather than a
+/// binding that silently does nothing.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Bindings {
+    /// Keys handled while reading the rendered document.
+    pub normal: BTreeMap<String, String>,
+    /// Keys handled while typing into the source.
+    pub insert: BTreeMap<String, String>,
+}
+
+impl Bindings {
+    /// Whether the user has overridden anything at all.
+    pub fn is_empty(&self) -> bool {
+        self.normal.is_empty() && self.insert.is_empty()
+    }
+
+    /// The table for a mode, as name-and-key pairs.
+    ///
+    /// `None` means "no override"; `Some` means the mode was named, so its
+    /// keys should be consulted.
+    pub fn for_editor(&self, editor: bool) -> Option<&BTreeMap<String, String>> {
+        let table = if editor { &self.insert } else { &self.normal };
+        (!table.is_empty()).then_some(table)
+    }
+}
+
+/// A keybinding override that could not be read.
+#[derive(Debug)]
+pub struct BindingError {
+    /// The mode the binding was under.
+    pub mode: &'static str,
+    /// The key as written.
+    pub key: String,
+    /// Why it was rejected.
+    pub problem: String,
+}
+
+impl std::fmt::Display for BindingError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "keys.{}: {:?} is not usable - {}",
+            self.mode, self.key, self.problem
+        )
+    }
+}
+
+/// Resolve every written key in `bindings` to a real key.
+///
+/// Returns the first problem rather than all of them: a config file is fixed
+/// one thing at a time, and a list of forty errors for a copy-pasted block is
+/// less useful than the first one.
+pub fn resolve_bindings(bindings: &Bindings) -> Result<Resolved, BindingError> {
+    let mut normal = Vec::new();
+    let mut insert = Vec::new();
+    for (mode, table, into) in [
+        ("normal", &bindings.normal, &mut normal),
+        ("insert", &bindings.insert, &mut insert),
+    ] {
+        for (written, command) in table {
+            let Some(key) = Key::parse(written) else {
+                return Err(BindingError {
+                    mode,
+                    key: written.clone(),
+                    problem: "not a key name".to_string(),
+                });
+            };
+            into.push((key, command.clone()));
+        }
+    }
+    Ok(Resolved { normal, insert })
 }
 
 /// Why a config file could not be used.
@@ -235,10 +353,19 @@ pub fn load_from(path: &Path) -> Result<Config, ConfigError> {
 /// Parse config text, reporting failures against `path` so the message names
 /// the file the user actually has to edit.
 pub fn parse(text: &str, path: &Path) -> Result<Config, ConfigError> {
-    toml::from_str(text).map_err(|err| ConfigError::Parse {
+    let config: Config = toml::from_str(text).map_err(|err| ConfigError::Parse {
         path: path.to_path_buf(),
         message: err.message().to_string(),
-    })
+    })?;
+    // A key that cannot be parsed is caught here rather than being carried as
+    // a string that quietly matches nothing at runtime.
+    if let Some(bindings) = &config.keys {
+        resolve_bindings(bindings).map_err(|err| ConfigError::Parse {
+            path: path.to_path_buf(),
+            message: err.to_string(),
+        })?;
+    }
+    Ok(config)
 }
 
 #[cfg(test)]
