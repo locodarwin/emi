@@ -11,7 +11,7 @@ opens the file in a full-screen reader: the baseline markdown block set
 (headings, paragraphs, emphasis, lists, code, blockquotes, rules, inline code,
 links, images) renders with semantic styling, and j/k, arrows, PgUp/PgDn and
 Home/End scroll it under a status line. Rendering is locked by 26 golden screens
-in `tests/golden` across four terminal sizes, plus 15 unit tests; `make test`
+in `tests/golden` across four terminal sizes, plus 16 unit tests; `make test`
 (fmt check, clippy with `-D warnings`, tests) is green. What remains is milestone
 2 onward: soft wrap, tables, outline, search, frontmatter, stats. The decided
 feature set and the full plan are in [`ROADMAP.md`](ROADMAP.md); `HANDOFF.md` is

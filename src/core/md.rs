@@ -492,6 +492,13 @@ mod tests {
     }
 
     #[test]
+    fn heading_index_text_strips_inline_markup() {
+        let doc = render("## **Bold** and *italic* heading\n");
+        assert_eq!(doc.headings[0].text, "Bold and italic heading");
+        assert_eq!(doc.headings[0].level, 2);
+    }
+
+    #[test]
     fn empty_document_renders_no_rows() {
         let doc = render("");
         assert!(doc.rows.is_empty());
