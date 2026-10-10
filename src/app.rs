@@ -25,6 +25,7 @@ use crate::core::layout::Layout;
 use crate::core::links::{self, Resolution};
 use crate::core::md;
 use crate::core::model::{LinkEntry, RenderedDoc, Role};
+use crate::core::replace::{self, Occurrence};
 use crate::core::search::{self, SearchMatch};
 use crate::core::stats::{self, ReadingStats};
 use crate::ui::{
@@ -132,6 +133,35 @@ pub struct FileSearchState {
     pub selection: usize,
 }
 
+/// Which row of the replace form has focus.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReplaceField {
+    Find,
+    Replace,
+    List,
+}
+
+/// One occurrence of the find text in a specific open buffer, with a preview
+/// snippet, and whether the user has ticked it for replacement.
+#[derive(Debug, Clone)]
+pub struct ReplaceHit {
+    pub buffer: usize,
+    pub occurrence: Occurrence,
+    pub snippet: String,
+    pub checked: bool,
+}
+
+/// The find-and-replace-all overlay: a two-field form plus the ticked list of
+/// occurrences gathered from the session's open files.
+#[derive(Debug, Clone)]
+pub struct ReplaceState {
+    pub find: String,
+    pub replace: String,
+    pub field: ReplaceField,
+    pub hits: Vec<ReplaceHit>,
+    pub selection: usize,
+}
+
 /// A pending "create this missing file?" confirmation: the path to create and
 /// where to open it once created.
 #[derive(Debug, Clone)]
@@ -165,6 +195,16 @@ impl Buffer {
             doc,
             diagnostics,
         })
+    }
+
+    /// Re-read the file from disk and re-render it, keeping the path identity.
+    pub fn reload(&mut self) -> Result<(), String> {
+        let text = std::fs::read_to_string(&self.path)
+            .map_err(|err| format!("cannot read {}: {err}", self.path.display()))?;
+        self.doc = md::render(&text);
+        self.diagnostics = diag::scan(&text);
+        self.text = text;
+        Ok(())
     }
 }
 
@@ -240,6 +280,10 @@ pub struct App {
     pub picker: Option<PickerState>,
     /// The cross-file search overlay.
     pub file_search: Option<FileSearchState>,
+    /// The find-and-replace-all overlay.
+    pub replace: Option<ReplaceState>,
+    /// Whether the replace-all confirmation prompt is showing.
+    pub confirm_replace: bool,
     /// The document link list overlay.
     pub links_open: bool,
     pub link_selection: usize,
@@ -273,6 +317,8 @@ impl App {
             browser: None,
             picker: None,
             file_search: None,
+            replace: None,
+            confirm_replace: false,
             links_open: false,
             link_selection: 0,
             confirm_create: None,
@@ -879,6 +925,236 @@ impl App {
         }
     }
 
+    // -- find and replace all -----------------------------------------------
+
+    /// The most occurrences the replace form will list, across all buffers.
+    const MAX_REPLACE_HITS: usize = 500;
+
+    fn open_replace(&mut self) {
+        self.replace = Some(ReplaceState {
+            find: String::new(),
+            replace: String::new(),
+            field: ReplaceField::Find,
+            hits: Vec::new(),
+            selection: 0,
+        });
+    }
+
+    /// Recompute the occurrence list from the current find text across every
+    /// open buffer.
+    fn refresh_replace(&mut self) {
+        let find = match &self.replace {
+            Some(state) => state.find.clone(),
+            None => return,
+        };
+        let mut hits = Vec::new();
+        if !find.is_empty() {
+            'outer: for (buffer, data) in self.buffers.iter().enumerate() {
+                for occurrence in replace::find_occurrences(&data.text, &find) {
+                    let snippet = replace::line_text(&data.text, occurrence.line)
+                        .trim()
+                        .to_string();
+                    hits.push(ReplaceHit {
+                        buffer,
+                        occurrence,
+                        snippet,
+                        checked: true,
+                    });
+                    if hits.len() >= Self::MAX_REPLACE_HITS {
+                        break 'outer;
+                    }
+                }
+            }
+        }
+        if let Some(state) = &mut self.replace {
+            state.hits = hits;
+            state.selection = 0;
+        }
+    }
+
+    fn replace_move(&mut self, delta: i32) {
+        let Some(state) = &mut self.replace else {
+            return;
+        };
+        let len = state.hits.len();
+        if len > 0 {
+            state.selection = (state.selection as i32 + delta).rem_euclid(len as i32) as usize;
+        }
+    }
+
+    fn replace_toggle(&mut self) {
+        let Some(state) = &mut self.replace else {
+            return;
+        };
+        if let Some(hit) = state.hits.get_mut(state.selection) {
+            hit.checked = !hit.checked;
+        }
+    }
+
+    /// Tick everything, or untick everything if all are already ticked.
+    fn replace_toggle_all(&mut self) {
+        let Some(state) = &mut self.replace else {
+            return;
+        };
+        let all_checked = state.hits.iter().all(|hit| hit.checked);
+        for hit in &mut state.hits {
+            hit.checked = !all_checked;
+        }
+    }
+
+    fn replace_push_char(&mut self, c: char) {
+        match self.replace.as_ref().map(|state| state.field) {
+            Some(ReplaceField::Find) => {
+                if let Some(state) = &mut self.replace {
+                    state.find.push(c);
+                }
+                self.refresh_replace();
+            }
+            Some(ReplaceField::Replace) => {
+                if let Some(state) = &mut self.replace {
+                    state.replace.push(c);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn replace_pop_char(&mut self) {
+        match self.replace.as_ref().map(|state| state.field) {
+            Some(ReplaceField::Find) => {
+                if let Some(state) = &mut self.replace {
+                    state.find.pop();
+                }
+                self.refresh_replace();
+            }
+            Some(ReplaceField::Replace) => {
+                if let Some(state) = &mut self.replace {
+                    state.replace.pop();
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn replace_set_field(&mut self, field: ReplaceField) {
+        if let Some(state) = &mut self.replace {
+            state.field = field;
+        }
+    }
+
+    fn replace_cycle_field(&mut self, forward: bool) {
+        let Some(field) = self.replace.as_ref().map(|state| state.field) else {
+            return;
+        };
+        let next = match (field, forward) {
+            (ReplaceField::Find, true) => ReplaceField::Replace,
+            (ReplaceField::Replace, true) => ReplaceField::List,
+            (ReplaceField::List, true) => ReplaceField::Find,
+            (ReplaceField::Find, false) => ReplaceField::List,
+            (ReplaceField::List, false) => ReplaceField::Replace,
+            (ReplaceField::Replace, false) => ReplaceField::Find,
+        };
+        self.replace_set_field(next);
+    }
+
+    /// Ask to apply, but only when something is ticked.
+    fn request_replace(&mut self) {
+        if self.replace_checked_count() > 0 {
+            self.confirm_replace = true;
+        }
+    }
+
+    /// How many distinct buffers the ticked occurrences live in.
+    fn replace_file_count(&self) -> usize {
+        self.replace
+            .as_ref()
+            .map(|state| {
+                let mut buffers: Vec<usize> = state
+                    .hits
+                    .iter()
+                    .filter(|hit| hit.checked)
+                    .map(|hit| hit.buffer)
+                    .collect();
+                buffers.sort_unstable();
+                buffers.dedup();
+                buffers.len()
+            })
+            .unwrap_or(0)
+    }
+
+    /// How many occurrences are ticked.
+    fn replace_checked_count(&self) -> usize {
+        self.replace
+            .as_ref()
+            .map(|state| state.hits.iter().filter(|hit| hit.checked).count())
+            .unwrap_or(0)
+    }
+
+    /// Write the ticked replacements back to their files and reload them.
+    fn apply_replace(&mut self) {
+        self.confirm_replace = false;
+        let Some(state) = self.replace.clone() else {
+            return;
+        };
+        // Gather the ticked occurrences per buffer, in document order.
+        let mut per_buffer: Vec<(usize, Vec<Occurrence>, Vec<bool>)> = Vec::new();
+        for hit in state.hits.iter().filter(|hit| hit.checked) {
+            match per_buffer.last_mut() {
+                Some((buffer, occurrences, checked)) if *buffer == hit.buffer => {
+                    occurrences.push(hit.occurrence.clone());
+                    checked.push(true);
+                }
+                _ => per_buffer.push((hit.buffer, vec![hit.occurrence.clone()], vec![true])),
+            }
+        }
+
+        let mut replaced = 0;
+        let mut files = 0;
+        for (buffer_index, occurrences, checked) in per_buffer {
+            let (new_text, count) = replace::apply_selected(
+                &self.buffers[buffer_index].text,
+                &occurrences,
+                &checked,
+                &state.replace,
+            );
+            if count == 0 {
+                continue;
+            }
+            let path = self.buffers[buffer_index].path.clone();
+            match std::fs::write(&path, &new_text) {
+                Ok(()) => {
+                    let _ = self.buffers[buffer_index].reload();
+                    self.invalidate_views_for_buffer(buffer_index);
+                    replaced += count;
+                    files += 1;
+                }
+                Err(error) => {
+                    self.status_message =
+                        Some(format!("Could not write {}: {error}", path.display()));
+                }
+            }
+        }
+        self.replace = None;
+        if replaced > 0 {
+            self.status_message = Some(format!(
+                "Replaced {replaced} occurrence(s) in {files} file(s)"
+            ));
+        }
+    }
+
+    /// Drop cached layouts for every view showing `buffer_index`, so they
+    /// rebuild from the reloaded document.
+    fn invalidate_views_for_buffer(&mut self, buffer_index: usize) {
+        for view in self
+            .views
+            .iter_mut()
+            .filter(|view| view.buffer == buffer_index)
+        {
+            view.invalidate_layout();
+            view.scroll = 0;
+        }
+    }
+
     // -- links --------------------------------------------------------------
 
     /// The links of the focused view's document, in document order.
@@ -1125,11 +1401,56 @@ fn run_loop(
             })
             .collect();
         let link_selection = app.link_selection;
+        let replace_title = app.replace.as_ref().map(|state| {
+            let find = if state.field == ReplaceField::Find {
+                format!("[find: {}]", state.find)
+            } else {
+                format!("find: {}", state.find)
+            };
+            let replace = if state.field == ReplaceField::Replace {
+                format!("[replace: {}]", state.replace)
+            } else {
+                format!("replace: {}", state.replace)
+            };
+            format!("{find}  {replace}")
+        });
+        let replace_selection = app.replace.as_ref().map_or(0, |state| state.selection);
+        let replace_rows: Vec<(String, Role)> = app
+            .replace
+            .as_ref()
+            .map(|state| {
+                state
+                    .hits
+                    .iter()
+                    .map(|hit| {
+                        let rel = app.buffers[hit.buffer]
+                            .path
+                            .strip_prefix(&app.root)
+                            .map(|path| path.display().to_string())
+                            .unwrap_or_else(|_| app.buffers[hit.buffer].path.display().to_string());
+                        let tick = if hit.checked { 'x' } else { ' ' };
+                        (
+                            format!("[{tick}] {rel}:{}  {}", hit.occurrence.line, hit.snippet),
+                            Role::Picker,
+                        )
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
         let status_message = app.status_message.clone();
         let confirm_text = app
             .confirm_create
             .as_ref()
-            .map(|pending| format!("Create \"{}\"? (y/n)", pending.path.display()));
+            .map(|pending| format!("Create \"{}\"? (y/n)", pending.path.display()))
+            .or_else(|| {
+                app.confirm_replace.then(|| {
+                    format!(
+                        "Replace {} occurrence(s) in {} file(s)? (y/n)",
+                        app.replace_checked_count(),
+                        app.replace_file_count()
+                    )
+                })
+            });
 
         let views = &app.views;
         let buffers = &app.buffers;
@@ -1231,6 +1552,18 @@ fn run_loop(
                     frame.buffer_mut(),
                     None,
                 );
+            } else if let Some(title) = &replace_title {
+                paint_list_overlay(
+                    theme,
+                    active_area,
+                    title,
+                    Role::Prompt,
+                    &replace_rows,
+                    replace_selection,
+                    Role::PickerActive,
+                    frame.buffer_mut(),
+                    None,
+                );
             } else if let Some(dir) = &browser_dir {
                 paint_browser(
                     theme,
@@ -1320,7 +1653,7 @@ fn run_loop(
 
 /// Route a key to the active mode. Returns `true` when the app should quit.
 fn dispatch(app: &mut App, key: KeyCode, modifiers: KeyModifiers, height: usize) -> bool {
-    if app.confirm_create.is_some() {
+    if app.confirm_create.is_some() || app.confirm_replace {
         return dispatch_confirm(app, key);
     }
     if app.active_view().search.open {
@@ -1334,6 +1667,9 @@ fn dispatch(app: &mut App, key: KeyCode, modifiers: KeyModifiers, height: usize)
     }
     if app.file_search.is_some() {
         return dispatch_file_search(app, key, modifiers);
+    }
+    if app.replace.is_some() {
+        return dispatch_replace(app, key, modifiers);
     }
     if app.links_open {
         return dispatch_links(app, key);
@@ -1350,14 +1686,53 @@ fn dispatch(app: &mut App, key: KeyCode, modifiers: KeyModifiers, height: usize)
     dispatch_document(app, key, modifiers, height)
 }
 
-/// The file-creation confirmation: `y`/Enter creates, anything else cancels.
+/// The file-creation and replace-all confirmation: `y`/Enter applies,
+/// anything else cancels.
 fn dispatch_confirm(app: &mut App, key: KeyCode) -> bool {
     match key {
-        KeyCode::Char('y') | KeyCode::Char('Y') | KeyCode::Enter => app.confirm_create_file(),
+        KeyCode::Char('y') | KeyCode::Char('Y') | KeyCode::Enter => {
+            if app.confirm_replace {
+                app.apply_replace();
+            } else {
+                app.confirm_create_file();
+            }
+        }
         KeyCode::Esc | KeyCode::Char('n') | KeyCode::Char('N') | KeyCode::Char('q') => {
             app.confirm_create = None;
+            app.confirm_replace = false;
         }
         _ => {}
+    }
+    false
+}
+
+fn dispatch_replace(app: &mut App, key: KeyCode, modifiers: KeyModifiers) -> bool {
+    let ctrl = modifiers.contains(KeyModifiers::CONTROL);
+    let field = match &app.replace {
+        Some(state) => state.field,
+        None => return false,
+    };
+    match field {
+        ReplaceField::Find | ReplaceField::Replace => match key {
+            KeyCode::Tab => app.replace_cycle_field(true),
+            KeyCode::BackTab => app.replace_cycle_field(false),
+            KeyCode::Enter => app.replace_set_field(ReplaceField::List),
+            KeyCode::Backspace => app.replace_pop_char(),
+            KeyCode::Char(c) if !c.is_control() && !ctrl => app.replace_push_char(c),
+            KeyCode::Esc => app.replace = None,
+            _ => {}
+        },
+        ReplaceField::List => match key {
+            KeyCode::Tab => app.replace_cycle_field(true),
+            KeyCode::BackTab => app.replace_cycle_field(false),
+            KeyCode::Char('j') | KeyCode::Down => app.replace_move(1),
+            KeyCode::Char('k') | KeyCode::Up => app.replace_move(-1),
+            KeyCode::Char(' ') => app.replace_toggle(),
+            KeyCode::Char('a') => app.replace_toggle_all(),
+            KeyCode::Enter => app.request_replace(),
+            KeyCode::Esc | KeyCode::Char('q') => app.replace = None,
+            _ => {}
+        },
     }
     false
 }
@@ -1546,6 +1921,7 @@ fn dispatch_document(app: &mut App, key: KeyCode, modifiers: KeyModifiers, heigh
         KeyCode::Char('S') => app.open_stats(),
         KeyCode::Char('D') => app.open_diagnostics(),
         KeyCode::Char('L') => app.open_links(),
+        KeyCode::Char('R') => app.open_replace(),
         KeyCode::Tab => app.next_view(),
         KeyCode::BackTab => app.prev_view(),
         KeyCode::Char(digit @ '1'..='9') => {
@@ -1981,6 +2357,74 @@ mod tests {
         assert_eq!(app.file_search.as_ref().unwrap().hits.len(), 1);
         app.file_search_move(1);
         assert_eq!(app.file_search.as_ref().unwrap().selection, 0, "wraps");
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn replace_lists_occurrences_across_open_files() {
+        let root = temp_tree(&["a.md", "b.md"]);
+        std::fs::write(root.join("a.md"), "cat\ncat\n").expect("write");
+        std::fs::write(root.join("b.md"), "cat dog\n").expect("write");
+        let mut app = App::open(&root.join("a.md")).expect("open a");
+        let _ = app.open_path(&root.join("b.md"), 80);
+        app.open_replace();
+        app.replace.as_mut().unwrap().find = "cat".to_string();
+        app.refresh_replace();
+        let state = app.replace.as_ref().unwrap();
+        assert_eq!(state.hits.len(), 3);
+        assert_eq!(app.replace_file_count(), 2);
+        assert_eq!(app.replace_checked_count(), 3);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn replace_writes_only_ticked_occurrences() {
+        let root = temp_tree(&["a.md"]);
+        std::fs::write(root.join("a.md"), "one cat two cat\n").expect("write");
+        let mut app = App::open(&root.join("a.md")).expect("open a");
+        app.open_replace();
+        {
+            let state = app.replace.as_mut().unwrap();
+            state.find = "cat".to_string();
+            state.replace = "dog".to_string();
+        }
+        app.refresh_replace();
+        assert_eq!(app.replace.as_ref().unwrap().hits.len(), 2);
+
+        // Untick the second occurrence, then confirm.
+        app.replace.as_mut().unwrap().hits[1].checked = false;
+        app.request_replace();
+        assert!(app.confirm_replace);
+        app.apply_replace();
+        assert!(app.replace.is_none(), "applying closes the overlay");
+
+        let text = std::fs::read_to_string(root.join("a.md")).expect("read back");
+        assert_eq!(text, "one dog two cat\n");
+        assert_eq!(app.active_buffer().text, "one dog two cat\n", "reloaded");
+        assert!(
+            app.status_message
+                .as_deref()
+                .is_some_and(|m| m.contains("Replaced 1"))
+        );
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn replace_toggle_all_flips_every_hit() {
+        let root = temp_tree(&["a.md"]);
+        std::fs::write(root.join("a.md"), "x\nx\n").expect("write");
+        let mut app = App::open(&root.join("a.md")).expect("open a");
+        app.open_replace();
+        app.replace.as_mut().unwrap().find = "x".to_string();
+        app.refresh_replace();
+        assert_eq!(app.replace_checked_count(), 2);
+        app.replace_toggle_all();
+        assert_eq!(app.replace_checked_count(), 0);
+        app.replace_toggle_all();
+        assert_eq!(app.replace_checked_count(), 2);
+        app.replace_move(1);
+        app.replace_toggle();
+        assert_eq!(app.replace_checked_count(), 1);
         let _ = std::fs::remove_dir_all(root);
     }
 }

@@ -575,3 +575,28 @@ fn golden_cross_file_search() {
     });
     emit("file_search.query", w, h, 0, &screen, &attr);
 }
+
+#[test]
+fn golden_replace_all_overlay() {
+    let theme = Theme;
+    let rows: Vec<(String, Role)> = vec![
+        ("[x] a.md:1  one cat two cat".to_string(), Role::Picker),
+        ("[x] sub/b.md:4  cat again".to_string(), Role::Picker),
+        ("[ ] c.md:2  no cat here".to_string(), Role::Picker),
+    ];
+    let (w, h) = (56u16, 7u16);
+    let (screen, attr) = capture_with(w, h, |buf, roles| {
+        paint_list_overlay(
+            &theme,
+            Rect::new(0, 0, w, h),
+            "[find: cat]  replace: dog",
+            Role::Prompt,
+            &rows,
+            1,
+            Role::PickerActive,
+            buf,
+            Some(roles),
+        );
+    });
+    emit("replace.open", w, h, 0, &screen, &attr);
+}
