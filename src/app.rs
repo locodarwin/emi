@@ -156,6 +156,7 @@ Keys (reading mode):
   f                              collapse / expand frontmatter
   S                              reading stats
   D                              problems (diagnostics)
+  Space                          tick the first task checkbox in view (saves)
   q/Esc                          quit
 
 Keys (vim keymap, editor):
@@ -1729,6 +1730,59 @@ impl App {
         };
         self.apply_edit(|buffer, _| edit::insert_text(buffer, at, &text));
         self.status_message = Some("pasted".to_string());
+    }
+
+    // -- task lists -------------------------------------------------------------
+
+    /// The first task checkbox in the focused view's viewport, as a 1-based
+    /// source line.
+    ///
+    /// The reader has no cursor, so "the checkbox under the cursor" has no
+    /// meaning there. The topmost one on screen is the only choice that is
+    /// predictable without inventing a cursor for the rendered view, and it
+    /// matches how a list is worked through: what you can see is what Space
+    /// acts on.
+    pub fn visible_task(&self) -> Option<usize> {
+        let view = self.active_view();
+        let buffer = &self.buffers[view.buffer];
+        view.layout
+            .rows
+            .iter()
+            .skip(view.scroll)
+            .find(|row| row.spans.iter().any(|span| span.role == Role::TaskList))
+            .map(|row| row.source_line)
+            .filter(|line| edit::is_task_line(&buffer.text, line.saturating_sub(1)))
+    }
+
+    /// Toggle the first task checkbox in view, and write the file.
+    ///
+    /// Checkboxes auto-write, which is the rider the save model records: a
+    /// tick you make while reading is a change you meant to keep, and making
+    /// it also save it avoids the half-done state where the render shows a
+    /// ticked box that no file has. The toggle is one undo step like any
+    /// other edit, so `u` puts the box back - and because the write already
+    /// happened, that undo leaves the buffer dirty against the file until the
+    /// next save. That is the interaction the roadmap flagged, and it is
+    /// visible rather than hidden.
+    pub fn toggle_visible_task(&mut self) -> bool {
+        let Some(line) = self.visible_task() else {
+            self.status_message = Some("no task in view".to_string());
+            return false;
+        };
+        let index = line - 1;
+        let before = self.buffers[self.active_view().buffer].text.clone();
+        let Some((after, cursor)) = edit::toggle_task_line(&before, index) else {
+            self.status_message = Some("no task in view".to_string());
+            return false;
+        };
+        let buffer_index = self.active_view().buffer;
+        let cursor_before = Cursor::new(index, 0);
+        self.commit_edit(buffer_index, before, after, cursor_before, cursor);
+        // `commit_edit` reports the write; replace it with the line, which is
+        // what the user wants to know after a toggle.
+        self.save_buffer(buffer_index);
+        self.status_message = Some(format!("toggled task on line {line}"));
+        true
     }
 
     // -- the save model ---------------------------------------------------------
@@ -3477,6 +3531,12 @@ fn dispatch_document(app: &mut App, key: KeyCode, modifiers: KeyModifiers, heigh
             app.active_view_mut().wrap = !wrap;
             app.invalidate_layout();
         }
+        // Space toggles the first task checkbox on screen. It does not scroll:
+        // a key that means one thing with a checkbox in view and another
+        // without is worse than a reader without space-to-page.
+        KeyCode::Char(' ') => {
+            app.toggle_visible_task();
+        }
         KeyCode::Char('o') => app.outline_open = true,
         KeyCode::Char('/') => app.open_search(),
         KeyCode::Char('[') => app.step_heading(-1),
@@ -3560,6 +3620,7 @@ mod tests {
     use super::dispatch;
     use super::resolve_args;
     use crate::core::edit::Cursor;
+    use crate::core::model::Role;
     use crossterm::event::{KeyCode, KeyModifiers};
     use std::path::PathBuf;
     use std::sync::atomic::{AtomicUsize, Ordering};
@@ -4213,6 +4274,122 @@ mod tests {
         app.set_mode(Mode::Normal);
         app.copy_selection();
         assert_eq!(app.clipboard_text(), Some("first\n"));
+    }
+
+    #[test]
+    fn space_toggles_the_first_visible_task_and_writes_the_file() {
+        let path = temp_markdown("task-toggle", "# List\n\n- [ ] first\n- [ ] second\n");
+        let mut app = App::open(&path).expect("open");
+        assert_eq!(app.visible_task(), Some(3));
+        assert!(app.toggle_visible_task());
+        assert_eq!(
+            app.active_buffer().text,
+            "# List\n\n- [x] first\n- [ ] second\n"
+        );
+        // The checkbox auto-wrote, so the file and the buffer agree.
+        assert_eq!(
+            std::fs::read_to_string(&path).expect("reread"),
+            "# List\n\n- [x] first\n- [ ] second\n"
+        );
+        assert!(!app.active_buffer().modified);
+    }
+
+    #[test]
+    fn a_second_toggle_puts_the_box_back() {
+        let path = temp_markdown("task-toggle-2", "- [ ] only\n");
+        let mut app = App::open(&path).expect("open");
+        app.toggle_visible_task();
+        app.toggle_visible_task();
+        assert_eq!(app.active_buffer().text, "- [ ] only\n");
+        assert_eq!(
+            std::fs::read_to_string(&path).expect("reread"),
+            "- [ ] only\n"
+        );
+    }
+
+    #[test]
+    fn a_task_below_the_viewport_is_not_the_one_toggled() {
+        let mut app = open_vim("task-scrolled", "- [ ] first\n- [ ] second\n- [ ] third\n");
+        // A tight list renders one row per item, so scrolling past the first
+        // task makes the second the topmost one on screen.
+        app.active_view_mut().scroll = 1;
+        assert_eq!(app.visible_task(), Some(2));
+        app.toggle_visible_task();
+        assert_eq!(
+            app.active_buffer().text,
+            "- [ ] first\n- [x] second\n- [ ] third\n"
+        );
+    }
+
+    #[test]
+    fn space_with_no_task_on_screen_changes_nothing() {
+        let path = temp_markdown("task-none", "Just prose.\n\nMore prose.\n");
+        let mut app = App::open(&path).expect("open");
+        assert_eq!(app.visible_task(), None);
+        assert!(!app.toggle_visible_task());
+        assert_eq!(app.active_buffer().text, "Just prose.\n\nMore prose.\n");
+        assert_eq!(
+            std::fs::read_to_string(&path).expect("reread"),
+            "Just prose.\n\nMore prose.\n"
+        );
+        assert_eq!(app.status_message.as_deref(), Some("no task in view"));
+    }
+
+    #[test]
+    fn undoing_a_toggled_task_leaves_the_buffer_dirty_against_the_file() {
+        let path = temp_markdown("task-undo", "- [ ] task\n");
+        let mut app = App::open(&path).expect("open");
+        app.toggle_visible_task();
+        assert_eq!(
+            std::fs::read_to_string(&path).expect("reread"),
+            "- [x] task\n"
+        );
+        // The write already happened, so undoing the toggle locally puts the
+        // buffer back out of step with the file until the next save.
+        app.undo();
+        assert_eq!(app.active_buffer().text, "- [ ] task\n");
+        assert!(app.active_buffer().modified);
+        assert_eq!(
+            std::fs::read_to_string(&path).expect("reread"),
+            "- [x] task\n"
+        );
+        // Saving settles it.
+        app.save_active();
+        assert_eq!(
+            std::fs::read_to_string(&path).expect("reread"),
+            "- [ ] task\n"
+        );
+        assert!(!app.active_buffer().modified);
+    }
+
+    #[test]
+    fn the_toggle_is_one_undo_step() {
+        let mut app = open_vim("task-one-step", "- [ ] task\n");
+        app.toggle_visible_task();
+        // Undo comes from the editor, not the reader, so ask for it directly.
+        app.undo();
+        assert_eq!(app.active_buffer().text, "- [ ] task\n");
+        app.redo();
+        assert_eq!(app.active_buffer().text, "- [x] task\n");
+    }
+
+    #[test]
+    fn the_reader_renders_the_toggled_box_immediately() {
+        let mut app = open_vim("task-render", "- [ ] task\n");
+        let before = app.active_buffer().doc.rows.len();
+        app.toggle_visible_task();
+        // The render came from the new buffer, so the checkbox character moved.
+        let rendered: String = app
+            .active_buffer()
+            .doc
+            .rows
+            .iter()
+            .flat_map(|row| row.spans.iter())
+            .filter(|span| span.role == Role::TaskList)
+            .map(|span| span.text.clone())
+            .collect();
+        assert_eq!(rendered, "☑ ");
+        assert_eq!(app.active_buffer().doc.rows.len(), before);
     }
 
     #[test]

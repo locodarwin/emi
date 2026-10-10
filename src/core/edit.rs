@@ -520,6 +520,89 @@ impl History {
     }
 }
 
+// -- task lists -------------------------------------------------------------
+
+/// Where a task-list item's checkbox sits in its source line: the byte offset
+/// of the `[` and the width of the whole `[ ]` / `[x]` token.
+///
+/// A line has to look like a list item before it counts: optional indent, then
+/// `-`, `*`, `+` or `N.`/`N)`, then a space, then the checkbox. Requiring that
+/// keeps a `[ ]` inside ordinary prose - a link label, a code sample - from
+/// being something Space will silently rewrite.
+fn task_marker(source: &str) -> Option<(usize, usize)> {
+    let bytes = source.as_bytes();
+    let mut index = 0usize;
+    while index < bytes.len() && (bytes[index] == b' ' || bytes[index] == b'\t') {
+        index += 1;
+    }
+    // Blockquote markers, so a task inside a quote is still a task.
+    while bytes.get(index) == Some(&b'>') {
+        index += 1;
+        if bytes.get(index) == Some(&b' ') {
+            index += 1;
+        }
+    }
+    if matches!(bytes.get(index), Some(b'-') | Some(b'*') | Some(b'+')) {
+        index += 1;
+    } else {
+        let digits = index;
+        while index < bytes.len() && bytes[index].is_ascii_digit() {
+            index += 1;
+        }
+        if index == digits || !matches!(bytes.get(index), Some(b'.') | Some(b')')) {
+            return None;
+        }
+        index += 1;
+    }
+    if bytes.get(index) == Some(&b' ') {
+        index += 1;
+    }
+    if bytes.get(index) != Some(&b'[') {
+        return None;
+    }
+    if !matches!(bytes.get(index + 1), Some(b' ') | Some(b'x') | Some(b'X')) {
+        return None;
+    }
+    if bytes.get(index + 2) != Some(&b']') {
+        return None;
+    }
+    Some((index, 3))
+}
+
+/// Flip the checkbox on one source line, returning the new text and a cursor
+/// resting on the item.
+///
+/// `None` when the line is not a task item, which is what keeps the caller
+/// from reporting a toggle that did not happen.
+pub fn toggle_task_line(text: &str, line: usize) -> Option<(String, Cursor)> {
+    let source = line_at(text, line);
+    let (offset, _) = task_marker(source)?;
+    // The character inside the brackets is the state.
+    let flipped = if &source[offset + 1..offset + 2] == " " {
+        "x"
+    } else {
+        " "
+    };
+    let mut replacement = String::with_capacity(source.len());
+    replacement.push_str(&source[..offset + 1]);
+    replacement.push_str(flipped);
+    replacement.push_str(&source[offset + 2..]);
+
+    let from = Cursor::new(line, 0).byte_offset(text);
+    let to = from + source.len();
+    let mut out = String::with_capacity(text.len() + 1);
+    out.push_str(&text[..from]);
+    out.push_str(&replacement);
+    out.push_str(&text[to..]);
+    let cursor = Cursor::new(line, source[..offset].chars().count());
+    Some((out, cursor))
+}
+
+/// Whether a source line is a task-list item with a checkbox.
+pub fn is_task_line(text: &str, line: usize) -> bool {
+    task_marker(line_at(text, line)).is_some()
+}
+
 // -- the editor's view of the source ----------------------------------------
 
 /// Build a display document from the raw source, one row per line, for the
@@ -561,9 +644,9 @@ pub fn source_doc(text: &str) -> RenderedDoc {
 mod tests {
     use super::{
         Cursor, History, Range, backspace, delete_char_at, delete_forward, delete_lines,
-        delete_range, document_end, document_start, insert_text, line_at, line_count, move_left,
-        move_line_end, move_line_start, move_right, move_vertical, source_doc, word_last,
-        word_prev, word_start,
+        delete_range, document_end, document_start, insert_text, is_task_line, line_at, line_count,
+        move_left, move_line_end, move_line_start, move_right, move_vertical, source_doc,
+        toggle_task_line, word_last, word_prev, word_start,
     };
     use crate::core::model::Role;
 
@@ -968,5 +1051,91 @@ mod tests {
         assert_eq!(history.redo().unwrap().0, "ab");
         assert_eq!(history.undo().unwrap().0, "");
         assert!(!history.can_undo());
+    }
+
+    // -- task lists -----------------------------------------------------------
+
+    #[test]
+    fn toggling_flips_the_space_in_a_bracket_to_an_x() {
+        let (out, _) = toggle_task_line("- [ ] write it down", 0).expect("a task line");
+        assert_eq!(out, "- [x] write it down");
+        let (out, _) = toggle_task_line("- [x] write it down", 0).expect("a task line");
+        assert_eq!(out, "- [ ] write it down");
+    }
+
+    #[test]
+    fn toggling_round_trips() {
+        let text = "- [ ] one\n- [x] two\n";
+        let (once, _) = toggle_task_line(text, 0).expect("task");
+        let (twice, _) = toggle_task_line(&once, 0).expect("task");
+        assert_eq!(twice, text);
+    }
+
+    #[test]
+    fn toggling_leaves_the_rest_of_the_line_alone() {
+        let (out, _) = toggle_task_line("  - [ ] indented [not a box] tail", 0).expect("task");
+        assert_eq!(out, "  - [x] indented [not a box] tail");
+    }
+
+    #[test]
+    fn toggling_accepts_the_list_marker_spellings() {
+        for source in [
+            "- [ ] dash",
+            "* [ ] star",
+            "+ [ ] plus",
+            "1. [ ] one",
+            "10) [ ] ten",
+            "\t- [ ] tabbed",
+            "> - [ ] quoted",
+            "> > - [ ] doubly quoted",
+        ] {
+            let (out, _) = toggle_task_line(source, 0)
+                .unwrap_or_else(|| panic!("{source:?} should be a task line"));
+            assert!(out.contains("[x]"), "{source:?} did not toggle");
+        }
+    }
+
+    #[test]
+    fn a_bracket_pair_that_is_not_a_task_is_left_alone() {
+        for source in [
+            "A paragraph with [brackets] in it.",
+            "- a plain list item",
+            "[ ] not a list item",
+            "- [nope] not a checkbox",
+            "- [abc] three letters",
+            "- [  ] two spaces",
+        ] {
+            assert_eq!(
+                toggle_task_line(source, 0),
+                None,
+                "{source:?} should not be treated as a task"
+            );
+        }
+    }
+
+    #[test]
+    fn a_task_inside_a_quote_still_toggles() {
+        let (out, _) = toggle_task_line("> - [ ] inside a quote", 0).expect("quoted task");
+        assert_eq!(out, "> - [x] inside a quote");
+    }
+
+    #[test]
+    fn toggling_only_touches_the_named_line() {
+        let text = "intro\n- [ ] first\n- [x] second\noutro\n";
+        let (out, cursor) = toggle_task_line(text, 2).expect("task on line 2");
+        assert_eq!(out, "intro\n- [ ] first\n- [ ] second\noutro\n");
+        assert_eq!(cursor.line, 2);
+    }
+
+    #[test]
+    fn toggling_past_the_end_of_the_buffer_is_not_a_task() {
+        assert_eq!(toggle_task_line("one\n", 9), None);
+    }
+
+    #[test]
+    fn is_task_line_agrees_with_toggling() {
+        assert!(is_task_line("- [ ] yes", 0));
+        assert!(!is_task_line("- plain", 0));
+        assert!(!is_task_line("prose", 0));
     }
 }
