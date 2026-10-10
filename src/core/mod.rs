@@ -1,3 +1,4 @@
+pub mod clipboard;
 pub mod diag;
 pub mod files;
 pub mod layout;

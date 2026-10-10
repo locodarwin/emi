@@ -18,6 +18,7 @@ use ratatui::Terminal;
 use ratatui::backend::CrosstermBackend;
 use ratatui::layout::Rect;
 
+use crate::core::clipboard;
 use crate::core::diag::{self, Diagnostic};
 use crate::core::files::{self, Entry};
 use crate::core::layout::Layout;
@@ -844,7 +845,7 @@ impl App {
         self.links_open = false;
         match links::resolve(&current, &root, &link.target) {
             Resolution::External(url) => {
-                self.status_message = Some(format!("External link: {url}"));
+                self.copy_to_clipboard(&url);
             }
             Resolution::Anchor => {}
             Resolution::Existing(path) => {
@@ -883,6 +884,25 @@ impl App {
                 self.status_message = Some(format!("Could not create file: {error}"));
             }
         }
+    }
+
+    /// Copy the selected link's raw target to the terminal clipboard.
+    fn copy_selected_link(&mut self) {
+        let Some(link) = self.active_links().get(self.link_selection) else {
+            return;
+        };
+        let target = link.target.clone();
+        self.copy_to_clipboard(&target);
+    }
+
+    /// Copy `text` via OSC 52 and report it in the status line.
+    fn copy_to_clipboard(&mut self, text: &str) {
+        use std::io::Write;
+        let sequence = clipboard::osc52(text);
+        let mut stdout = std::io::stdout();
+        let _ = stdout.write_all(sequence.as_bytes());
+        let _ = stdout.flush();
+        self.status_message = Some(format!("Copied: {text}"));
     }
 }
 
@@ -1251,6 +1271,7 @@ fn dispatch_links(app: &mut App, key: KeyCode) -> bool {
         KeyCode::Enter => app.follow_link(SplitMode::SameView),
         KeyCode::Char('v') => app.follow_link(SplitMode::Split(Direction::SideBySide)),
         KeyCode::Char('s') => app.follow_link(SplitMode::Split(Direction::Stacked)),
+        KeyCode::Char('y') => app.copy_selected_link(),
         KeyCode::Esc | KeyCode::Char('q') => app.links_open = false,
         _ => {}
     }
@@ -1782,6 +1803,18 @@ mod tests {
                 .as_deref()
                 .is_some_and(|m| m.contains("example.com"))
         );
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn copy_selected_link_reports_the_target_without_opening_it() {
+        let root = temp_tree(&["a.md", "b.md"]);
+        std::fs::write(root.join("a.md"), "# A\n\nSee [b](b.md).\n").expect("write");
+        let mut app = App::open(&root.join("a.md")).expect("open a");
+        app.open_links();
+        app.copy_selected_link();
+        assert_eq!(app.status_message.as_deref(), Some("Copied: b.md"));
+        assert_eq!(app.views.len(), 1, "copying opens nothing");
         let _ = std::fs::remove_dir_all(root);
     }
 }
