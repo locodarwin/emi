@@ -2,10 +2,12 @@
 
 Milestones completed: **1** (repository skeleton; read a file: parse, render,
 scroll), **2** (reading conveniences: soft wrap, tables, outline, in-file
-search, frontmatter, stats, early diagnostics, GFM remainder) and **3** (files
+search, frontmatter, stats, early diagnostics, GFM remainder), **3** (files
 and navigation: tabs, splits, file browser, fuzzy picker, link resolution,
-external-URL copy, cross-file search, replace all, broken-link diagnostics).
-Next: Milestone 4 - writing.
+external-URL copy, cross-file search, replace all, broken-link diagnostics) and
+**4** (writing: view/edit toggle, vim and modeless keymaps, undo/redo, the save
+model, clipboard, task-list toggle).
+Next: Milestone 5 - config, themes, command palette, session.
 
 This file is self-contained: the whole plan lives here so a repo agent needs no
 vault access. The decision session that produced it is logged in the River
@@ -174,15 +176,57 @@ override it later. Replace is literal and case-sensitive, only ever touches
 files already open in the session, and writes only after an explicit
 confirmation that names the occurrence and file count.
 
-### Milestone 4 - Writing
+### Milestone 4 - Writing (DONE, 2026-10-10)
 
-1. View/edit toggle over the same buffer; the rendered view always derives from the current source.
-2. Vim-modal keymap (normal, insert, visual with core motions) and modeless CUA keymap; keymap selectable in config, vim default.
-3. Undo/redo per buffer, surviving the toggle.
-4. Save model: explicit save (`:w`, Ctrl-S), modified indicator, quit-with-unsaved-changes prompt; checkbox toggles auto-write.
-5. Clipboard: system paste and copy in edit mode; the copy-rendered-output command (ANSI and plain).
-6. Task-list toggle with Space in the rendered view, writing back through the save model.
-7. **Done when:** a file can be created, edited under both keymaps, undone, saved and re-read; the write path is pty-tested end to end.
+A file can be created, edited under either keymap, undone, saved and re-read;
+the write path is pty-tested end to end.
+
+1. **DONE** View/edit toggle over the same buffer; the rendered view always
+   derives from the buffer's current text, never from disk.
+2. **DONE** Vim-modal keymap (normal, insert, visual; core motions, operators,
+   counts) and modeless CUA keymap; selectable by `--keymap` / `EMI_KEYMAP`,
+   vim default.
+3. **DONE** Undo/redo per buffer, bounded at 500 steps, surviving the toggle.
+4. **DONE** Save model: explicit save (`Ctrl-S`, `:w`, `:wall`), modified
+   indicator on both status lines, quit-with-unsaved-changes prompt naming the
+   files, checkbox auto-write.
+5. **DONE** Clipboard: copy and paste in the editor, and copy-rendered-output as
+   ANSI or plain text.
+6. **DONE** Task-list toggle with Space in the rendered view, writing back
+   through the save model.
+
+Keys added in Milestone 4:
+
+| Key | Action |
+| --- | --- |
+| `i` `a` `I` `A` `o` `O` | enter insert mode (at or after the cursor, line start, line end, open line below/above) |
+| `v` / `V` | visual / visual-line selection |
+| `h j k l`, `0` `$`, `w b e`, `gg` `G` | motions |
+| `d`/`c` + motion, `dd`, `cc`, `cw`, `x`, counted `x` | operators |
+| `y` + motion, `yy` | yank; `p` / `P` paste after / before the cursor |
+| `u` / `Ctrl-R` | undo / redo |
+| `Ctrl-S`, `:` then `w` / `wall` | explicit save |
+| `:q` / `:q!` | quit asking about changes / quit regardless |
+| `:copy plain` / `:copy ansi` / `:copy source` | copy the rendered view or the raw source |
+| `Space` (reader) | tick the first task checkbox in view; writes the file |
+| `Ctrl-U` / `Ctrl-C` / `Ctrl-V` (modeless) | undo / copy / paste |
+
+Milestone 4 changed two settled decisions, both recorded here because the
+plan's wording no longer matches the code:
+
+- **The keymap is a flag, not a config file.** Task 2 asked for "selectable in
+  config", but the config file is milestone 5 and its format is still a
+  proposal. `--keymap` plus `EMI_KEYMAP` covers the same ground with no
+  premature format decision; milestone 5's file becomes another source for the
+  same value.
+- **The editor is not "Normal mode".** The plan's view/edit toggle implied the
+  reader and normal mode were one state. They are not: `Mode::Reading` is the
+  rendered document, and `Normal`/`Insert`/`Visual` are modes over the source.
+
+Paste is the one place emi runs an external program, and the only exception to
+"never shells out": no escape sequence returns clipboard *contents*. The reader
+is a fixed table of known clipboard programs, run directly rather than through
+a shell. Copying remains entirely in-band over OSC 52.
 
 ### Milestone 5 - Config, themes, command palette, session
 
@@ -216,6 +260,6 @@ confirmation that names the occurrence and file count.
 ## Open items
 
 - Parser: **comrak, settled during Milestone 1.** comrak 0.56.0 with `default-features = false` (the default features drag in a CLI, syntect-onig — a C regex build — and bon; none needed). Its AST has source positions on every node plus alerts/callouts, wiki links and math nodes that later milestones use. ratatui pinned to the 0.29 series for its stable, classic API; the 0.30 rewrite (no_std core, Termina) is a future upgrade item.
-- Config format (TOML proposed), session file location, PDF export backend, and the v1 syntax-highlighting language set need human confirmation at the milestone that uses them.
+- Config format (TOML proposed), session file location, PDF export backend, and the v1 syntax-highlighting language set need human confirmation at the milestone that uses them. The keymap setting no longer needs one: it is `--keymap` / `EMI_KEYMAP` today, and the config file becomes another source for it.
 - Risk callout, flagged not buried: tabs and splits plus two keymaps is an ambitious first build; if the pair proves heavy, splits can follow tabs in a later milestone without changing the rest.
 - Remote: `git@github.com:locodarwin/emi.git` (HTTPS in use), **private**, created 2026-10-10 at the end of Milestone 3. `main` tracks `origin/main`; CI (`.github/workflows/test.yml`) runs make build + make test on push.

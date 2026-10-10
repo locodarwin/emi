@@ -6,23 +6,28 @@ A CLI TUI for reading and writing markdown files, in the family of [olly] and
 headings, emphasis, lists, blockquotes, code, tables and task lists - and a
 view/edit toggle drops into the raw source for writing.
 
-**Status: milestone 3 - files and navigation.** `emi a.md b.md` opens several files
-at once. Reading starts with the milestone 1 renderer and the milestone 2 aids
-(soft wrap `z`, horizontal pan `h`/`l`, outline `o`, heading jumps `[`/`]`,
-in-file search `/`, frontmatter collapse `f`, stats `S`, diagnostics `D`).
-Milestone 3 added navigation: a tab bar over a multi-buffer workspace (`Tab` /
-`Shift-Tab` / `1`-`9` to switch, `x` to close), Vim-style splits (`Ctrl-W` then
-`s`/`v` to split, `w`/`p` to move, `q` to close, `=` to equalize, `+`/`-`/`>`/`<`
-to resize) with a status line per window, a file browser (`Ctrl-B`) and a fuzzy
-file picker (`Ctrl-P`) over the markdown tree rooted at the first file's
-directory. Links resolve: `L` lists them, `Enter` follows in place, `v`/`s` follow
-into a split, and a missing target offers to create the file. External URLs are
-copied with OSC 52 - emi never launches a browser. `Ctrl-F` searches the tree
-and opens a hit at its line; `R` replaces across the session's open files with a
-per-occurrence tick and a confirmation before anything is written; `D` now also
-reports broken internal links. Rendering and the overlays are locked by golden
-screens in `tests/golden`; `make test` (fmt check, clippy with `-D warnings`,
-tests) is green. The decided feature set and the full plan are in
+**Status: milestone 4 - writing.** `emi a.md b.md` opens several files at once.
+Reading is the milestone 1 renderer plus the milestone 2 aids (soft wrap `z`,
+horizontal pan `h`/`l`, outline `o`, heading jumps `[`/`]`, in-file search `/`,
+frontmatter collapse `f`, stats `S`, diagnostics `D`) and the milestone 3
+navigation (tabs, Vim-style splits with `Ctrl-W`, file browser `Ctrl-B`, fuzzy
+picker `Ctrl-P`, link resolution with `L`, cross-file search `Ctrl-F`, replace
+all `R`).
+
+Writing arrived in milestone 4. `i` drops into the source; typing, `Esc`, and
+Vim motions and operators (`h j k l`, `w b e`, `d`/`c` plus a motion, `yy`,
+`x`) work over it; `v`/`V` select. `u` and `Ctrl-R` undo and redo per buffer.
+Saving is explicit - `Ctrl-S`, or `:w` / `:wall` - with a `[+]` marker while a
+file holds unsaved edits and a quit that names the files it would discard.
+Copy is in-band over OSC 52 (`y` yanks, `p`/`P` paste, `:copy plain|ansi|source`
+for the rendered view), and `Space` in the reader ticks a task checkbox and
+writes the file.
+
+Both keymaps ship and vim is the default; `emi --keymap=modeless` switches to
+the modeless set (`e` or `F2` toggles the editor, `Ctrl-U`/`Ctrl-R` undo and
+redo). Rendering and the overlays are locked by golden screens in
+`tests/golden`; `make test` (fmt check, clippy with `-D warnings`, tests) is
+green. The decided feature set and the full plan are in
 [`ROADMAP.md`](ROADMAP.md); `HANDOFF.md` is the briefing for the next agent.
 
 Run it with `cargo run -- README.md`, quit with `q`.

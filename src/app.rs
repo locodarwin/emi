@@ -1545,13 +1545,8 @@ impl App {
         Some(edit::Range::between(text, from, to, true))
     }
 
-    /// The selection as two source cursors, for the painter. `None` when nothing
-    /// is selected.
-    pub fn selection_cursors(&self) -> Option<(Cursor, Cursor)> {
-        self.selection_cursors_for(self.active)
-    }
-
-    /// The selection in view `index` as two source cursors.
+    /// The selection in view `index` as two source cursors, for the painter.
+    /// `None` when nothing is selected.
     pub fn selection_cursors_for(&self, index: usize) -> Option<(Cursor, Cursor)> {
         let view = &self.views[index];
         if view.mode != Mode::Visual {
