@@ -1,0 +1,9 @@
+[package]
+name = "emi"
+version = "0.1.0"
+edition = "2024"
+description = "A CLI TUI for reading and writing markdown files"
+license = "MIT"
+readme = "README.md"
+
+[dependencies]

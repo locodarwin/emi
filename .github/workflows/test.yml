@@ -1,0 +1,15 @@
+name: tests
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      # Release build, then the whole gate: fmt check, clippy with -D warnings,
+      # and the unit tests. Same commands as `make test`.
+      - run: make build
+      - run: make test
