@@ -215,10 +215,10 @@ Milestone 4 changed two settled decisions, both recorded here because the
 plan's wording no longer matches the code:
 
 - **The keymap is a flag, not a config file.** Task 2 asked for "selectable in
-  config", but the config file is milestone 5 and its format is still a
-  proposal. `--keymap` plus `EMI_KEYMAP` covers the same ground with no
-  premature format decision; milestone 5's file becomes another source for the
-  same value.
+  config", but the config format was still an open question then, so `--keymap`
+  plus `EMI_KEYMAP` covered the same ground with no premature format decision.
+  The format is settled since - TOML, `~/.config/emi/` - so milestone 5's file
+  becomes another source for the same value.
 - **The editor is not "Normal mode".** The plan's view/edit toggle implied the
   reader and normal mode were one state. They are not: `Mode::Reading` is the
   rendered document, and `Normal`/`Insert`/`Visual` are modes over the source.
@@ -230,7 +230,21 @@ a shell. Copying remains entirely in-band over OSC 52.
 
 ### Milestone 5 - Config, themes, command palette, session
 
-1. Config file in the platform config directory (TOML is the proposal): keymap, theme, wrap default, tab width, tree start directory.
+Config format **decided 2026-10-10**: TOML, at `$XDG_CONFIG_HOME/emi/config.toml`
+falling back to `~/.config/emi/config.toml`, the same path on every platform.
+The deciding factor was task 4, not the scalar settings: keymap remapping wants
+nested tables (`[keys.normal]`), which a flat key-value format would have made
+awkward. The session file is TOML too, and lives beside the config as
+`session.toml`; XDG would put state under `~/.local/state`, but one directory on
+one platform is simpler than two rules.
+
+Precedence is settled: `--keymap` flag > `EMI_KEYMAP` > config file > built-in
+default. The flag has to win or it is not a flag. A missing config file is not
+an error - emi uses its defaults.
+
+1. Config file at that path: keymap, theme, wrap default, tab width, tree start
+   directory. Unknown keys are an error naming the file and key, not a silent
+   default; a missing file is fine.
 2. Themes: the role-to-color resolution with terminal color depth detection; ship a Catppuccin-style default, a light theme and a minimal theme.
 3. Command palette over a command table (every action one record), plus the `:` command line.
 4. Keymap remapping through the config.
@@ -260,6 +274,13 @@ a shell. Copying remains entirely in-band over OSC 52.
 ## Open items
 
 - Parser: **comrak, settled during Milestone 1.** comrak 0.56.0 with `default-features = false` (the default features drag in a CLI, syntect-onig — a C regex build — and bon; none needed). Its AST has source positions on every node plus alerts/callouts, wiki links and math nodes that later milestones use. ratatui pinned to the 0.29 series for its stable, classic API; the 0.30 rewrite (no_std core, Termina) is a future upgrade item.
-- Config format (TOML proposed), session file location, PDF export backend, and the v1 syntax-highlighting language set need human confirmation at the milestone that uses them. The keymap setting no longer needs one: it is `--keymap` / `EMI_KEYMAP` today, and the config file becomes another source for it.
+- Config format and location: **settled 2026-10-10** - TOML at
+  `$XDG_CONFIG_HOME/emi/config.toml` falling back to `~/.config/emi/`, session
+  file beside it as `session.toml`. See Milestone 5 for the reasoning and the
+  precedence order.
+- Still needing human confirmation at the milestone that uses them: the PDF
+  export backend (milestone 6, task 7) and the v1 syntax-highlighting language
+  set (milestone 6, task 6 - the proposal is Rust, C/C++, Python,
+  TypeScript/JavaScript, JSON, YAML, TOML, shell, Go).
 - Risk callout, flagged not buried: tabs and splits plus two keymaps is an ambitious first build; if the pair proves heavy, splits can follow tabs in a later milestone without changing the rest.
 - Remote: `git@github.com:locodarwin/emi.git` (HTTPS in use), **private**, created 2026-10-10 at the end of Milestone 3. `main` tracks `origin/main`; CI (`.github/workflows/test.yml`) runs make build + make test on push.
