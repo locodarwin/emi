@@ -12,13 +12,14 @@ use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 
 use emi::core::diag;
+use emi::core::edit::source_doc;
 use emi::core::layout::Layout;
 use emi::core::md::render;
 use emi::core::model::Role;
 use emi::core::stats;
 use emi::ui::{
-    Theme, paint, paint_browser, paint_diagnostics, paint_list_overlay, paint_outline,
-    paint_picker, paint_stats, paint_status, paint_tabs,
+    EditStatus, Theme, paint, paint_browser, paint_cursor, paint_diagnostics, paint_list_overlay,
+    paint_outline, paint_picker, paint_stats, paint_status, paint_status_edit, paint_tabs,
 };
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
@@ -99,6 +100,7 @@ fn role_code(role: Role) -> char {
         Role::LinkItem => 'k',
         Role::LinkActive => 'K',
         Role::LinkTitle => 'Y',
+        Role::Cursor => '@',
     }
 }
 
@@ -411,6 +413,155 @@ fn golden_tab_bar() {
         });
         emit("tabbar.multi", w, h, 0, &screen, &attr);
     }
+}
+
+/// Capture the editor pane for `source` at the given viewport: raw source
+/// rows, the cursor, and the editor status line.
+#[allow(clippy::too_many_arguments)]
+fn capture_editor(
+    path: &Path,
+    source: &str,
+    w: u16,
+    h: u16,
+    cursor: (usize, usize),
+    scroll: usize,
+    x_scroll: usize,
+    mode: &str,
+    modified: bool,
+) -> (Vec<String>, Vec<String>) {
+    // Source rows are fixed and never soft-wrap, so the pane width is the only
+    // thing the layout needs.
+    let layout = Layout::build(&source_doc(source), w as usize, false, false);
+    let theme = Theme;
+    let content_h = h.saturating_sub(1);
+    let content = Rect::new(0, 0, w, content_h);
+    let (line, col) = cursor;
+    let total_lines = source.split('\n').count();
+    let line_width = source
+        .split('\n')
+        .nth(line)
+        .map_or(0, |text| text.chars().count())
+        + 1;
+    let status = EditStatus {
+        mode: if mode == "INSERT" { "INSERT" } else { "NORMAL" },
+        line: line + 1,
+        col: col + 1,
+        total_lines,
+        line_width,
+        modified,
+        x_scroll,
+    };
+    capture_with(w, h, |buf, roles| {
+        paint(
+            &layout,
+            &theme,
+            content,
+            scroll,
+            x_scroll,
+            None,
+            buf,
+            Some(roles),
+        );
+        paint_cursor(
+            &theme,
+            content,
+            line.saturating_sub(scroll),
+            col.saturating_sub(x_scroll),
+            buf,
+            Some(roles),
+        );
+        paint_status_edit(
+            path,
+            &status,
+            true,
+            &theme,
+            Rect::new(0, content_h, w, 1),
+            buf,
+        );
+    })
+}
+
+#[allow(clippy::too_many_arguments)]
+fn check_editor(
+    key: &str,
+    source: &str,
+    w: u16,
+    h: u16,
+    cursor: (usize, usize),
+    scroll: usize,
+    x_scroll: usize,
+    mode: &str,
+    modified: bool,
+) {
+    let (screen, attr) = capture_editor(
+        Path::new("notes.md"),
+        source,
+        w,
+        h,
+        cursor,
+        scroll,
+        x_scroll,
+        mode,
+        modified,
+    );
+    emit(key, w, h, scroll, &screen, &attr);
+}
+
+#[test]
+fn golden_editor_pane_at_all_sizes() {
+    let source = "# Title\n\nA paragraph of prose.\n\n- [ ] a task\n- [x] a done task\n\n\
+                  ```rust\nfn main() {}\n```\n";
+    for &(w, h) in SIZES {
+        check_editor("edit", source, w, h, (2, 4), 0, 0, "INSERT", false);
+    }
+}
+
+#[test]
+fn golden_editor_shows_the_modified_marker() {
+    let source = "# Title\n\nSome text.\n";
+    check_editor(
+        "edit.modified",
+        source,
+        60,
+        12,
+        (2, 5),
+        0,
+        0,
+        "INSERT",
+        true,
+    );
+}
+
+#[test]
+fn golden_editor_normal_mode_cursor() {
+    // Normal mode rests on a character rather than past the end of a line, and
+    // the status line reads NORMAL.
+    let source = "# Title\n\nSome text.\n";
+    check_editor("edit.normal", source, 60, 12, (2, 3), 0, 0, "NORMAL", false);
+}
+
+#[test]
+fn golden_editor_cursor_past_end_of_line() {
+    // An insert cursor can rest one past the last char, over blank space.
+    let source = "abc\ndef\n";
+    check_editor("edit.eol", source, 60, 12, (1, 3), 0, 0, "INSERT", false);
+}
+
+#[test]
+fn golden_editor_horizontal_pan_and_scroll() {
+    let source = "short\n- a list item that runs well past the pane width so it must pan\ntail\n";
+    check_editor(
+        "edit.xscroll",
+        source,
+        40,
+        12,
+        (1, 30),
+        0,
+        20,
+        "INSERT",
+        true,
+    );
+    check_editor("edit.scroll", source, 40, 12, (2, 4), 1, 0, "INSERT", true);
 }
 
 #[test]

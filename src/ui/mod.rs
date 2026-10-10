@@ -95,6 +95,8 @@ impl Theme {
                 .fg(Color::White)
                 .bg(Color::Blue)
                 .add_modifier(Modifier::BOLD),
+            // Reverse video reads as a block cursor on any background.
+            Role::Cursor => Style::default().add_modifier(Modifier::REVERSED),
         }
     }
 }
@@ -454,6 +456,92 @@ pub fn paint_status(
         buf[(x, area.y)].set_style(style);
     }
     buf.set_stringn(area.x, area.y, &text, area.width as usize, style);
+}
+
+/// What the editor's status line reports about the cursor, the mode and the
+/// save state. Built by the app layer; the UI only formats it.
+pub struct EditStatus {
+    /// Display name of the keymap mode, e.g. `INSERT`.
+    pub mode: &'static str,
+    /// 1-based cursor line and column.
+    pub line: usize,
+    pub col: usize,
+    /// 1-based count of lines in the buffer.
+    pub total_lines: usize,
+    /// Char width of the cursor's own line, shown after the column.
+    pub line_width: usize,
+    /// Whether the buffer holds edits not yet written to disk.
+    pub modified: bool,
+    /// The active horizontal pan, when the cursor is off the left edge.
+    pub x_scroll: usize,
+}
+
+/// Paint the editor's status line: file, cursor position, mode and the
+/// modified marker.
+pub fn paint_status_edit(
+    path: &Path,
+    status: &EditStatus,
+    focused: bool,
+    theme: &Theme,
+    area: Rect,
+    buf: &mut Buffer,
+) {
+    if area.width == 0 {
+        return;
+    }
+    let style = if focused {
+        theme.style(Role::StatusLine)
+    } else {
+        Style::default().fg(Color::DarkGray)
+    };
+    let name = path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or("(unnamed)");
+    let dirty = if status.modified { "[+] " } else { "" };
+    let mut text = format!(
+        "{dirty}{name}  |  Ln {}/{}  |  {}/{}  |  {}",
+        status.line, status.total_lines, status.col, status.line_width, status.mode,
+    );
+    if status.x_scroll > 0 {
+        text.push_str(&format!("  |  x{}", status.x_scroll));
+    }
+
+    for x in area.x..area.x + area.width {
+        buf[(x, area.y)].set_style(style);
+    }
+    buf.set_stringn(area.x, area.y, &text, area.width as usize, style);
+}
+
+/// Paint the editor cursor over the cell at display row `row`, column `col`
+/// within `area`.
+///
+/// The cell can legitimately sit one past the last character of a line, where
+/// an insert-mode cursor rests, so the symbol is left as the blank the buffer
+/// already holds and only the style is set. Coordinates are resolved against
+/// `area` before indexing, per the absolute-coordinate rule for sub-area
+/// painters.
+pub fn paint_cursor(
+    theme: &Theme,
+    area: Rect,
+    row: usize,
+    col: usize,
+    buf: &mut Buffer,
+    mut roles: Option<&mut Vec<Vec<Role>>>,
+) {
+    if row >= area.height as usize || col >= area.width as usize {
+        return;
+    }
+    let x = area.x + col as u16;
+    let y = area.y + row as u16;
+    let cell = &mut buf[(x, y)];
+    cell.set_style(theme.style(Role::Cursor));
+    if let Some(roles) = roles.as_mut()
+        && let Some(cells) = roles.get_mut(y as usize)
+        && let Some(slot) = cells.get_mut(x as usize)
+    {
+        *slot = Role::Cursor;
+    }
 }
 
 /// Paint the outline panel: a title bar plus the headings, indented by level,

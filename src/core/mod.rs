@@ -1,5 +1,6 @@
 pub mod clipboard;
 pub mod diag;
+pub mod edit;
 pub mod files;
 pub mod layout;
 pub mod links;

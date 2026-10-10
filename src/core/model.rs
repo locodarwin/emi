@@ -49,6 +49,9 @@ pub enum Role {
     LinkActive,
     /// The link list's title row.
     LinkTitle,
+    /// The text cursor in the editor. Painted over the cell the cursor names,
+    /// including past the end of a line.
+    Cursor,
 }
 
 /// One styled run of text in a rendered row.

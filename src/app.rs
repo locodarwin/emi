@@ -20,6 +20,7 @@ use ratatui::layout::Rect;
 
 use crate::core::clipboard;
 use crate::core::diag::{self, Diagnostic};
+use crate::core::edit::{self, Cursor};
 use crate::core::files::{self, Entry};
 use crate::core::layout::Layout;
 use crate::core::links::{self, Resolution};
@@ -29,8 +30,9 @@ use crate::core::replace::{self, Occurrence};
 use crate::core::search::{self, SearchMatch};
 use crate::core::stats::{self, ReadingStats};
 use crate::ui::{
-    Theme, paint, paint_browser, paint_diagnostics, paint_list_overlay, paint_outline,
-    paint_picker, paint_prompt, paint_stats, paint_status, paint_tabs,
+    EditStatus, Theme, paint, paint_browser, paint_cursor, paint_diagnostics, paint_list_overlay,
+    paint_outline, paint_picker, paint_prompt, paint_stats, paint_status, paint_status_edit,
+    paint_tabs,
 };
 use crate::window::{Axis, Direction, Grow, Window};
 
@@ -170,6 +172,34 @@ pub struct PendingCreate {
     pub mode: SplitMode,
 }
 
+/// Which editing mode a view is in.
+///
+/// The mode is per view, not per buffer: a buffer open in two windows gives
+/// each window its own cursor and mode, the way panes in a normal editor do.
+/// Milestone 4 task 2 layers the two keymaps over this; the mode itself is the
+/// mechanism the toggle moves between.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Mode {
+    /// Navigating the rendered document.
+    #[default]
+    Normal,
+    /// Typing into the raw source.
+    Insert,
+    /// Selecting a run of source characters.
+    Visual,
+}
+
+impl Mode {
+    /// The name shown in the editor status line.
+    pub fn label(self) -> &'static str {
+        match self {
+            Mode::Normal => "NORMAL",
+            Mode::Insert => "INSERT",
+            Mode::Visual => "VISUAL",
+        }
+    }
+}
+
 /// A file loaded into the workspace: its path, canonical identity, raw text,
 /// parsed render and diagnostics. Viewing state lives on [`View`].
 pub struct Buffer {
@@ -179,6 +209,10 @@ pub struct Buffer {
     pub text: String,
     pub doc: RenderedDoc,
     pub diagnostics: Vec<Diagnostic>,
+    /// Set once an edit touches the buffer, cleared by a save. The rendered
+    /// view is always derived from `text`, never from disk, so this is the
+    /// only record that the two have diverged.
+    pub modified: bool,
 }
 
 impl Buffer {
@@ -194,6 +228,7 @@ impl Buffer {
             text,
             doc,
             diagnostics,
+            modified: false,
         })
     }
 
@@ -210,7 +245,8 @@ impl Buffer {
 
 /// A pane onto a buffer: its viewport, wrapping and collapse choices, and
 /// search state. The [`Layout`] is the buffer's render laid out at this view's
-/// width.
+/// width; [`View::source_layout`] is the raw source laid out the same way, for
+/// the editor.
 pub struct View {
     pub buffer: usize,
     pub scroll: usize,
@@ -219,6 +255,18 @@ pub struct View {
     pub frontmatter_collapsed: bool,
     pub search: SearchState,
     pub layout: Layout,
+    /// The buffer's source lines, one display row each, for edit mode. Kept
+    /// alongside the rendered layout so toggling does not re-render.
+    pub source_layout: Layout,
+    /// Editing mode of this view. `Normal` is the rendered reader.
+    pub mode: Mode,
+    /// The editing cursor: a 0-based line and char column in the source.
+    pub cursor: Cursor,
+    /// The column vertical motion is aiming for, so moving down a short line
+    /// and back up returns to where the cursor started.
+    pub goal_col: usize,
+    /// The anchor of a visual-mode selection.
+    pub anchor: Option<Cursor>,
     layout_width: usize,
 }
 
@@ -233,18 +281,30 @@ impl View {
             frontmatter_collapsed: false,
             search: SearchState::default(),
             layout: Layout::build(doc, width, true, false),
+            source_layout: Layout::build(&edit::source_doc(""), width, false, false),
+            mode: Mode::Normal,
+            cursor: Cursor::default(),
+            goal_col: 0,
+            anchor: None,
             layout_width: width,
         }
     }
 
     /// Rebuild the layout for a new content width, if it changed.
-    fn relayout(&mut self, doc: &RenderedDoc, width: usize) {
+    ///
+    /// `source` is the buffer's raw text, taken verbatim: the editor must show
+    /// and edit exactly the bytes on disk. It deliberately does not come from
+    /// `doc.source_lines`, which strips `\r` and drops a trailing empty line,
+    /// so a round-trip through it would rewrite CRLF files and eat the final
+    /// newline.
+    fn relayout(&mut self, doc: &RenderedDoc, source: &str, width: usize) {
         let width = width.max(1);
         if self.layout_width == width {
             return;
         }
         self.layout_width = width;
         self.layout = Layout::build(doc, width, self.wrap, self.frontmatter_collapsed);
+        self.source_layout = Layout::build(&edit::source_doc(source), width, false, false);
     }
 
     /// Drop the cached layout so the next relayout rebuilds at the new width.
@@ -574,7 +634,8 @@ impl App {
             return;
         }
         let buffer_index = self.views[index].buffer;
-        self.views[index].relayout(&self.buffers[buffer_index].doc, width);
+        let source = self.buffers[buffer_index].text.clone();
+        self.views[index].relayout(&self.buffers[buffer_index].doc, &source, width);
     }
 
     fn invalidate_layout(&mut self) {
@@ -1172,6 +1233,228 @@ impl App {
         }
     }
 
+    // -- editing ----------------------------------------------------------------
+
+    /// Move the focused view into `mode`. Both layouts already exist, so the
+    /// toggle itself touches nothing; only the painter's choice changes.
+    ///
+    /// Entering the editor from the reader drops the cursor on the source line
+    /// the reader has at the top of its viewport, so typing continues from
+    /// where the reader was looking instead of jumping to the first line.
+    pub fn set_mode(&mut self, mode: Mode) {
+        let was_normal = self.active_view().mode == Mode::Normal;
+        if was_normal && mode != Mode::Normal {
+            let view = self.active_view();
+            let line = view
+                .layout
+                .rows
+                .get(view.scroll)
+                .map_or(0, |row| row.source_line.saturating_sub(1));
+            let target = self.active_view_mut();
+            target.cursor = Cursor::new(line, 0);
+            target.goal_col = 0;
+            target.scroll = line;
+            target.x_scroll = 0;
+        }
+        self.active_view_mut().mode = mode;
+        self.active_view_mut().anchor = None;
+        self.clamp_cursor();
+    }
+
+    /// Flip between the rendered reader and the source editor.
+    pub fn toggle_mode(&mut self) {
+        let mode = self.active_view().mode;
+        let next = match mode {
+            Mode::Normal => Mode::Insert,
+            Mode::Insert | Mode::Visual => Mode::Normal,
+        };
+        self.set_mode(next);
+    }
+
+    /// Whether the focused view is showing the source editor rather than the
+    /// rendered document.
+    pub fn is_editing(&self) -> bool {
+        self.active_view().mode != Mode::Normal
+    }
+
+    /// Pull the focused view's cursor back inside its buffer and keep the goal
+    /// column at least as far right as the cursor, so vertical motion after a
+    /// clamp still aims where the user left off.
+    pub fn clamp_cursor(&mut self) {
+        let index = self.active;
+        let buffer_index = self.views[index].buffer;
+        let text = &self.buffers[buffer_index].text;
+        let view = &mut self.views[index];
+        view.cursor = view.cursor.clamp(text);
+        view.goal_col = view.goal_col.max(view.cursor.col);
+    }
+
+    /// Re-render a buffer's document and diagnostics from its in-memory text,
+    /// then hand the new source to every view onto it.
+    ///
+    /// This is the rule that keeps the reader honest: the rendered view is
+    /// derived from the buffer, never re-read from disk, so what the editor
+    /// shows and what the reader renders cannot drift apart.
+    fn rederive_buffer(&mut self, buffer_index: usize) {
+        let root = self.root.clone();
+        let path = self.buffers[buffer_index].path.clone();
+        {
+            let buffer = &mut self.buffers[buffer_index];
+            buffer.doc = md::render(&buffer.text);
+            let mut diagnostics = diag::scan(&buffer.text);
+            diagnostics.extend(diag::broken_links(&path, &root, &buffer.doc.links));
+            buffer.diagnostics = diagnostics;
+        }
+        let source = self.buffers[buffer_index].text.clone();
+        for view in self
+            .views
+            .iter_mut()
+            .filter(|view| view.buffer == buffer_index)
+        {
+            let width = view.layout_width.max(1);
+            view.source_layout = Layout::build(&edit::source_doc(&source), width, false, false);
+            // The rendered layout is now stale; the next relayout rebuilds it
+            // from the new document.
+            view.invalidate_layout();
+        }
+    }
+
+    /// Apply one source edit to the focused view's buffer and re-derive
+    /// everything downstream of it.
+    ///
+    /// `f` is given the buffer's text and the view's cursor and returns the
+    /// new text and the cursor's new home. An edit that changes nothing (a
+    /// backspace at the start of the file, say) leaves the buffer untouched and
+    /// does not set the modified flag.
+    fn apply_edit(&mut self, f: impl FnOnce(&str, Cursor) -> (String, Cursor)) {
+        let index = self.active;
+        let buffer_index = self.views[index].buffer;
+        let text = self.buffers[buffer_index].text.clone();
+        let cursor = self.views[index].cursor;
+        let (text, cursor) = f(&text, cursor);
+        if text == self.buffers[buffer_index].text {
+            return;
+        }
+        self.buffers[buffer_index].text = text;
+        self.buffers[buffer_index].modified = true;
+        self.rederive_buffer(buffer_index);
+        self.views[index].cursor = cursor;
+    }
+
+    /// Type one character at the cursor.
+    pub fn insert_char(&mut self, ch: char) {
+        let s = ch.to_string();
+        self.apply_edit(|text, cursor| edit::insert_text(text, cursor, &s));
+    }
+
+    pub fn insert_newline(&mut self) {
+        self.apply_edit(|text, cursor| edit::insert_text(text, cursor, "\n"));
+    }
+
+    pub fn insert_tab(&mut self) {
+        self.apply_edit(|text, cursor| edit::insert_text(text, cursor, "\t"));
+    }
+
+    pub fn backspace(&mut self) {
+        self.apply_edit(edit::backspace);
+    }
+
+    pub fn delete_forward(&mut self) {
+        self.apply_edit(edit::delete_forward);
+    }
+
+    /// Cursor motions. Each clamps against the buffer and leaves the goal
+    /// column alone, so moving down through a short line and back up returns
+    /// to the column the cursor started in.
+    pub fn move_cursor_left(&mut self) {
+        let index = self.active;
+        let buffer_index = self.views[index].buffer;
+        let view = &mut self.views[index];
+        let cursor = edit::move_left(&self.buffers[buffer_index].text, view.cursor);
+        view.cursor = cursor;
+        view.goal_col = view.goal_col.max(cursor.col);
+    }
+
+    pub fn move_cursor_right(&mut self) {
+        let index = self.active;
+        let buffer_index = self.views[index].buffer;
+        let view = &mut self.views[index];
+        let cursor = edit::move_right(&self.buffers[buffer_index].text, view.cursor);
+        view.cursor = cursor;
+        view.goal_col = view.goal_col.max(cursor.col);
+    }
+
+    pub fn move_cursor_vertical(&mut self, delta: i32) {
+        let index = self.active;
+        let buffer_index = self.views[index].buffer;
+        let view = &mut self.views[index];
+        let (cursor, goal) = edit::move_vertical(
+            &self.buffers[buffer_index].text,
+            view.cursor,
+            view.goal_col,
+            delta,
+        );
+        view.cursor = cursor;
+        view.goal_col = goal;
+    }
+
+    pub fn move_cursor_line_start(&mut self) {
+        let view = self.active_view_mut();
+        view.cursor = edit::move_line_start(view.cursor);
+        view.goal_col = 0;
+    }
+
+    pub fn move_cursor_line_end(&mut self) {
+        let index = self.active;
+        let buffer_index = self.views[index].buffer;
+        let view = &mut self.views[index];
+        view.cursor = edit::move_line_end(&self.buffers[buffer_index].text, view.cursor);
+        view.goal_col = view.cursor.col;
+    }
+
+    /// Keep the focused view's cursor on screen: scroll to its line and pan
+    /// horizontally when the column leaves the pane. Source rows are one per
+    /// line, so the display row is the line number.
+    pub fn ensure_cursor_visible(&mut self, view_height: usize, width: usize) {
+        let view_height = view_height.max(1);
+        let width = width.max(1);
+        let view = self.active_view_mut();
+        let row = view.cursor.line;
+        if row < view.scroll {
+            view.scroll = row;
+        } else if row >= view.scroll.saturating_add(view_height) {
+            view.scroll = row + 1 - view_height;
+        }
+        let col = view.cursor.col;
+        if col < view.x_scroll {
+            view.x_scroll = col;
+        } else if col >= view.x_scroll.saturating_add(width) {
+            view.x_scroll = col + 1 - width;
+        }
+    }
+
+    /// The status line's view of the editor in `index`.
+    pub fn edit_status_for(&self, index: usize) -> EditStatus {
+        let view = &self.views[index];
+        let buffer = &self.buffers[view.buffer];
+        let text = &buffer.text;
+        let cursor = view.cursor.clamp(text);
+        EditStatus {
+            mode: view.mode.label(),
+            line: cursor.line + 1,
+            col: cursor.col + 1,
+            total_lines: edit::line_count(text),
+            line_width: edit::line_at(text, cursor.line).chars().count() + 1,
+            modified: buffer.modified,
+            x_scroll: view.x_scroll,
+        }
+    }
+
+    /// The status line's view of the focused editor.
+    pub fn edit_status(&self) -> EditStatus {
+        self.edit_status_for(self.active)
+    }
+
     // -- links --------------------------------------------------------------
 
     /// The links of the focused view's document, in document order.
@@ -1319,11 +1602,24 @@ fn run_loop(
         );
         let leaf_rects = app.tree.rects(tree_area);
 
+        let active_view_index = app.active;
         // Keep every visible window's layout and scroll valid at its size.
         for &(view_index, area) in &leaf_rects {
             app.relayout_view(view_index, area.width as usize);
             app.clamp_view_scroll(view_index, area.height.saturating_sub(1) as usize);
         }
+        // In the editor the cursor must stay on screen; source rows are one per
+        // line, so the display row is the line number.
+        if app.is_editing()
+            && let Some(&(_, area)) = leaf_rects
+                .iter()
+                .find(|(view, _)| *view == active_view_index)
+        {
+            app.ensure_cursor_visible(area.height.saturating_sub(1) as usize, area.width as usize);
+        }
+        let edit_statuses: Vec<EditStatus> = (0..app.views.len())
+            .map(|index| app.edit_status_for(index))
+            .collect();
         let active = app.active;
         let active_area = leaf_rects
             .iter()
@@ -1502,8 +1798,16 @@ fn run_loop(
                 let buffer = &buffers[view.buffer];
                 let content_h = area.height.saturating_sub(1);
                 let content_area = Rect::new(area.x, area.y, area.width, content_h);
+                // In the editor the pane shows the raw source instead of the
+                // rendered document; both are ordinary layouts.
+                let editing = view.mode != Mode::Normal;
+                let layout = if editing {
+                    &view.source_layout
+                } else {
+                    &view.layout
+                };
                 paint(
-                    &view.layout,
+                    layout,
                     theme,
                     content_area,
                     view.scroll,
@@ -1512,18 +1816,35 @@ fn run_loop(
                     frame.buffer_mut(),
                     None,
                 );
+                if editing {
+                    let row = view.cursor.line.saturating_sub(view.scroll);
+                    let col = view.cursor.col.saturating_sub(view.x_scroll);
+                    paint_cursor(theme, content_area, row, col, frame.buffer_mut(), None);
+                }
                 let status_area = Rect::new(area.x, area.y + content_h, area.width, 1);
-                paint_status(
-                    &buffer.path,
-                    &view.layout,
-                    view.scroll,
-                    view.x_scroll,
-                    view.wrap,
-                    view_index == active,
-                    theme,
-                    status_area,
-                    frame.buffer_mut(),
-                );
+                if editing {
+                    let status = &edit_statuses[view_index];
+                    paint_status_edit(
+                        &buffer.path,
+                        status,
+                        view_index == active,
+                        theme,
+                        status_area,
+                        frame.buffer_mut(),
+                    );
+                } else {
+                    paint_status(
+                        &buffer.path,
+                        &view.layout,
+                        view.scroll,
+                        view.x_scroll,
+                        view.wrap,
+                        view_index == active,
+                        theme,
+                        status_area,
+                        frame.buffer_mut(),
+                    );
+                }
             }
 
             // Overlays cover the focused window.
@@ -1673,6 +1994,11 @@ fn dispatch(app: &mut App, key: KeyCode, modifiers: KeyModifiers, height: usize)
     if app.confirm_create.is_some() || app.confirm_replace {
         return dispatch_confirm(app, key);
     }
+    // The editor owns every key while it is up: `/` types a slash rather than
+    // opening search, and a pending confirm still wins over it.
+    if app.is_editing() {
+        return dispatch_edit(app, key, modifiers);
+    }
     if app.active_view().search.open {
         return dispatch_search(app, key, modifiers);
     }
@@ -1701,6 +2027,32 @@ fn dispatch(app: &mut App, key: KeyCode, modifiers: KeyModifiers, height: usize)
         return dispatch_outline(app, key);
     }
     dispatch_document(app, key, modifiers, height)
+}
+
+/// Keys while the focused view is in the source editor.
+///
+/// This is the mechanism's key handling: enough to type and navigate. Milestone
+/// 4 task 2 layers the full vim and modeless keymaps over it.
+fn dispatch_edit(app: &mut App, key: KeyCode, modifiers: KeyModifiers) -> bool {
+    match key {
+        KeyCode::Esc => app.set_mode(Mode::Normal),
+        KeyCode::Enter => app.insert_newline(),
+        KeyCode::Tab => app.insert_tab(),
+        KeyCode::Backspace => app.backspace(),
+        KeyCode::Delete => app.delete_forward(),
+        KeyCode::Left => app.move_cursor_left(),
+        KeyCode::Right => app.move_cursor_right(),
+        KeyCode::Up => app.move_cursor_vertical(-1),
+        KeyCode::Down => app.move_cursor_vertical(1),
+        KeyCode::Home => app.move_cursor_line_start(),
+        KeyCode::End => app.move_cursor_line_end(),
+        KeyCode::Char(ch) if modifiers.contains(KeyModifiers::CONTROL) => {
+            let _ = ch; // unbound control chords do nothing in the editor yet
+        }
+        KeyCode::Char(ch) => app.insert_char(ch),
+        _ => {}
+    }
+    false
 }
 
 /// The file-creation and replace-all confirmation: `y`/Enter applies,
@@ -1939,6 +2291,8 @@ fn dispatch_document(app: &mut App, key: KeyCode, modifiers: KeyModifiers, heigh
         KeyCode::Char('D') => app.open_diagnostics(),
         KeyCode::Char('L') => app.open_links(),
         KeyCode::Char('R') => app.open_replace(),
+        // Enter the source editor. Vim's `i`; the full keymap lands with task 2.
+        KeyCode::Char('i') => app.set_mode(Mode::Insert),
         KeyCode::Tab => app.next_view(),
         KeyCode::BackTab => app.prev_view(),
         KeyCode::Char(digit @ '1'..='9') => {
@@ -2003,7 +2357,9 @@ fn dispatch_window(app: &mut App, key: crossterm::event::KeyEvent) -> bool {
 mod tests {
     use super::App;
     use super::ArgsAction;
+    use super::Mode;
     use super::resolve_args;
+    use crate::core::edit::Cursor;
     use std::path::PathBuf;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -2038,6 +2394,120 @@ mod tests {
             std::env::temp_dir().join(format!("emi-test-{}-{tag}-{n}.md", std::process::id()));
         std::fs::write(&path, body).expect("write temp markdown");
         path
+    }
+
+    fn open_one(tag: &str, body: &str) -> (App, PathBuf) {
+        let path = temp_markdown(tag, body);
+        let app = App::open(&path).expect("open app");
+        (app, path)
+    }
+
+    #[test]
+    fn the_editor_toggles_between_normal_and_insert() {
+        let (mut app, _path) = open_one("toggle", "# Title\n\nBody text.\n");
+        assert!(!app.is_editing());
+        app.toggle_mode();
+        assert!(app.is_editing());
+        assert_eq!(app.active_view().mode, Mode::Insert);
+        app.toggle_mode();
+        assert!(!app.is_editing());
+        assert_eq!(app.active_view().mode, Mode::Normal);
+    }
+
+    #[test]
+    fn typing_lands_in_the_buffer_and_marks_it_modified() {
+        let (mut app, path) = open_one("typing", "ab");
+        app.set_mode(Mode::Insert);
+        // Entering the editor lands on the reader's top line, column 0.
+        assert_eq!(app.active_view().cursor, Cursor::new(0, 0));
+        app.insert_char('x');
+        assert_eq!(app.active_buffer().text, "xab");
+        assert!(app.active_buffer().modified);
+        assert_eq!(app.active_view().cursor, Cursor::new(0, 1));
+        // The file on disk is untouched until an explicit save.
+        assert_eq!(std::fs::read_to_string(&path).expect("reread"), "ab");
+    }
+
+    #[test]
+    fn the_rendered_view_re_derives_from_the_buffer_not_the_disk() {
+        let (mut app, _path) = open_one("rederive", "# Old\n\nbody\n");
+        app.set_mode(Mode::Insert);
+        app.apply_edit(|text, cursor| crate::core::edit::insert_text(text, cursor, "# New\n\n"));
+        // The parsed document now holds both headings; the disk copy never
+        // entered the picture.
+        let doc = &app.active_buffer().doc;
+        let headings: Vec<&str> = doc.headings.iter().map(|h| h.text.as_str()).collect();
+        assert_eq!(headings, vec!["New", "Old"]);
+        assert_eq!(app.active_buffer().text, "# New\n\n# Old\n\nbody\n");
+    }
+
+    #[test]
+    fn an_edit_that_changes_nothing_leaves_the_buffer_clean() {
+        let (mut app, _path) = open_one("noop", "abc");
+        app.set_mode(Mode::Insert);
+        app.move_cursor_line_start();
+        app.backspace();
+        assert_eq!(app.active_buffer().text, "abc");
+        assert!(!app.active_buffer().modified);
+    }
+
+    #[test]
+    fn editing_keeps_the_source_layout_in_step_with_the_text() {
+        let (mut app, _path) = open_one("sourcelayout", "one\ntwo");
+        app.set_mode(Mode::Insert);
+        app.move_cursor_vertical(1);
+        app.insert_newline();
+        // A third line now exists, and the editor's layout has a row for it.
+        // The newline pushed "two" down, so the cursor rests on the new blank
+        // line at index 1, which is now line index 2.
+        let view = app.active_view();
+        assert_eq!(view.source_layout.rows.len(), 3);
+        assert_eq!(view.cursor, Cursor::new(2, 0));
+        assert_eq!(app.active_buffer().text, "one\n\ntwo");
+    }
+
+    #[test]
+    fn the_status_line_reports_the_cursor_and_the_dirty_flag() {
+        let (mut app, _path) = open_one("status", "alpha\nbeta");
+        app.set_mode(Mode::Insert);
+        app.move_cursor_vertical(1);
+        app.move_cursor_right();
+        let clean = app.edit_status();
+        assert_eq!(clean.line, 2);
+        assert_eq!(clean.col, 2);
+        assert_eq!(clean.total_lines, 2);
+        assert_eq!(clean.line_width, 5);
+        assert_eq!(clean.mode, "INSERT");
+        assert!(!clean.modified);
+
+        app.insert_char('!');
+        let dirty = app.edit_status();
+        assert!(dirty.modified);
+        assert_eq!(dirty.col, 3);
+        assert_eq!(dirty.mode, "INSERT");
+    }
+
+    #[test]
+    fn entering_the_editor_continues_from_where_the_reader_sat() {
+        let (mut app, _path) = open_one("anchor", "# One\n\npara\n\n# Two\n\nmore\n");
+        // Scroll the reader down two rendered rows before dropping in.
+        app.active_view_mut().scroll = 2;
+        app.set_mode(Mode::Insert);
+        // The top rendered row carries a source line; the cursor follows it.
+        let expected = app.active_view().layout.rows[2].source_line - 1;
+        assert_eq!(app.active_view().cursor, Cursor::new(expected, 0));
+        assert_eq!(app.active_view().scroll, expected);
+    }
+
+    #[test]
+    fn switching_back_to_normal_leaves_the_edits_in_place() {
+        let (mut app, _path) = open_one("survive", "# Title\n");
+        app.set_mode(Mode::Insert);
+        app.insert_char('x');
+        app.set_mode(Mode::Normal);
+        app.toggle_mode();
+        assert_eq!(app.active_buffer().text, "x# Title\n");
+        assert!(app.active_buffer().modified);
     }
 
     /// A fresh temp directory containing `spec` (a trailing `/` marks a dir).
