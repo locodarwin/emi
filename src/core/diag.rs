@@ -123,6 +123,33 @@ fn cell_count(line: &str) -> usize {
     line.trim_start().matches('|').count() - 1
 }
 
+/// Report internal links whose target resolves to a file that does not exist.
+/// External URLs and in-document anchors are not links to missing files, so
+/// they are skipped; duplicate targets on one line are folded together.
+pub fn broken_links(
+    current_file: &std::path::Path,
+    root: &std::path::Path,
+    links: &[crate::core::model::LinkEntry],
+) -> Vec<Diagnostic> {
+    use crate::core::links::{self, Resolution};
+    use std::collections::HashSet;
+
+    let mut out = Vec::new();
+    let mut seen: HashSet<(usize, &str)> = HashSet::new();
+    for link in links {
+        if let Resolution::Missing(_) = links::resolve(current_file, root, &link.target)
+            && seen.insert((link.source_line, link.target.as_str()))
+        {
+            out.push(Diagnostic {
+                line: link.source_line,
+                severity: Severity::Warning,
+                message: format!("broken link: {}", link.target),
+            });
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::scan;
@@ -174,5 +201,49 @@ mod tests {
     fn clean_document_is_clean() {
         let text = "# Title\n\nSome prose with `code`.\n\n- one\n- two\n";
         assert!(scan(text).is_empty());
+    }
+
+    #[test]
+    fn broken_links_reports_only_missing_internal_targets() {
+        use super::broken_links;
+        use crate::core::model::LinkEntry;
+        use std::path::Path;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        static COUNTER: AtomicUsize = AtomicUsize::new(0);
+        let n = COUNTER.fetch_add(1, Ordering::Relaxed);
+        let root = std::env::temp_dir().join(format!("emi-diag-test-{}-{n}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("notes")).expect("root");
+        std::fs::write(root.join("notes/a.md"), "# x\n").expect("a");
+        std::fs::write(root.join("notes/b.md"), "# y\n").expect("b");
+        let current = root.join("notes/a.md");
+        let links = vec![
+            LinkEntry {
+                text: "b".to_string(),
+                target: "b.md".to_string(),
+                source_line: 2,
+            },
+            LinkEntry {
+                text: "gone".to_string(),
+                target: "gone.md".to_string(),
+                source_line: 3,
+            },
+            LinkEntry {
+                text: "site".to_string(),
+                target: "https://example.com".to_string(),
+                source_line: 4,
+            },
+            LinkEntry {
+                text: "anchor".to_string(),
+                target: "#section".to_string(),
+                source_line: 5,
+            },
+        ];
+        let found = broken_links(Path::new(&current), Path::new(&root), &links);
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].line, 3);
+        assert_eq!(found[0].message, "broken link: gone.md");
+        let _ = std::fs::remove_dir_all(root);
     }
 }

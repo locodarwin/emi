@@ -335,6 +335,10 @@ impl App {
             diag_open: false,
             diag_selection: 0,
         })
+        .map(|mut app| {
+            app.rebuild_diagnostics();
+            app
+        })
     }
 
     /// Open several files from the command line. The first must open; a later
@@ -425,6 +429,7 @@ impl App {
         }
         let buffer = Buffer::open(path)?;
         self.buffers.push(buffer);
+        self.rebuild_diagnostics();
         Ok(self.buffers.len() - 1)
     }
 
@@ -1134,6 +1139,7 @@ impl App {
                 }
             }
         }
+        self.rebuild_diagnostics();
         self.replace = None;
         if replaced > 0 {
             self.status_message = Some(format!(
@@ -1152,6 +1158,17 @@ impl App {
         {
             view.invalidate_layout();
             view.scroll = 0;
+        }
+    }
+
+    /// Recompute every buffer's diagnostics: the structural scan plus broken
+    /// internal links resolved against the current tree.
+    fn rebuild_diagnostics(&mut self) {
+        let root = self.root.clone();
+        for buffer in &mut self.buffers {
+            let mut diagnostics = diag::scan(&buffer.text);
+            diagnostics.extend(diag::broken_links(&buffer.path, &root, &buffer.doc.links));
+            buffer.diagnostics = diagnostics;
         }
     }
 
@@ -2425,6 +2442,61 @@ mod tests {
         app.replace_move(1);
         app.replace_toggle();
         assert_eq!(app.replace_checked_count(), 1);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn broken_internal_links_appear_as_diagnostics() {
+        let root = temp_tree(&["a.md", "b.md"]);
+        std::fs::write(
+            root.join("a.md"),
+            "# A\n\n[there](b.md) and [nowhere](gone.md).\n",
+        )
+        .expect("write");
+        let app = App::open(&root.join("a.md")).expect("open a");
+        let found: Vec<(usize, String)> = app
+            .active_buffer()
+            .diagnostics
+            .iter()
+            .map(|diag| (diag.line, diag.message.clone()))
+            .collect();
+        assert_eq!(found, vec![(3, "broken link: gone.md".to_string())]);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn wikilinks_and_external_urls_are_not_broken_link_diagnostics() {
+        let root = temp_tree(&["a.md", "Deep Note.md"]);
+        std::fs::write(
+            root.join("a.md"),
+            "# A\n\n[[deep note]] and <https://example.com>\n",
+        )
+        .expect("write");
+        let app = App::open(&root.join("a.md")).expect("open a");
+        assert!(
+            app.active_buffer().diagnostics.is_empty(),
+            "found {:?}",
+            app.active_buffer().diagnostics
+        );
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn creating_a_missing_target_clears_its_diagnostic() {
+        let root = temp_tree(&["a.md"]);
+        std::fs::write(root.join("a.md"), "# A\n\n[[Brand New]]\n").expect("write");
+        let mut app = App::open(&root.join("a.md")).expect("open a");
+        assert_eq!(app.active_buffer().diagnostics.len(), 1);
+
+        app.open_links();
+        app.follow_link(super::SplitMode::SameView);
+        app.confirm_create_file();
+
+        assert_eq!(
+            app.buffers[0].diagnostics.len(),
+            0,
+            "the target now exists, so the link resolves"
+        );
         let _ = std::fs::remove_dir_all(root);
     }
 }
