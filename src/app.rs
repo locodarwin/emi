@@ -20,7 +20,7 @@ use ratatui::layout::Rect;
 
 use crate::core::clipboard;
 use crate::core::diag::{self, Diagnostic};
-use crate::core::edit::{self, Cursor};
+use crate::core::edit::{self, Cursor, History};
 use crate::core::files::{self, Entry};
 use crate::core::layout::Layout;
 use crate::core::links::{self, Resolution};
@@ -158,12 +158,14 @@ Keys (vim keymap, editor):
   h j k l, 0, $, w b e, gg G    motions
   d + motion, dd, c + motion, cc delete or change
   x                             delete the character
+  u / Ctrl-R                    undo / redo
   Esc                           back to normal mode
 
 Keys (modeless keymap, editor):
   e or F2                        enter / leave the editor
   arrows, Home/End, PgUp/PgDn    move the cursor
   typing, Enter, Backspace       edit the source
+  Ctrl-U / Ctrl-R                undo / redo
   Esc                            back to reading
 "
 }
@@ -324,10 +326,18 @@ pub struct Buffer {
     pub text: String,
     pub doc: RenderedDoc,
     pub diagnostics: Vec<Diagnostic>,
+    /// The text as it was last read from or written to disk. The buffer is
+    /// modified exactly when `text` differs from this, which is a fact about
+    /// the bytes rather than a counter that undo could get wrong.
+    pub saved: String,
     /// Set once an edit touches the buffer, cleared by a save. The rendered
     /// view is always derived from `text`, never from disk, so this is the
     /// only record that the two have diverged.
     pub modified: bool,
+    /// Per-buffer undo history. It lives on the buffer rather than the view
+    /// because the edits it records are the buffer's, and two windows on one
+    /// file share them.
+    pub history: History,
 }
 
 impl Buffer {
@@ -340,10 +350,12 @@ impl Buffer {
         Ok(Self {
             path: path.to_path_buf(),
             key,
+            saved: text.clone(),
             text,
             doc,
             diagnostics,
             modified: false,
+            history: History::new(),
         })
     }
 
@@ -353,8 +365,16 @@ impl Buffer {
             .map_err(|err| format!("cannot read {}: {err}", self.path.display()))?;
         self.doc = md::render(&text);
         self.diagnostics = diag::scan(&text);
-        self.text = text;
+        self.text = text.clone();
+        self.saved = text;
+        self.modified = false;
         Ok(())
+    }
+
+    /// Re-mark the buffer from its bytes: modified exactly when the in-memory
+    /// text has drifted from what is on disk.
+    pub fn sync_modified(&mut self) {
+        self.modified = self.text != self.saved;
     }
 }
 
@@ -1566,16 +1586,84 @@ impl App {
     fn apply_edit(&mut self, f: impl FnOnce(&str, Cursor) -> (String, Cursor)) {
         let index = self.active;
         let buffer_index = self.views[index].buffer;
-        let text = self.buffers[buffer_index].text.clone();
-        let cursor = self.views[index].cursor;
-        let (text, cursor) = f(&text, cursor);
-        if text == self.buffers[buffer_index].text {
+        let before = self.buffers[buffer_index].text.clone();
+        let cursor_before = self.views[index].cursor;
+        let (after, cursor_after) = f(&before, cursor_before);
+        if after == before {
             return;
         }
-        self.buffers[buffer_index].text = text;
-        self.buffers[buffer_index].modified = true;
+        self.commit_edit(buffer_index, before, after, cursor_before, cursor_after);
+    }
+
+    /// Write an edited buffer back into the workspace: record the step in the
+    /// history, mark the buffer modified, and re-derive everything downstream.
+    fn commit_edit(
+        &mut self,
+        buffer_index: usize,
+        before: String,
+        after: String,
+        cursor_before: Cursor,
+        cursor_after: Cursor,
+    ) {
+        self.buffers[buffer_index]
+            .history
+            .push(before, cursor_before, after.clone(), cursor_after);
+        self.buffers[buffer_index].text = after;
+        self.buffers[buffer_index].sync_modified();
         self.rederive_buffer(buffer_index);
-        self.views[index].cursor = cursor;
+        self.views[self.active].cursor = cursor_after;
+    }
+
+    /// Walk the focused buffer's history back one step.
+    pub fn undo(&mut self) -> bool {
+        let index = self.active;
+        let buffer_index = self.views[index].buffer;
+        let cursor = self.views[index].cursor;
+        let Some((text, restored)) = self.buffers[buffer_index].history.undo() else {
+            self.status_message = Some("nothing to undo".to_string());
+            return false;
+        };
+        self.restore(buffer_index, text, cursor, restored);
+        self.status_message = Some(format!(
+            "undo  {} step(s) left",
+            self.buffers[buffer_index].history.len()
+        ));
+        true
+    }
+
+    /// Walk the focused buffer's history forward one step.
+    pub fn redo(&mut self) -> bool {
+        let index = self.active;
+        let buffer_index = self.views[index].buffer;
+        let cursor = self.views[index].cursor;
+        let Some((text, restored)) = self.buffers[buffer_index].history.redo() else {
+            self.status_message = Some("nothing to redo".to_string());
+            return false;
+        };
+        self.restore(buffer_index, text, cursor, restored);
+        self.status_message = Some("redo".to_string());
+        true
+    }
+
+    /// Put a history state back into the buffer without recording a new step.
+    ///
+    /// Undo and redo deliberately go through here rather than [`App::apply_edit`]:
+    /// a walk through the history is not itself an edit, so it must not push a
+    /// step and must not clear the redo that is about to be walked.
+    fn restore(
+        &mut self,
+        buffer_index: usize,
+        text: String,
+        _cursor_before: Cursor,
+        cursor_after: Cursor,
+    ) {
+        self.buffers[buffer_index].text = text;
+        // Modified is a fact about the bytes: undoing every step back to the
+        // text the file was opened with makes the buffer clean again.
+        self.buffers[buffer_index].sync_modified();
+        self.rederive_buffer(buffer_index);
+        self.views[self.active].cursor = cursor_after;
+        self.clamp_cursor();
     }
 
     /// Type one character at the cursor.
@@ -2428,7 +2516,9 @@ fn dispatch_normal_vim(
     height: usize,
 ) -> bool {
     if modifiers.contains(KeyModifiers::CONTROL) {
-        // `Ctrl-R` (redo) lands with the undo history.
+        if key == KeyCode::Char('r') {
+            app.redo();
+        }
         return false;
     }
     let KeyCode::Char(ch) = key else {
@@ -2480,6 +2570,10 @@ fn dispatch_normal_vim(
     match ch {
         'g' => app.active_view_mut().pending.prefix = Some('g'),
         'd' | 'c' => app.active_view_mut().pending.operator = Some(ch),
+        'u' => {
+            app.clear_pending();
+            app.undo();
+        }
         'x' => {
             let count = pending.count();
             let text = app.active_buffer().text.clone();
@@ -2671,6 +2765,16 @@ fn dispatch_modeless_edit(app: &mut App, key: KeyCode, modifiers: KeyModifiers) 
     match key {
         // One editing state means one way out: back to the reader.
         KeyCode::Esc => app.set_mode(Mode::Reading),
+        // Undo and redo take keys with no terminal meaning of their own.
+        // `Ctrl-Z` would be the obvious choice for undo and is deliberately
+        // avoided: most terminals read it as SIGTSTP and suspend the process
+        // before the program ever sees it.
+        KeyCode::Char('u') if modifiers.contains(KeyModifiers::CONTROL) => {
+            app.undo();
+        }
+        KeyCode::Char('r') if modifiers.contains(KeyModifiers::CONTROL) => {
+            app.redo();
+        }
         KeyCode::Enter => app.insert_newline(),
         KeyCode::Tab => app.insert_tab(),
         KeyCode::Backspace => app.backspace(),
@@ -3280,6 +3384,109 @@ mod tests {
         vim_keys(&mut app, "o");
         assert!(app.outline_open);
         assert_eq!(app.active_view().mode, Mode::Reading);
+    }
+
+    /// One undo step per edit, and every typed character is an edit.
+    fn undo_times(app: &mut App, times: usize) {
+        for _ in 0..times {
+            dispatch(app, KeyCode::Char('u'), KeyModifiers::NONE, 20);
+        }
+    }
+
+    fn redo_times(app: &mut App, times: usize) {
+        for _ in 0..times {
+            dispatch(app, KeyCode::Char('r'), KeyModifiers::CONTROL, 20);
+        }
+    }
+
+    #[test]
+    fn undo_and_redo_walk_the_buffers_history() {
+        let mut app = open_vim("undo", "ab\n");
+        app.set_mode(Mode::Normal);
+        // `A` jumps to the end of the line and drops into insert; each typed
+        // character is its own step, so this is four edits.
+        vim_keys(&mut app, "Aab");
+        vim_keys(&mut app, "\u{1b}");
+        vim_keys(&mut app, "Aab");
+        vim_keys(&mut app, "\u{1b}");
+        assert_eq!(app.active_buffer().text, "ababab\n");
+        undo_times(&mut app, 1);
+        assert_eq!(app.active_buffer().text, "ababa\n");
+        undo_times(&mut app, 3);
+        assert_eq!(app.active_buffer().text, "ab\n");
+        // Every step is walked back, so there is a way forward.
+        assert!(!app.active_buffer().history.can_undo());
+        redo_times(&mut app, 1);
+        assert_eq!(app.active_buffer().text, "aba\n");
+        redo_times(&mut app, 3);
+        assert_eq!(app.active_buffer().text, "ababab\n");
+    }
+
+    #[test]
+    fn undoing_back_to_the_opened_text_clears_the_modified_flag() {
+        let mut app = open_vim("undo-clean", "ab\n");
+        assert!(!app.active_buffer().modified);
+        app.set_mode(Mode::Normal);
+        vim_keys(&mut app, "Aab");
+        vim_keys(&mut app, "\u{1b}");
+        vim_keys(&mut app, "Acd");
+        vim_keys(&mut app, "\u{1b}");
+        assert_eq!(app.active_buffer().text, "ababcd\n");
+        assert!(app.active_buffer().modified);
+        undo_times(&mut app, 4);
+        // The bytes are back to what the file holds, so the buffer is clean
+        // again even though the history is not empty.
+        assert_eq!(app.active_buffer().text, "ab\n");
+        assert!(!app.active_buffer().modified);
+    }
+
+    #[test]
+    fn a_new_edit_after_undo_drops_the_redo() {
+        let mut app = open_vim("undo-branch", "ab\n");
+        app.set_mode(Mode::Normal);
+        vim_keys(&mut app, "Aab");
+        vim_keys(&mut app, "\u{1b}");
+        undo_times(&mut app, 3);
+        assert_eq!(app.active_buffer().text, "ab\n");
+        assert!(app.active_buffer().history.can_redo());
+        vim_keys(&mut app, "Ax");
+        vim_keys(&mut app, "\u{1b}");
+        assert!(!app.active_buffer().history.can_redo());
+        assert_eq!(app.active_buffer().text, "abx\n");
+    }
+
+    #[test]
+    fn undo_restores_the_cursor_along_with_the_text() {
+        let mut app = open_vim("undo-cursor", "abcdef\n");
+        app.set_mode(Mode::Normal);
+        vim_keys(&mut app, "lll");
+        assert_eq!(app.active_view().cursor, Cursor::new(0, 3));
+        // `c$` takes the rest of the line and drops into insert.
+        vim_keys(&mut app, "c$");
+        assert_eq!(app.active_buffer().text, "abc\n");
+        assert_eq!(app.active_view().mode, Mode::Insert);
+        vim_keys(&mut app, "\u{1b}");
+        vim_keys(&mut app, "u");
+        // The text and the caret both come back to before the change.
+        assert_eq!(app.active_buffer().text, "abcdef\n");
+        assert_eq!(app.active_view().cursor, Cursor::new(0, 3));
+    }
+
+    #[test]
+    fn the_history_is_per_buffer() {
+        let first = temp_markdown("hist-a", "aaa\n");
+        let second = temp_markdown("hist-b", "bbb\n");
+        let mut app =
+            App::open_many_with(&[first.clone(), second.clone()], Keymap::Vim).expect("open both");
+        app.set_mode(Mode::Normal);
+        vim_keys(&mut app, "Ac");
+        vim_keys(&mut app, "\u{1b}");
+        assert_eq!(app.active_buffer().text, "bbbc\n");
+        // The other file's history was never touched.
+        assert_eq!(app.buffers[0].text, "aaa\n");
+        assert!(app.buffers[0].history.is_empty());
+        vim_keys(&mut app, "u");
+        assert_eq!(app.active_buffer().text, "bbb\n");
     }
 
     #[test]

@@ -394,6 +394,132 @@ fn offset_of_line(text: &str, line: usize) -> usize {
     text.len()
 }
 
+// -- undo history -----------------------------------------------------------
+
+/// One reversible step in a buffer's history: the text as it was, and the
+/// cursor that was there with it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UndoStep {
+    /// The text before the edit.
+    pub before: String,
+    /// Where the cursor was before the edit.
+    pub cursor_before: Cursor,
+}
+
+/// A buffer's linear undo history.
+///
+/// Steps are whole-text snapshots rather than deltas. A markdown buffer is
+/// small enough that a snapshot per keystroke is cheap next to the re-derive
+/// every edit already triggers, and snapshots make an edit atomic: undo
+/// restores text and caret together, with no second operation for the two to
+/// disagree about.
+///
+/// The stack holds one entry per applied edit, `steps[i].before` being the text
+/// that existed before edit `i`. `undone` counts how many entries at the end
+/// have been walked back, so the text the buffer holds at any point in the walk
+/// is `steps[len - undone].before`. Undoing does not pop: the entry has to
+/// still be there for redo. `latest` holds the text and caret after the most
+/// recent edit, which is what redo restores once everything has been walked
+/// back - the one state the indexing above cannot name.
+#[derive(Debug, Clone, Default)]
+pub struct History {
+    steps: Vec<UndoStep>,
+    undone: usize,
+    latest: Option<(String, Cursor)>,
+    limit: usize,
+}
+
+/// How many steps a buffer keeps before the oldest fall off the front.
+const DEFAULT_LIMIT: usize = 500;
+
+impl History {
+    pub fn new() -> Self {
+        Self {
+            steps: Vec::new(),
+            undone: 0,
+            latest: None,
+            limit: DEFAULT_LIMIT,
+        }
+    }
+
+    /// A history that keeps only `limit` steps. The tests use this to exercise
+    /// the bound without recording five hundred edits.
+    pub fn with_limit(limit: usize) -> Self {
+        Self {
+            limit: limit.max(1),
+            ..Self::new()
+        }
+    }
+
+    /// Record an applied edit.
+    pub fn push(
+        &mut self,
+        before: String,
+        cursor_before: Cursor,
+        after: String,
+        cursor_after: Cursor,
+    ) {
+        // A fresh edit invalidates anything that had been undone: there is no
+        // longer a future to redo into.
+        let keep = self.steps.len() - self.undone;
+        self.steps.truncate(keep);
+        self.undone = 0;
+        self.steps.push(UndoStep {
+            before,
+            cursor_before,
+        });
+        self.latest = Some((after, cursor_after));
+        if self.steps.len() > self.limit {
+            let excess = self.steps.len() - self.limit;
+            self.steps.drain(..excess);
+        }
+    }
+
+    /// Whether [`History::undo`] would have anything to do.
+    pub fn can_undo(&self) -> bool {
+        self.undone < self.steps.len()
+    }
+
+    /// Whether [`History::redo`] would have anything to do.
+    pub fn can_redo(&self) -> bool {
+        self.undone > 0
+    }
+
+    /// How many steps are recorded, applied or walked back.
+    pub fn len(&self) -> usize {
+        self.steps.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.steps.is_empty()
+    }
+
+    /// Walk back one edit, returning the text and cursor to restore.
+    pub fn undo(&mut self) -> Option<(String, Cursor)> {
+        if !self.can_undo() {
+            return None;
+        }
+        self.undone += 1;
+        let step = self.steps.get(self.steps.len() - self.undone)?;
+        Some((step.before.clone(), step.cursor_before))
+    }
+
+    /// Walk forward one undone edit, returning the text and cursor to restore.
+    pub fn redo(&mut self) -> Option<(String, Cursor)> {
+        if !self.can_redo() {
+            return None;
+        }
+        self.undone -= 1;
+        if self.undone == 0 {
+            // Everything is applied again: the state the history was in
+            // before the walk began.
+            return self.latest.clone();
+        }
+        let step = self.steps.get(self.steps.len() - self.undone)?;
+        Some((step.before.clone(), step.cursor_before))
+    }
+}
+
 // -- the editor's view of the source ----------------------------------------
 
 /// Build a display document from the raw source, one row per line, for the
@@ -434,9 +560,10 @@ pub fn source_doc(text: &str) -> RenderedDoc {
 #[cfg(test)]
 mod tests {
     use super::{
-        Cursor, Range, backspace, delete_char_at, delete_forward, delete_lines, delete_range,
-        document_end, document_start, insert_text, line_at, line_count, move_left, move_line_end,
-        move_line_start, move_right, move_vertical, source_doc, word_last, word_prev, word_start,
+        Cursor, History, Range, backspace, delete_char_at, delete_forward, delete_lines,
+        delete_range, document_end, document_start, insert_text, line_at, line_count, move_left,
+        move_line_end, move_line_start, move_right, move_vertical, source_doc, word_last,
+        word_prev, word_start,
     };
     use crate::core::model::Role;
 
@@ -757,5 +884,89 @@ mod tests {
         let (out, cursor) = delete_lines("only\n", Cursor::new(0, 0), 1);
         assert_eq!(out, "");
         assert_eq!(cursor, Cursor::new(0, 0));
+    }
+
+    // -- undo history --------------------------------------------------------
+
+    /// Record an edit from `before` to `after` with the caret it leaves.
+    fn step(history: &mut History, before: &str, after: &str, at: usize) {
+        history.push(
+            before.to_string(),
+            Cursor::new(0, before.len()),
+            after.to_string(),
+            Cursor::new(0, at),
+        );
+    }
+
+    #[test]
+    fn a_fresh_history_can_do_nothing() {
+        let mut history = History::new();
+        assert!(!history.can_undo());
+        assert!(!history.can_redo());
+        assert_eq!(history.undo(), None);
+        assert_eq!(history.redo(), None);
+    }
+
+    #[test]
+    fn undo_walks_back_through_edits_and_redo_walks_forward() {
+        let mut history = History::new();
+        step(&mut history, "", "a", 1);
+        step(&mut history, "a", "ab", 2);
+        assert!(history.can_undo());
+        assert_eq!(history.undo(), Some(("a".to_string(), Cursor::new(0, 1))));
+        assert_eq!(history.undo(), Some((String::new(), Cursor::new(0, 0))));
+        assert!(!history.can_undo());
+        // Walked all the way back, so there is a way forward.
+        assert!(history.can_redo());
+        assert_eq!(history.redo(), Some(("a".to_string(), Cursor::new(0, 1))));
+        assert_eq!(history.redo(), Some(("ab".to_string(), Cursor::new(0, 2))));
+        assert!(!history.can_redo());
+    }
+
+    #[test]
+    fn a_new_edit_discards_the_undone_future() {
+        let mut history = History::new();
+        step(&mut history, "", "a", 1);
+        step(&mut history, "a", "ab", 2);
+        assert!(history.undo().is_some());
+        assert!(history.can_redo());
+        // Typing again after an undo means the undone step never comes back.
+        step(&mut history, "a", "aX", 2);
+        assert!(!history.can_redo());
+        assert_eq!(history.undo(), Some(("a".to_string(), Cursor::new(0, 1))));
+    }
+
+    #[test]
+    fn the_history_is_bounded_and_drops_the_oldest_steps() {
+        let mut history = History::with_limit(3);
+        for step_index in 0..5 {
+            let before = "x".repeat(step_index);
+            history.push(
+                before.clone(),
+                Cursor::new(0, 0),
+                "x".repeat(step_index + 1),
+                Cursor::new(0, step_index),
+            );
+        }
+        assert_eq!(history.len(), 3);
+        // Only the last three steps survive, so undoing three times bottoms out
+        // on the text as it stood when the fourth edit was recorded.
+        assert_eq!(history.undo().unwrap().0, "xxxx");
+        assert_eq!(history.undo().unwrap().0, "xxx");
+        assert_eq!(history.undo().unwrap().0, "xx");
+        assert!(!history.can_undo());
+    }
+
+    #[test]
+    fn undo_and_redo_agree_with_a_long_interleaving() {
+        let mut history = History::new();
+        // Edit, undo, edit, undo, redo, undo - the awkward orderings.
+        step(&mut history, "", "1", 1);
+        assert_eq!(history.undo().unwrap().0, "");
+        step(&mut history, "", "ab", 2);
+        assert_eq!(history.undo().unwrap().0, "");
+        assert_eq!(history.redo().unwrap().0, "ab");
+        assert_eq!(history.undo().unwrap().0, "");
+        assert!(!history.can_undo());
     }
 }
