@@ -28,6 +28,7 @@ use crate::ui::{
     Theme, paint, paint_diagnostics, paint_outline, paint_prompt, paint_stats, paint_status,
     paint_tabs,
 };
+use crate::window::{Axis, Direction, Grow, Window};
 
 /// What the program should do, derived from the command line.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -60,7 +61,12 @@ Keys (reading mode):
   h/l                            pan horizontally (code, tables)
   Tab / Shift-Tab                next / previous tab
   1-9                            select tab
-  Ctrl-W                         close tab
+  Ctrl-W s/v                     split below / to the right
+  Ctrl-W w/p                     focus next / previous window
+  Ctrl-W q                       close the focused window
+  Ctrl-W o                       keep only the focused window
+  Ctrl-W + - < >                 resize the focused window
+  Ctrl-W =                       equalize window sizes
   z                              toggle soft wrap
   o                              toggle the outline panel
   [  ]                           previous / next heading
@@ -154,15 +160,29 @@ impl View {
     fn invalidate_layout(&mut self) {
         self.layout_width = 0;
     }
+
+    /// The content width this view's layout was last built for.
+    pub fn layout_width(&self) -> usize {
+        self.layout_width
+    }
 }
 
-/// The full reader state: open buffers, the views onto them, and the active
-/// view. Overlays (outline, stats, diagnostics) belong to the whole workspace.
+/// The full reader state: open buffers, the views onto them, the window tree
+/// arranging those views, and the focused view. Views that are not currently a
+/// leaf of the tree are held as tabs (the tab bar lists every view); focusing
+/// one raises it into the focused window. Overlays (outline, stats,
+/// diagnostics) belong to the whole workspace and are drawn in the focused
+/// window.
 pub struct App {
     pub buffers: Vec<Buffer>,
     pub views: Vec<View>,
-    /// Index of the active view in `views`.
+    /// The active (focused) view index. Always a leaf of `tree`.
     pub active: usize,
+    /// How the views are arranged on screen. A one-window workspace is just
+    /// `Window::Leaf(active)`.
+    pub tree: Window,
+    /// Set while a `Ctrl-W` window command prefix is awaiting its next key.
+    pub want_window_cmd: bool,
     pub outline_open: bool,
     pub outline_selection: usize,
     pub stats_open: bool,
@@ -179,6 +199,8 @@ impl App {
             buffers: vec![buffer],
             views: vec![view],
             active: 0,
+            tree: Window::new(0),
+            want_window_cmd: false,
             outline_open: false,
             outline_selection: 0,
             stats_open: false,
@@ -218,45 +240,51 @@ impl App {
         &self.buffers[self.views[self.active].buffer]
     }
 
-    /// The file names of every open buffer, for the tab bar.
+    /// The file name of every view's buffer, for the tab bar. Two windows on
+    /// the same buffer show the same name.
     pub fn tab_names(&self) -> Vec<String> {
-        self.buffers
+        self.views
             .iter()
-            .map(|buffer| file_name(&buffer.path))
+            .map(|view| file_name(&self.buffers[view.buffer].path))
             .collect()
     }
 
-    /// Open `path` into the workspace and make it active. If the file is
-    /// already open, switch to the view showing it instead of duplicating it.
+    /// Open `path` into the workspace and make it active in the focused
+    /// window. If a view is already showing the file, focus that view instead
+    /// of duplicating it. A brand-new file never splits the screen on its own;
+    /// windows come from explicit `Ctrl-W` splits.
     pub fn open_path(&mut self, path: &Path, width: usize) -> Result<usize, String> {
         let key = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
-        if let Some(buffer_index) = self.buffers.iter().position(|buffer| buffer.key == key) {
-            if let Some(view_index) = self
-                .views
-                .iter()
-                .position(|view| view.buffer == buffer_index)
-            {
-                self.active = view_index;
-            }
-            return Ok(buffer_index);
+        if let Some(view_index) = self
+            .views
+            .iter()
+            .position(|view| self.buffers[view.buffer].key == key)
+        {
+            self.select_view(view_index);
+            return Ok(self.views[view_index].buffer);
         }
         let buffer = Buffer::open(path)?;
+        let buffer_index = self.buffers.len();
         self.buffers.push(buffer);
-        let buffer_index = self.buffers.len() - 1;
+        let view_index = self.views.len();
         let view = View::new(buffer_index, &self.buffers[buffer_index].doc, width);
         self.views.push(view);
-        self.active = self.views.len() - 1;
+        self.tree.retarget_leaf(self.active, view_index);
+        self.active = view_index;
         Ok(buffer_index)
     }
 
-    /// Close the active view. Returns `true` when that was the last view, so
-    /// the caller should quit.
+    /// Close the active view (and its window, if it has one). Returns `true`
+    /// when that was the last view, so the caller should quit.
     pub fn close_active(&mut self) -> bool {
         if self.views.is_empty() {
             return true;
         }
-        let removed_buffer = self.views[self.active].buffer;
-        self.views.remove(self.active);
+        let removed = self.active;
+        let removed_buffer = self.views[removed].buffer;
+        let tree_empty = self.tree.remove_leaf(removed);
+        self.views.remove(removed);
+        self.tree.shift_down(removed);
         if !self.views.iter().any(|view| view.buffer == removed_buffer) {
             self.buffers.remove(removed_buffer);
             for view in &mut self.views {
@@ -268,35 +296,121 @@ impl App {
         if self.views.is_empty() {
             return true;
         }
-        if self.active >= self.views.len() {
-            self.active = self.views.len() - 1;
+        self.active = self.active.min(self.views.len() - 1);
+        // Re-attach the focused view to a window.
+        let mut leaves = Vec::new();
+        self.tree.leaves(&mut leaves);
+        if leaves.is_empty() {
+            self.tree = Window::new(self.active);
+        } else if !leaves.contains(&self.active) {
+            self.tree.retarget_leaf(leaves[0], self.active);
         }
+        let _ = tree_empty;
         false
+    }
+
+    /// Focus `index`, raising it into the focused window if it was hidden.
+    fn select_view(&mut self, index: usize) {
+        if index >= self.views.len() {
+            return;
+        }
+        let previous = self.active;
+        self.active = index;
+        if !self.tree.contains(index) {
+            self.tree.retarget_leaf(previous, index);
+        }
     }
 
     fn next_view(&mut self) {
         if !self.views.is_empty() {
-            self.active = (self.active + 1) % self.views.len();
+            self.select_view((self.active + 1) % self.views.len());
         }
     }
 
     fn prev_view(&mut self) {
         if !self.views.is_empty() {
-            self.active = (self.active + self.views.len() - 1) % self.views.len();
+            self.select_view((self.active + self.views.len() - 1) % self.views.len());
         }
     }
 
-    fn select_view(&mut self, index: usize) {
-        if index < self.views.len() {
-            self.active = index;
-        }
+    /// Open a second window onto the active buffer (a split). The focused
+    /// window keeps the active view; the new view gets the same buffer and
+    /// viewport properties but a clean scroll.
+    fn split_active(&mut self, direction: Direction) {
+        let active = self.active;
+        let buffer_index = self.views[active].buffer;
+        let width = self.views[active].layout_width();
+        let view_index = self.views.len();
+        let view = View::new(buffer_index, &self.buffers[buffer_index].doc, width);
+        self.views.push(view);
+        self.tree.split(active, direction, view_index);
     }
 
-    /// Rebuild the active view's layout for a content-area width (the drawn
-    /// panel may be narrower than the terminal when the outline is open).
-    fn relayout(&mut self, width: usize) {
+    /// Move focus to the next (`dir = 1`) or previous (`dir = -1`) visible
+    /// window in tree order.
+    fn focus_window(&mut self, dir: i32) {
+        let mut leaves = Vec::new();
+        self.tree.leaves(&mut leaves);
+        if leaves.len() < 2 {
+            return;
+        }
+        let Some(position) = leaves.iter().position(|view| *view == self.active) else {
+            return;
+        };
+        let next = (position as i32 + dir).rem_euclid(leaves.len() as i32) as usize;
+        self.active = leaves[next];
+    }
+
+    /// Close every window except the focused one, dropping the other views.
+    fn close_other_windows(&mut self) {
+        if self.views.len() <= 1 {
+            return;
+        }
+        let kept = self.views.remove(self.active);
+        self.views.clear();
+        self.views.push(kept);
+        self.tree = Window::new(0);
+        self.active = 0;
+        self.gc_buffers();
+    }
+
+    /// Drop buffers no view references, keeping the rest in first-use order and
+    /// remapping every view's buffer index.
+    fn gc_buffers(&mut self) {
+        let mut seen: Vec<usize> = Vec::new();
+        for view in &self.views {
+            if !seen.contains(&view.buffer) {
+                seen.push(view.buffer);
+            }
+        }
+        let mut pool: Vec<Option<Buffer>> = std::mem::take(&mut self.buffers)
+            .into_iter()
+            .map(Some)
+            .collect();
+        let mut map = vec![0usize; pool.len()];
+        let mut rebuilt = Vec::with_capacity(seen.len());
+        for (new_index, &old_index) in seen.iter().enumerate() {
+            map[old_index] = new_index;
+            rebuilt.push(pool[old_index].take().expect("each buffer referenced once"));
+        }
+        for view in &mut self.views {
+            view.buffer = map[view.buffer];
+        }
+        self.buffers = rebuilt;
+    }
+
+    /// Grow or shrink the focused window along `axis`.
+    fn resize_window(&mut self, axis: Axis, grow: Grow) {
+        self.tree.adjust(self.active, axis, grow);
+    }
+
+    fn equalize_windows(&mut self) {
+        self.tree.equalize();
+    }
+
+    /// Rebuild a view's layout for a new content width, if it changed.
+    fn relayout_view(&mut self, index: usize, width: usize) {
         let width = width.max(1);
-        let index = self.active;
         if self.views[index].layout_width == width {
             return;
         }
@@ -317,10 +431,18 @@ impl App {
             .saturating_sub(view_height.max(1))
     }
 
+    /// Clamp one window's scroll so its viewport covers real rows.
+    fn clamp_view_scroll(&mut self, index: usize, view_height: usize) {
+        let max = self.views[index]
+            .layout
+            .rows
+            .len()
+            .saturating_sub(view_height.max(1));
+        self.views[index].scroll = self.views[index].scroll.min(max);
+    }
+
     pub fn clamp_scroll(&mut self, view_height: usize) {
-        let max = self.max_scroll(view_height);
-        let scroll = &mut self.active_view_mut().scroll;
-        *scroll = (*scroll).min(max);
+        self.clamp_view_scroll(self.active, view_height);
     }
 
     fn scroll_up(&mut self) {
@@ -502,9 +624,9 @@ pub fn run(app: &mut App) -> io::Result<()> {
     result
 }
 
-/// Height of the tab bar and the status line; the rest is the document body.
+/// Height of the tab bar at the top of the screen. Each window draws its own
+/// status line as its last row.
 const TAB_HEIGHT: usize = 1;
-const STATUS_HEIGHT: usize = 1;
 
 fn run_loop(
     terminal: &mut Terminal<CrosstermBackend<io::Stdout>>,
@@ -515,17 +637,35 @@ fn run_loop(
         let size = terminal.size()?;
         let width = size.width as usize;
         let height = size.height as usize;
-        let body_height = height.saturating_sub(TAB_HEIGHT + STATUS_HEIGHT);
+        let body_height = height.saturating_sub(TAB_HEIGHT);
         let panel_w = if app.outline_open {
             (width / 4).clamp(12, 40)
         } else {
             0
         };
-        let content_w = width.saturating_sub(panel_w).max(1);
-        app.relayout(content_w);
-        app.clamp_scroll(body_height);
-        let tab_names = app.tab_names();
+        // Windows live in the whole body; an open outline panel takes the left
+        // edge of the screen and the window tree takes what is left.
+        let tree_area = Rect::new(
+            panel_w as u16,
+            TAB_HEIGHT as u16,
+            (width.saturating_sub(panel_w)).max(1) as u16,
+            body_height as u16,
+        );
+        let leaf_rects = app.tree.rects(tree_area);
+
+        // Keep every visible window's layout and scroll valid at its size.
+        for &(view_index, area) in &leaf_rects {
+            app.relayout_view(view_index, area.width as usize);
+            app.clamp_view_scroll(view_index, area.height.saturating_sub(1) as usize);
+        }
         let active = app.active;
+        let active_area = leaf_rects
+            .iter()
+            .find(|(view, _)| *view == active)
+            .map(|(_, area)| *area)
+            .unwrap_or(tree_area);
+        let active_content_h = active_area.height.saturating_sub(1) as usize;
+        let tab_names = app.tab_names();
         let search_query: Option<String> = {
             let view = app.active_view();
             if view.search.open && !view.search.query.is_empty() {
@@ -535,8 +675,8 @@ fn run_loop(
             }
         };
 
-        let view = app.active_view();
-        let buffer = app.active_buffer();
+        let views = &app.views;
+        let buffers = &app.buffers;
         terminal.draw(|frame| {
             let tab_area = Rect::new(0, 0, size.width, TAB_HEIGHT as u16);
             paint_tabs(
@@ -548,71 +688,76 @@ fn run_loop(
                 None,
             );
 
-            let body = Rect::new(0, TAB_HEIGHT as u16, size.width, body_height as u16);
             if app.outline_open {
                 let panel_area =
                     Rect::new(0, TAB_HEIGHT as u16, panel_w as u16, body_height as u16);
-                let doc_area = Rect::new(
-                    panel_w as u16,
-                    TAB_HEIGHT as u16,
-                    content_w as u16,
-                    body_height as u16,
-                );
+                let headings = &buffers[views[active].buffer].doc.headings;
                 paint_outline(
                     theme,
                     panel_area,
-                    &buffer.doc.headings,
+                    headings,
                     app.outline_selection,
                     "Outline",
                     frame.buffer_mut(),
                     None,
                 );
+            }
+
+            for &(view_index, area) in &leaf_rects {
+                let view = &views[view_index];
+                let buffer = &buffers[view.buffer];
+                let content_h = area.height.saturating_sub(1);
+                let content_area = Rect::new(area.x, area.y, area.width, content_h);
                 paint(
                     &view.layout,
                     theme,
-                    doc_area,
+                    content_area,
                     view.scroll,
                     view.x_scroll,
                     search_query.as_deref(),
                     frame.buffer_mut(),
                     None,
                 );
-            } else {
-                paint(
+                let status_area = Rect::new(area.x, area.y + content_h, area.width, 1);
+                paint_status(
+                    &buffer.path,
                     &view.layout,
-                    theme,
-                    body,
                     view.scroll,
                     view.x_scroll,
-                    search_query.as_deref(),
+                    view.wrap,
+                    view_index == active,
+                    theme,
+                    status_area,
                     frame.buffer_mut(),
-                    None,
                 );
             }
 
-            if view.search.open {
+            // Overlays cover the focused window.
+            let active_view = &views[active];
+            let active_buffer = &buffers[active_view.buffer];
+            if active_view.search.open {
                 let prompt_area = Rect::new(
-                    0,
-                    (TAB_HEIGHT + body_height).saturating_sub(1) as u16,
-                    size.width,
+                    active_area.x,
+                    active_area.y + active_content_h.saturating_sub(1) as u16,
+                    active_area.width,
                     1,
                 );
-                let shown = if view.search.matches.is_empty() {
-                    view.search.query.clone()
+                let shown = if active_view.search.matches.is_empty() {
+                    active_view.search.query.clone()
                 } else {
                     format!(
                         "{}  ({}/{})",
-                        view.search.query,
-                        view.search.cursor + 1,
-                        view.search.matches.len()
+                        active_view.search.query,
+                        active_view.search.cursor + 1,
+                        active_view.search.matches.len()
                     )
                 };
                 paint_prompt(theme, prompt_area, &shown, frame.buffer_mut(), None);
             } else if app.diag_open {
                 paint_diagnostics(
                     theme,
-                    body,
-                    &buffer.diagnostics,
+                    active_area,
+                    &active_buffer.diagnostics,
                     app.diag_selection,
                     frame.buffer_mut(),
                     None,
@@ -620,35 +765,28 @@ fn run_loop(
             } else if app.stats_open {
                 paint_stats(
                     theme,
-                    body,
+                    active_area,
                     &app.stats,
-                    &buffer.path.display().to_string(),
+                    &active_buffer.path.display().to_string(),
                     frame.buffer_mut(),
                     None,
                 );
             }
-
-            let status_area = Rect::new(
-                0,
-                (height.saturating_sub(STATUS_HEIGHT)) as u16,
-                size.width,
-                1,
-            );
-            paint_status(
-                &buffer.path,
-                &view.layout,
-                view.scroll,
-                view.x_scroll,
-                view.wrap,
-                theme,
-                status_area,
-                frame.buffer_mut(),
-            );
         })?;
 
         match event::read()? {
             Event::Key(key) => {
-                if dispatch(app, key.code, key.modifiers, body_height) {
+                let quit = if app.want_window_cmd {
+                    app.want_window_cmd = false;
+                    dispatch_window(app, key)
+                } else {
+                    let climbed = dispatch(app, key.code, key.modifiers, active_content_h);
+                    if app.want_window_cmd {
+                        continue; // wait for the window command key
+                    }
+                    climbed
+                };
+                if quit {
                     break;
                 }
             }
@@ -742,8 +880,10 @@ fn dispatch_outline(app: &mut App, key: KeyCode) -> bool {
 fn dispatch_document(app: &mut App, key: KeyCode, modifiers: KeyModifiers, height: usize) -> bool {
     if modifiers.contains(KeyModifiers::CONTROL) {
         if matches!(key, KeyCode::Char('w')) {
-            return app.close_active();
+            app.want_window_cmd = true;
         }
+        // A lone Ctrl-W waits for its command key; other Ctrl combos do nothing
+        // in reading mode.
         return false;
     }
     match key {
@@ -788,6 +928,55 @@ fn dispatch_document(app: &mut App, key: KeyCode, modifiers: KeyModifiers, heigh
         _ => {}
     }
     false
+}
+
+/// Handle the second key of a `Ctrl-W` window command. Returns `true` to quit.
+fn dispatch_window(app: &mut App, key: crossterm::event::KeyEvent) -> bool {
+    match key.code {
+        // A second Ctrl-W or a `w` moves to the next window.
+        KeyCode::Char('w') => {
+            app.focus_window(1);
+            false
+        }
+        KeyCode::Char('p') => {
+            app.focus_window(-1);
+            false
+        }
+        KeyCode::Char('s') => {
+            app.split_active(Direction::Stacked);
+            false
+        }
+        KeyCode::Char('v') => {
+            app.split_active(Direction::SideBySide);
+            false
+        }
+        KeyCode::Char('q') => app.close_active(),
+        KeyCode::Char('o') => {
+            app.close_other_windows();
+            false
+        }
+        KeyCode::Char('=') => {
+            app.equalize_windows();
+            false
+        }
+        KeyCode::Char('+') => {
+            app.resize_window(Axis::Height, Grow::Increase);
+            false
+        }
+        KeyCode::Char('-') => {
+            app.resize_window(Axis::Height, Grow::Decrease);
+            false
+        }
+        KeyCode::Char('>') => {
+            app.resize_window(Axis::Width, Grow::Increase);
+            false
+        }
+        KeyCode::Char('<') => {
+            app.resize_window(Axis::Width, Grow::Decrease);
+            false
+        }
+        _ => false,
+    }
 }
 
 #[cfg(test)]
@@ -876,6 +1065,81 @@ mod tests {
         assert!(app.tab_names()[0].contains("-a-"));
         let quit = app.close_active();
         assert!(quit, "closing the last view should ask the caller to quit");
+        let _ = std::fs::remove_file(a);
+        let _ = std::fs::remove_file(b);
+    }
+
+    #[test]
+    fn splitting_creates_two_windows_on_the_same_buffer() {
+        let a = temp_markdown("a", "# A\n");
+        let mut app = App::open(&a).expect("open a");
+        app.split_active(crate::window::Direction::Stacked);
+        assert_eq!(app.views.len(), 2);
+        assert_eq!(app.views[0].buffer, app.views[1].buffer);
+        let mut leaves = Vec::new();
+        app.tree.leaves(&mut leaves);
+        assert_eq!(leaves, vec![0, 1]);
+        assert_eq!(app.active, 0, "the focused window keeps the active view");
+        let _ = std::fs::remove_file(a);
+    }
+
+    #[test]
+    fn focus_cycles_through_visible_windows_only() {
+        let a = temp_markdown("a", "# A\n");
+        let mut app = App::open(&a).expect("open a");
+        app.split_active(crate::window::Direction::SideBySide);
+        app.focus_window(1);
+        assert_eq!(app.active, 1);
+        app.focus_window(1);
+        assert_eq!(app.active, 0, "wraps around");
+        app.focus_window(-1);
+        assert_eq!(app.active, 1);
+        let _ = std::fs::remove_file(a);
+    }
+
+    #[test]
+    fn closing_a_window_focuses_a_survivor() {
+        let a = temp_markdown("a", "# A\n");
+        let mut app = App::open(&a).expect("open a");
+        app.split_active(crate::window::Direction::Stacked);
+        app.focus_window(1);
+        assert_eq!(app.active, 1);
+        assert!(!app.close_active());
+        assert_eq!(app.views.len(), 1);
+        assert_eq!(app.active, 0);
+        // The tree collapsed back to a single leaf.
+        let mut leaves = Vec::new();
+        app.tree.leaves(&mut leaves);
+        assert_eq!(leaves, vec![0]);
+        let _ = std::fs::remove_file(a);
+    }
+
+    #[test]
+    fn closing_a_window_drops_the_buffer_only_when_unused() {
+        let a = temp_markdown("a", "# A\n");
+        let mut app = App::open(&a).expect("open a");
+        app.split_active(crate::window::Direction::Stacked);
+        // Both windows share one buffer: closing the second window keeps it.
+        app.focus_window(1);
+        assert!(!app.close_active());
+        assert_eq!(app.buffers.len(), 1);
+        let _ = std::fs::remove_file(a);
+    }
+
+    #[test]
+    fn other_windows_close_but_the_focused_view_survives() {
+        let a = temp_markdown("a", "# A\n");
+        let b = temp_markdown("b", "# B\n");
+        let mut app = App::open(&a).expect("open a");
+        app.open_path(&b, 80).expect("open b");
+        app.split_active(crate::window::Direction::Stacked);
+        // views: 0=a, 1=b, 2=b; focus view 1 (b).
+        app.select_view(1);
+        app.close_other_windows();
+        assert_eq!(app.views.len(), 1);
+        assert_eq!(app.buffers.len(), 1, "unreferenced file a is dropped");
+        assert!(app.tab_names()[0].contains("-b-"));
+        assert_eq!(app.active, 0);
         let _ = std::fs::remove_file(a);
         let _ = std::fs::remove_file(b);
     }

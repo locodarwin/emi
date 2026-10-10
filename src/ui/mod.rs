@@ -277,6 +277,7 @@ pub fn paint_status(
     scroll: usize,
     x_scroll: usize,
     wrap: bool,
+    focused: bool,
     theme: &Theme,
     area: Rect,
     buf: &mut Buffer,
@@ -284,7 +285,11 @@ pub fn paint_status(
     if area.width == 0 {
         return;
     }
-    let style = theme.style(Role::StatusLine);
+    let style = if focused {
+        theme.style(Role::StatusLine)
+    } else {
+        Style::default().fg(Color::DarkGray)
+    };
     let name = path
         .file_name()
         .and_then(|name| name.to_str())

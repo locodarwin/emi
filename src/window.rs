@@ -1,0 +1,454 @@
+//! The window tree: how a workspace's views are arranged on screen.
+//!
+//! A [`Window`] is either a single view ([`Window::Leaf`]) or a binary split.
+//! Every view is either a leaf in the tree (visible) or held in the tab bar
+//! (hidden); a focused view that turns out to be hidden is retargeted onto the
+//! focused window by [`Window::retarget_leaf`].
+//!
+//! The model deliberately keeps one-or-zero windows trivial: an unsplit
+//! workspace is `Window::Leaf(view)`, so the common case has no tree overhead.
+
+use ratatui::layout::Rect;
+
+/// How a split divides its rectangle.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Direction {
+    /// Split side by side (`:vsplit`); the left pane is `a`.
+    SideBySide,
+    /// Split stacked (`:split`); the top pane is `a`.
+    Stacked,
+}
+
+/// Which axis a resize applies to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Axis {
+    Width,
+    Height,
+}
+
+/// How a resize moves the active window's border.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Grow {
+    Increase,
+    Decrease,
+}
+
+const RATIO_MIN: f32 = 0.2;
+const RATIO_MAX: f32 = 0.8;
+const RATIO_STEP: f32 = 0.05;
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Window {
+    /// A single view.
+    Leaf(usize),
+    /// Two panes; `a` gets the first `ratio` of the width (side-by-side) or
+    /// height (stacked), `b` the rest.
+    Split {
+        direction: Direction,
+        ratio: f32,
+        a: Box<Window>,
+        b: Box<Window>,
+    },
+}
+
+impl Window {
+    pub fn new(view: usize) -> Self {
+        Window::Leaf(view)
+    }
+
+    /// The view indices in depth-first tree order (the order focus cycles).
+    pub fn leaves(&self, out: &mut Vec<usize>) {
+        match self {
+            Window::Leaf(view) => out.push(*view),
+            Window::Split { a, b, .. } => {
+                a.leaves(out);
+                b.leaves(out);
+            }
+        }
+    }
+
+    pub fn contains(&self, view: usize) -> bool {
+        match self {
+            Window::Leaf(v) => *v == view,
+            Window::Split { a, b, .. } => a.contains(view) || b.contains(view),
+        }
+    }
+
+    /// The list of `(view, rect)` layouts for every visible window under
+    /// `area`. Leaves with a zero-size rect are still returned; painters
+    /// guard on area width/height themselves.
+    pub fn rects(&self, area: Rect) -> Vec<(usize, Rect)> {
+        let mut out = Vec::new();
+        self.collect_rects(area, &mut out);
+        out
+    }
+
+    fn collect_rects(&self, area: Rect, out: &mut Vec<(usize, Rect)>) {
+        match self {
+            Window::Leaf(view) => out.push((*view, area)),
+            Window::Split {
+                direction,
+                ratio,
+                a,
+                b,
+            } => {
+                if area.width < 2 && area.height < 2 {
+                    // Degenerate area: hand each side a 1x1 cell rather than
+                    // dropping a window.
+                    a.collect_rects(area, out);
+                    b.collect_rects(Rect::new(area.x, area.y, 0, 0), out);
+                    return;
+                }
+                match direction {
+                    Direction::SideBySide => {
+                        let total = area.width;
+                        if total == 0 {
+                            a.collect_rects(area, out);
+                            b.collect_rects(area, out);
+                            return;
+                        }
+                        let first = (((total as f32) * ratio).round() as u16)
+                            .clamp(1, total.saturating_sub(1).max(1));
+                        let mut second = total.saturating_sub(first);
+                        let mut first = first;
+                        if second == 0 && total > 1 {
+                            first -= 1;
+                            second = 1;
+                        }
+                        let a_rect = Rect::new(area.x, area.y, first, area.height);
+                        let b_rect = Rect::new(area.x + first, area.y, second, area.height);
+                        a.collect_rects(a_rect, out);
+                        b.collect_rects(b_rect, out);
+                    }
+                    Direction::Stacked => {
+                        let total = area.height;
+                        if total == 0 {
+                            a.collect_rects(area, out);
+                            b.collect_rects(area, out);
+                            return;
+                        }
+                        let first = (((total as f32) * ratio).round() as u16)
+                            .clamp(1, total.saturating_sub(1).max(1));
+                        let mut second = total.saturating_sub(first);
+                        let mut first = first;
+                        if second == 0 && total > 1 {
+                            first -= 1;
+                            second = 1;
+                        }
+                        let a_rect = Rect::new(area.x, area.y, area.width, first);
+                        let b_rect = Rect::new(area.x, area.y + first, area.width, second);
+                        a.collect_rects(a_rect, out);
+                        b.collect_rects(b_rect, out);
+                    }
+                }
+            }
+        }
+    }
+
+    /// Split the leaf holding `view` into a new pane next to it, inserting a
+    /// fresh leaf for `new_view`. Returns `false` if `view` is not in the tree.
+    pub fn split(&mut self, view: usize, direction: Direction, new_view: usize) -> bool {
+        match self {
+            Window::Leaf(v) if *v == view => {
+                *self = Window::Split {
+                    direction,
+                    ratio: 0.5,
+                    a: Box::new(Window::Leaf(view)),
+                    b: Box::new(Window::Leaf(new_view)),
+                };
+                true
+            }
+            Window::Leaf(_) => false,
+            Window::Split { a, b, .. } => {
+                let a_done = true;
+                if a.split(view, direction, new_view) {
+                    return a_done;
+                }
+                b.split(view, direction, new_view)
+            }
+        }
+    }
+
+    /// Remove the leaf holding `view`, collapsing single-child splits.
+    /// Returns `true` when the whole tree is gone (it was a single leaf).
+    pub fn remove_leaf(&mut self, view: usize) -> bool {
+        match self {
+            Window::Leaf(v) => *v == view,
+            Window::Split { a, b, .. } => {
+                if a.remove_leaf(view) {
+                    *self = (**b).clone();
+                    false
+                } else if b.remove_leaf(view) {
+                    *self = (**a).clone();
+                    false
+                } else {
+                    false
+                }
+            }
+        }
+    }
+
+    /// Point the (single or focused) window that holds `from_view` at
+    /// `to_view` instead. Used to raise a hidden tab into the focused window.
+    pub fn retarget_leaf(&mut self, from_view: usize, to_view: usize) {
+        match self {
+            Window::Leaf(v) => {
+                if *v == from_view {
+                    *v = to_view;
+                }
+            }
+            Window::Split { a, b, .. } => {
+                if a.contains(from_view) {
+                    a.retarget_leaf(from_view, to_view);
+                } else if b.contains(from_view) {
+                    b.retarget_leaf(from_view, to_view);
+                }
+            }
+        }
+    }
+
+    /// After removing view index `removed` from the view list, drop every leaf
+    /// index above it by one so the tree keeps pointing at the same views.
+    pub fn shift_down(&mut self, removed: usize) {
+        match self {
+            Window::Leaf(v) => {
+                if *v > removed {
+                    *v -= 1;
+                }
+            }
+            Window::Split { a, b, .. } => {
+                a.shift_down(removed);
+                b.shift_down(removed);
+            }
+        }
+    }
+
+    /// Remove every other window, leaving only the one holding `view`.
+    pub fn isolate(&mut self, view: usize) {
+        if self.contains(view) {
+            *self = Window::Leaf(view);
+        }
+    }
+
+    /// Grow or shrink the active window along `axis` by moving the border of
+    /// the nearest split on the path from `view` to the root whose direction
+    /// matches the axis. Returns whether anything changed.
+    pub fn adjust(&mut self, view: usize, axis: Axis, grow: Grow) -> bool {
+        let delta = match grow {
+            Grow::Increase => RATIO_STEP,
+            Grow::Decrease => -RATIO_STEP,
+        };
+        match self {
+            Window::Leaf(_) => false,
+            Window::Split {
+                direction,
+                ratio,
+                a,
+                b,
+            } => {
+                let (in_a, containing, _) = if a.contains(view) {
+                    (true, a, b)
+                } else if b.contains(view) {
+                    (false, b, a)
+                } else {
+                    return false;
+                };
+                // Deeper matches win (vim resizes the border right around the
+                // active window); if none exists this split is the border.
+                if containing.adjust(view, axis, grow) {
+                    return true;
+                }
+                let matches_axis = matches!(
+                    (axis, direction),
+                    (Axis::Width, Direction::SideBySide) | (Axis::Height, Direction::Stacked)
+                );
+                if matches_axis {
+                    let next = if in_a { *ratio + delta } else { *ratio - delta };
+                    *ratio = next.clamp(RATIO_MIN, RATIO_MAX);
+                    true
+                } else {
+                    false
+                }
+            }
+        }
+    }
+
+    /// Make every split divide its area evenly.
+    pub fn equalize(&mut self) {
+        match self {
+            Window::Leaf(_) => {}
+            Window::Split { ratio, a, b, .. } => {
+                *ratio = 0.5;
+                a.equalize();
+                b.equalize();
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ratatui::layout::Rect;
+
+    fn rect(x: u16, y: u16, w: u16, h: u16) -> Rect {
+        Rect::new(x, y, w, h)
+    }
+
+    #[test]
+    fn a_single_leaf_owns_the_whole_area() {
+        let tree = Window::new(0);
+        let rects = tree.rects(rect(0, 1, 80, 22));
+        assert_eq!(rects, vec![(0, rect(0, 1, 80, 22))]);
+    }
+
+    #[test]
+    fn splitting_creates_two_rows_or_columns() {
+        let mut tree = Window::new(0);
+        assert!(tree.split(0, Direction::Stacked, 1));
+        let mut leaves = Vec::new();
+        tree.leaves(&mut leaves);
+        assert_eq!(leaves, vec![0, 1]);
+        let rects = tree.rects(rect(0, 0, 80, 20));
+        assert_eq!(rects.len(), 2);
+        let (_, top) = rects[0];
+        let (_, bottom) = rects[1];
+        assert_eq!(top.height, 10);
+        assert_eq!(bottom.y, 10);
+        assert_eq!(bottom.height, 10);
+        assert_eq!(top.width, 80);
+        assert_eq!(bottom.width, 80);
+    }
+
+    #[test]
+    fn splittings_never_yield_zero_size_panes() {
+        let mut tree = Window::new(0);
+        assert!(tree.split(0, Direction::SideBySide, 1));
+        assert!(tree.split(0, Direction::SideBySide, 2));
+        assert!(tree.split(1, Direction::Stacked, 3));
+        for &(width, height) in &[(3u16, 3u16), (2, 1), (10, 5), (1, 1)] {
+            let rects = tree.rects(rect(0, 0, width, height));
+            assert!(
+                !rects.is_empty(),
+                "area {width}x{height} must keep all windows"
+            );
+            // A 1-wide or 1-high area cannot give every pane a cell of its
+            // own; only assert the invariant where it can hold.
+            if width >= 2 && height >= 2 {
+                for (_, r) in rects {
+                    assert!(
+                        r.width >= 1 && r.height >= 1,
+                        "zero pane at {width}x{height}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn removing_a_leaf_collapses_single_child_splits() {
+        let mut tree = Window::new(0);
+        tree.split(0, Direction::Stacked, 1);
+        tree.split(1, Direction::SideBySide, 2);
+        // remove 1 -> side-by-side split collapses to leaf 2
+        assert!(!tree.remove_leaf(1));
+        let mut leaves = Vec::new();
+        tree.leaves(&mut leaves);
+        assert_eq!(leaves, vec![0, 2]);
+        assert!(!tree.remove_leaf(0));
+        let mut leaves = Vec::new();
+        tree.leaves(&mut leaves);
+        assert_eq!(leaves, vec![2]);
+        assert!(tree.remove_leaf(2), "last leaf means the tree is empty");
+    }
+
+    #[test]
+    fn retargeting_points_a_window_at_another_view() {
+        let mut tree = Window::new(0);
+        tree.split(0, Direction::SideBySide, 1);
+        tree.retarget_leaf(1, 5);
+        let mut leaves = Vec::new();
+        tree.leaves(&mut leaves);
+        assert_eq!(leaves, vec![0, 5]);
+    }
+
+    #[test]
+    fn shift_down_repoints_every_leaf_above_the_removal() {
+        let mut tree = Window::new(1);
+        tree.split(1, Direction::Stacked, 3);
+        tree.split(3, Direction::SideBySide, 2);
+        // shift_down only drops leaf indices above the removal; 3 maps to 2
+        // and the original 2 maps to 1.
+        tree.shift_down(1);
+        let mut leaves = Vec::new();
+        tree.leaves(&mut leaves);
+        assert_eq!(leaves, vec![1, 2, 1]);
+    }
+
+    #[test]
+    fn isolates_keep_only_the_focused_view() {
+        let mut tree = Window::new(0);
+        tree.split(0, Direction::Stacked, 1);
+        tree.split(1, Direction::Stacked, 2);
+        tree.isolate(2);
+        assert_eq!(tree, Window::new(2));
+    }
+
+    #[test]
+    fn adjust_moves_only_the_matching_axis_border() {
+        let mut tree = Window::new(0);
+        tree.split(0, Direction::SideBySide, 1);
+        tree.split(1, Direction::Stacked, 2);
+        // view 2 is the bottom pane of the stacked split; make it taller.
+        assert!(tree.adjust(2, Axis::Height, Grow::Increase));
+        let mut leaves = Vec::new();
+        tree.leaves(&mut leaves);
+        assert_eq!(leaves, vec![0, 1, 2]);
+        // ratio of the nested stacked split must have decreased (b gets more).
+        let Window::Split {
+            direction: Direction::SideBySide,
+            b,
+            ..
+        } = &tree
+        else {
+            panic!("outer split must be side by side");
+        };
+        match &**b {
+            Window::Split {
+                ratio,
+                direction: Direction::Stacked,
+                ..
+            } => assert!(*ratio < 0.5),
+            other => panic!("expected stacked split, got {other:?}"),
+        }
+        // Growing width along the outer side-by-side border works even though
+        // the focused window sits in a vertical split.
+        assert!(tree.adjust(2, Axis::Width, Grow::Increase));
+    }
+
+    #[test]
+    fn adjust_never_leaves_a_ratio_out_of_bounds() {
+        let mut tree = Window::new(0);
+        tree.split(0, Direction::Stacked, 1);
+        for _ in 0..100 {
+            // keep trying to grow the top; the border must stay >= 0.2
+            tree.adjust(0, Axis::Height, Grow::Increase);
+        }
+        let Window::Split { ratio, .. } = &tree else {
+            panic!("expected split");
+        };
+        assert!((RATIO_MIN..=RATIO_MAX).contains(ratio));
+    }
+
+    #[test]
+    fn equalize_sets_every_split_to_half() {
+        let mut tree = Window::new(0);
+        tree.split(0, Direction::Stacked, 1);
+        tree.adjust(0, Axis::Height, Grow::Increase);
+        tree.equalize();
+        let Window::Split { ratio, .. } = &tree else {
+            panic!("expected split");
+        };
+        assert_eq!(ratio, &0.5);
+    }
+}

@@ -16,7 +16,9 @@ use emi::core::layout::Layout;
 use emi::core::md::render;
 use emi::core::model::Role;
 use emi::core::stats;
-use emi::ui::{Theme, paint, paint_diagnostics, paint_outline, paint_stats, paint_tabs};
+use emi::ui::{
+    Theme, paint, paint_diagnostics, paint_outline, paint_stats, paint_status, paint_tabs,
+};
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
 use ratatui::buffer::Buffer;
@@ -399,4 +401,66 @@ fn golden_tab_bar() {
         });
         emit("tabbar.multi", w, h, 0, &screen, &attr);
     }
+}
+
+#[test]
+fn golden_split_windows() {
+    let theme = Theme;
+    let headings_doc = render(&read_fixture("headings"));
+    let gfm_doc = render(&read_fixture("gfm"));
+    let top_layout = Layout::build(&headings_doc, 80, true, false);
+    let bottom_layout = Layout::build(&gfm_doc, 80, true, false);
+
+    let top_path = Path::new("headings.md");
+    let bottom_path = Path::new("gfm.md");
+
+    let (screen, attr) = capture_with(80, 24, |buf, roles| {
+        // A stacked split of the body: each window keeps its bottom row for a
+        // status line; only the focused one is bright.
+        let top_content = Rect::new(0, 0, 80, 11);
+        let bottom_content = Rect::new(0, 12, 80, 11);
+        paint(
+            &top_layout,
+            &theme,
+            top_content,
+            0,
+            0,
+            None,
+            buf,
+            Some(roles),
+        );
+        paint_status(
+            top_path,
+            &top_layout,
+            0,
+            0,
+            true,
+            false,
+            &theme,
+            Rect::new(0, 11, 80, 1),
+            buf,
+        );
+        paint(
+            &bottom_layout,
+            &theme,
+            bottom_content,
+            0,
+            0,
+            None,
+            buf,
+            Some(roles),
+        );
+        paint_status(
+            bottom_path,
+            &bottom_layout,
+            0,
+            0,
+            true,
+            true,
+            &theme,
+            Rect::new(0, 23, 80, 1),
+            buf,
+        );
+    });
+    emit("split.stacked", 80, 24, 0, &screen, &attr);
 }
