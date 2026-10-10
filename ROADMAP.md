@@ -1,7 +1,7 @@
 # emi - roadmap and plan
 
-Milestones completed: **0** (repository and skeleton). Next: Milestone 1 - read
-a file: parse, render, scroll.
+Milestones completed: **1** (repository skeleton; read a file: parse, render,
+scroll). Next: Milestone 2 - reading conveniences.
 
 This file is self-contained: the whole plan lives here so a repo agent needs no
 vault access. The decision session that produced it is logged in the River
@@ -53,7 +53,7 @@ view (out of scope).
 Planned shape, mirrors what Molly proved out.
 
 - **Core vs UI split.** `core` holds the document model, parsing, heading index, search, link resolution, diagnostics, and edit history as pure code with no terminal dependency, unit-testable headless. `ui` is a thin ratatui layer that renders core state and dispatches input. This is what makes golden-screen and pty-style tests possible.
-- **Parser.** comrak is the lead candidate: GFM plus footnotes, tables, task lists and strikethrough out of the box. pulldown-cmark with extension crates is the fallback. Final choice is an open item.
+- **Parser.** comrak (0.56, `default-features = false`): GFM plus footnotes, tables, task lists, strikethrough, alerts/callouts, wiki links and math out of the box, and source positions on every node. Chosen over pulldown-cmark during Milestone 1 because it hands us a tree with offsets instead of an event stream to rebuild.
 - **Semantic roles, not colors.** The renderer resolves roles (heading level, emphasis, code, link, blockquote, callout, table, metadata) through a theme to 16/256/truecolor based on terminal detection.
 - **Buffer, view, session.** A buffer is a file, a view is a pane onto one, a session is open files plus layout plus cursor positions. Tabs and splits live on the same window tree, one view per leaf, status line per window, tab bar per screen.
 - **Editing.** Raw source editing over the same buffer the renderer reads, with two keymaps, per-buffer undo, and an explicit save model.
@@ -107,14 +107,19 @@ build; committed to main.
 3. Stub unit test and `--version` flag. **DONE**
 4. Commit the tree. **DONE**
 
-### Milestone 1 - Read a file: parse, render, scroll (the Ekphos-like default)
+### Milestone 1 - Read a file: parse, render, scroll (DONE, 2026-10-09)
 
-1. `core/md`: wrap comrak to parse a markdown string into a document model (blocks with source offsets and a per-line map back to the file).
-2. Build the heading index during parse; store level and source line per heading now, because the outline needs it before the UI does.
-3. `ui/render`: map blocks to styled buffer cells through semantic roles; add the golden-screen harness on ratatui's `TestBackend`.
-4. Minimal app shell: one view, a status line, quit key, scroll keys (j/k, arrows, PgUp/PgDn, Home/End).
-5. Golden fixtures and tests for the baseline block set: headings, paragraphs and emphasis, ordered and unordered lists, fenced and indented code, blockquotes, horizontal rules, inline code, at three terminal sizes plus a narrow one.
-6. **Done when:** `emi file.md` renders and scrolls; golden screens and unit tests green.
+`emi file.md` opens the file in a full-screen reader: a status line at the
+bottom, semantic-role rendering of the baseline block set, and scroll keys
+(j/k, arrows, PgUp/PgDn, Home/End, q). comrak was chosen as the parser (see
+Open items) and pinned dependencies.
+
+1. **DONE** `core/md`: parse with comrak into a document model - `rows` of role-tagged spans with a source-line map back to the file, plus the heading index.
+2. **DONE** Heading index built during parse; each entry keeps level, text, source line, and display row index.
+3. **DONE** `ui/render`: roles map to styles through a default theme; golden-screen harness on ratatui's `TestBackend` (26 snapshots under `tests/golden`).
+4. **DONE** Minimal app shell: one view, status line, quit, j/k/arrows/PgUp/PgDn/Home/End, resize handling.
+5. **DONE** Golden fixtures and tests for the baseline block set at three sizes plus a narrow one (80x30, 60x20, 40x12, 24x10); scrolled-viewport snapshots for code and headings.
+6. **Done when:** met - verified live at 80x24 with a pty: renders, scrolls, status line live, quits on `q`; unit and golden tests green.
 
 ### Milestone 2 - Reading conveniences
 
@@ -181,7 +186,7 @@ build; committed to main.
 
 ## Open items
 
-- Parser: comrak vs pulldown-cmark, final choice.
+- Parser: **comrak, settled during Milestone 1.** comrak 0.56.0 with `default-features = false` (the default features drag in a CLI, syntect-onig — a C regex build — and bon; none needed). Its AST has source positions on every node plus alerts/callouts, wiki links and math nodes that later milestones use. ratatui pinned to the 0.29 series for its stable, classic API; the 0.30 rewrite (no_std core, Termina) is a future upgrade item.
 - Config format (TOML proposed), session file location, PDF export backend, and the v1 syntax-highlighting language set need human confirmation at the milestone that uses them.
 - Risk callout, flagged not buried: tabs and splits plus two keymaps is an ambitious first build; if the pair proves heavy, splits can follow tabs in a later milestone without changing the rest.
 - No remote yet; "push when green" applies the day a remote exists.
