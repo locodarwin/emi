@@ -1,9 +1,11 @@
 # emi - roadmap and plan
 
 Milestones completed: **1** (repository skeleton; read a file: parse, render,
-scroll) and **2** (reading conveniences: soft wrap, tables, outline, in-file
-search, frontmatter, stats, early diagnostics, GFM remainder). Next: Milestone 3
-- files, navigation, links, cross-file search.
+scroll), **2** (reading conveniences: soft wrap, tables, outline, in-file
+search, frontmatter, stats, early diagnostics, GFM remainder) and **3** (files
+and navigation: tabs, splits, file browser, fuzzy picker, link resolution,
+external-URL copy, cross-file search, replace all, broken-link diagnostics).
+Next: Milestone 4 - writing.
 
 This file is self-contained: the whole plan lives here so a repo agent needs no
 vault access. The decision session that produced it is logged in the River
@@ -144,15 +146,33 @@ GFM remainder and frontmatter.
 
 ### Milestone 3 - Files, navigation, links, cross-file search
 
-1. Buffer list and tab bar; open, switch and close multiple files.
-2. Splits: window tree with one view per leaf, resize, focus moves with the view; status line per window, tab bar per screen.
-3. File browser: directory tree of the starting directory filtered to markdown, plus the fuzzy file picker.
-4. Link resolution: relative `.md` paths and `[[wikilinks]]` resolve against the tree; follow in the same view or a new tab/split; missing targets offer to create the file.
-5. External URLs: a copy-to-clipboard command; nothing ever launches a browser.
-6. Cross-file search: scan the tree, list hits by file and line, Enter opens at the match.
-7. Find and replace all across session files, with a preview and confirmation per occurrence.
-8. Diagnostics gain broken-link checking now that the tree exists.
+1. **DONE** Buffer list and tab bar; open, switch and close multiple files.
+2. **DONE** Splits: window tree with one view per leaf, resize, focus moves with the view; status line per window, tab bar per screen.
+3. **DONE** File browser: directory tree of the starting directory filtered to markdown, plus the fuzzy file picker.
+4. **DONE** Link resolution: relative `.md` paths and `[[wikilinks]]` resolve against the tree; follow in the same view or a new tab/split; missing targets offer to create the file.
+5. **DONE** External URLs: a copy-to-clipboard command; nothing ever launches a browser.
+6. **DONE** Cross-file search: scan the tree, list hits by file and line, Enter opens at the match.
+7. **DONE** Find and replace all across session files, with a preview and confirmation per occurrence.
+8. **DONE** Diagnostics gain broken-link checking now that the tree exists.
 9. **Done when:** multi-file navigation, link following and cross-file search all work and are golden- and unit-tested.
+
+Keys added in Milestone 3:
+
+| Key | Action |
+| --- | --- |
+| `Tab` / `Shift-Tab` / `1`-`9` | next / previous / select view |
+| `x` | close the focused view |
+| `Ctrl-W` `s` / `v` / `w` / `p` / `q` / `o` / `=` / `+` `-` / `>` `<` | split stacked / side-by-side, focus next / previous / close / keep-only / equalize, resize height / width |
+| `Ctrl-B` / `Ctrl-P` | file browser / fuzzy file picker |
+| `L` | link list; `Enter` follow in place, `v`/`s` follow into a split, `y` copy the target, `Esc` close |
+| `Ctrl-F` | cross-file search; type to filter, arrows move, `Enter` opens at the line |
+| `R` | find and replace all across open files; `Tab` cycles find/replace/list, `Space` ticks, `a` toggles all, `Enter` confirms |
+| `D` | diagnostics, now including broken internal links |
+
+The tree root is the directory of the first file opened; a config key can
+override it later. Replace is literal and case-sensitive, only ever touches
+files already open in the session, and writes only after an explicit
+confirmation that names the occurrence and file count.
 
 ### Milestone 4 - Writing
 
