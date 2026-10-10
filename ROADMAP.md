@@ -1,7 +1,9 @@
 # emi - roadmap and plan
 
 Milestones completed: **1** (repository skeleton; read a file: parse, render,
-scroll). Next: Milestone 2 - reading conveniences.
+scroll) and **2** (reading conveniences: soft wrap, tables, outline, in-file
+search, frontmatter, stats, early diagnostics, GFM remainder). Next: Milestone 3
+- files, navigation, links, cross-file search.
 
 This file is self-contained: the whole plan lives here so a repo agent needs no
 vault access. The decision session that produced it is logged in the River
@@ -53,6 +55,7 @@ view (out of scope).
 Planned shape, mirrors what Molly proved out.
 
 - **Core vs UI split.** `core` holds the document model, parsing, heading index, search, link resolution, diagnostics, and edit history as pure code with no terminal dependency, unit-testable headless. `ui` is a thin ratatui layer that renders core state and dispatches input. This is what makes golden-screen and pty-style tests possible.
+- **Layout is its own layer (added Milestone 2).** `core/layout` turns the parsed rows into per-width display rows: it applies word-boundary soft wrap, marks rows that must not wrap (code, tables, rules, frontmatter) so `ui` pans them horizontally, and keeps a map from each display row back to its source line for the status line and diagnostics. `ui` and `app` talk to the layout, not to the raw document rows.
 - **Parser.** comrak (0.56, `default-features = false`): GFM plus footnotes, tables, task lists, strikethrough, alerts/callouts, wiki links and math out of the box, and source positions on every node. Chosen over pulldown-cmark during Milestone 1 because it hands us a tree with offsets instead of an event stream to rebuild.
 - **Semantic roles, not colors.** The renderer resolves roles (heading level, emphasis, code, link, blockquote, callout, table, metadata) through a theme to 16/256/truecolor based on terminal detection.
 - **Buffer, view, session.** A buffer is a file, a view is a pane onto one, a session is open files plus layout plus cursor positions. Tabs and splits live on the same window tree, one view per leaf, status line per window, tab bar per screen.
@@ -77,8 +80,8 @@ exists yet. Recorded for the first builders, from Ekphos and Molly experience.
 
 - Escape/Alt disambiguation in raw key input is a whole problem by itself; read modifiers before dispatch.
 - Restore the terminal (raw mode, mouse reporting, alternate screen) on exit and on signals, not just on the clean path.
+- Soft wrap interacts with search and diagnostics, whose line numbers should refer to stored bytes rather than display rows. Addressed in Milestone 2: search matches are computed per layout row and kept as char offsets within that row, and diagnostics scan the source text directly, so both report source lines.
 - Column math is not byte math: wide characters and combining marks break naive widths.
-- Soft wrap interacts with search and diagnostics, whose line numbers should refer to stored bytes rather than display rows.
 - SGR 1006 mouse hit-testing and bracketed paste in edit mode are separate from normal key handling; a keystroke can be a paste.
 - Checkbox auto-write has to interact correctly with the explicit-save undo model, or an auto-written toggle becomes an undo surprise.
 
@@ -121,17 +124,23 @@ Open items) and pinned dependencies.
 5. **DONE** Golden fixtures and tests for the baseline block set at three sizes plus a narrow one (80x30, 60x20, 40x12, 24x10); scrolled-viewport snapshots for code and headings.
 6. **Done when:** met - verified live at 80x24 with a pty: renders, scrolls, status line live, quits on `q`; unit and golden tests green.
 
-### Milestone 2 - Reading conveniences
+### Milestone 2 - Reading conveniences (DONE, 2026-10-10)
 
-1. Soft wrap: word-boundary wrapper on the display model, per-view toggle; code and tables excluded and horizontally scrollable instead.
-2. Tables: aligned pipe-table rendering with column widths and horizontal scroll (depends on the wrap model).
-3. Outline: outline view listing the heading index; selecting jumps the view; `]]` / `[[` keys step between headings.
-4. In-file search: incremental prompt with live highlight of every match and Enter to cycle; matches on stored bytes.
-5. Frontmatter: parse the leading YAML block and render it as a collapsible metadata block.
-6. Reading stats: word and character counts and reading time via a command.
-7. Early diagnostics: unclosed code fences, invalid tables, and any parser errors, surfaced in a jumpable problem list. Broken-link checking needs the file tree, so it lands in Milestone 3.
-8. GFM remainder (strikethrough and whatever comrak gives for free) covered by fixtures.
-9. **Done when:** every task has green tests and golden screens; emi is comfortably readable for a long document.
+`core/layout` owns the per-width display model (word-boundary soft wrap plus a
+logical-row map back to source lines); `ui` paints a `Layout` rather than raw
+document rows, and `app` rebuilds it on resize or toggle. Rendering gained the
+GFM remainder and frontmatter.
+
+1. **DONE** Soft wrap: word-boundary wrapper on the display model, per-view toggle (`z`); code, tables, rules and frontmatter are marked `fixed`, never wrapped, and pan horizontally (`h`/`l`). Wrap default on.
+2. **DONE** Tables: aligned pipe tables (per-column alignment, header divider) with column widths, marked fixed and horizontally scrollable.
+3. **DONE** Outline: `o` opens a heading-index panel, Enter jumps to the heading and closes, `o`/Esc close; `[` / `]` step between headings (the plan's `]]` / `[[` was simplified to single keys when implemented).
+4. **DONE** In-file search: `/` opens an incremental prompt, every match is highlighted live, Enter cycles, Esc closes; matches are computed over the layout row text (stored char offsets) and mapped through the layout.
+5. **DONE** Frontmatter: comrak's `front_matter_delimiter = "---"` renders the leading YAML as a distinct metadata block; `f` collapses it to a one-line summary.
+6. **DONE** Reading stats: `S` shows a word/character/line count and estimated reading time (200 wpm).
+7. **DONE** Early diagnostics: `D` opens a jumpable problem list for unclosed code fences and table cell-count mismatches. comrak has no error channel, so these are heuristic and all `Severity::Warning`; parser-error and broken-link checking need the tree and stay in Milestone 3.
+8. **DONE** GFM remainder: strikethrough, task lists (`- [ ]`/`- [x]` render as boxes, non-interactive until Milestone 4) and autolinks, with fixtures.
+9. **Done when:** met - every task has green unit and golden tests; emi reads a long document comfortably. Global gate green (46 unit + 8 golden tests).
+   - Documented caveat: a document whose first line is exactly `---` is parsed as frontmatter, so the thematic-break fixture uses `***`; a mid-file `---` still renders as a rule.
 
 ### Milestone 3 - Files, navigation, links, cross-file search
 

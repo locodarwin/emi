@@ -2,7 +2,7 @@ SIZE=24x10
 SCREEN:
 A line with inline code,
                         
-~~strikethrough~~ text s
+strikethrough text now r
                         
 An image: [image: cute c
                         
@@ -13,7 +13,7 @@ An image: [image: cute c
 ATTRS:
 ............ccccccccccc.
 ........................
-........................
+xxxxxxxxxxxxx...........
 ........................
 ..........iiiiiiiiiiiiii
 ........................

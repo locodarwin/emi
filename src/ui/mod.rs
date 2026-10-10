@@ -1,8 +1,9 @@
 //! The terminal-facing half: resolve semantic roles to concrete styles and
-//! paint rendered rows into a ratatui buffer.
+//! paint laid-out rows, the outline panel, search prompt, and overlays into a
+//! ratatui buffer.
 //!
-//! Nothing here parses markdown. It takes a [`RenderedDoc`] produced by
-//! [`crate::core::md`] plus a viewport offset and draws it.
+//! Nothing here parses markdown. It takes a [`Layout`] produced by the core
+//! layer plus viewport offsets and draws it.
 
 use std::path::Path;
 
@@ -10,7 +11,10 @@ use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier, Style};
 
-use crate::core::model::{RenderedDoc, Role};
+use crate::core::diag::Diagnostic;
+use crate::core::layout::Layout;
+use crate::core::model::{HeadingEntry, Role};
+use crate::core::stats::ReadingStats;
 
 /// Resolves a semantic [`Role`] to a terminal style. The default theme is the
 /// built-in look; milestone 5 adds user themes and a config file.
@@ -39,6 +43,25 @@ impl Theme {
                 .add_modifier(Modifier::UNDERLINED),
             Role::ImagePlaceholder => Style::default().fg(Color::LightMagenta),
             Role::ThematicBreak => Style::default().fg(Color::DarkGray),
+            Role::Strikethrough => Style::default()
+                .fg(Color::DarkGray)
+                .add_modifier(Modifier::CROSSED_OUT),
+            Role::TaskList => Style::default().fg(Color::LightCyan),
+            Role::Frontmatter => Style::default()
+                .fg(Color::DarkGray)
+                .add_modifier(Modifier::ITALIC),
+            Role::Table => Style::default().fg(Color::DarkGray),
+            Role::TableHeader => Style::default()
+                .fg(Color::LightCyan)
+                .add_modifier(Modifier::BOLD),
+            Role::Match => Style::default().bg(Color::Yellow).fg(Color::Black),
+            Role::Prompt => Style::default().bg(Color::Blue).fg(Color::White),
+            Role::OutlineItem => Style::default().fg(Color::LightBlue),
+            Role::OutlineActive => Style::default()
+                .bg(Color::Blue)
+                .fg(Color::White)
+                .add_modifier(Modifier::BOLD),
+            Role::Diagnostic => Style::default().fg(Color::LightRed),
             Role::StatusLine => Style::default()
                 .fg(Color::White)
                 .bg(Color::Blue)
@@ -47,17 +70,22 @@ impl Theme {
     }
 }
 
-/// Paint the visible slice of `doc` into `buf` within `area`.
+/// Paint the visible slice of `layout` into `buf` within `area`.
 ///
-/// `scroll` is the number of display rows to skip from the top. When `roles`
-/// is provided, every cell it covers is tagged with its semantic role — this
-/// is used by the golden-screen tests to lock styles without serializing
-/// colors.
+/// `scroll` is the number of display rows to skip from the top; `x_scroll` is
+/// the horizontal pan applied to fixed rows (code, tables, rules). When
+/// `query` is non-empty every occurrence in a drawn row is highlighted.
+/// When `roles` is provided, every cell it covers is tagged with its semantic
+/// role — this is used by the golden-screen tests to lock styles without
+/// serializing colors.
+#[allow(clippy::too_many_arguments)]
 pub fn paint(
-    doc: &RenderedDoc,
+    layout: &Layout,
     theme: &Theme,
     area: Rect,
     scroll: usize,
+    x_scroll: usize,
+    query: Option<&str>,
     buf: &mut Buffer,
     mut roles: Option<&mut Vec<Vec<Role>>>,
 ) {
@@ -65,35 +93,125 @@ pub fn paint(
     let height = area.height as usize;
     for y in 0..height {
         let abs = scroll.saturating_add(y);
-        let Some(row) = doc.rows.get(abs) else {
+        let Some(row) = layout.rows.get(abs) else {
             continue;
         };
-        let mut x = 0usize;
-        for span in &row.spans {
-            let style = theme.style(span.role);
-            for ch in span.text.chars() {
-                if x >= width {
-                    break;
-                }
-                let bx = area.x + x as u16;
-                let by = area.y + y as u16;
-                let cell = &mut buf[(bx, by)];
-                cell.set_symbol(&ch.to_string());
-                cell.set_style(style);
-                if let Some(roles) = roles.as_mut() {
-                    roles[y][x] = span.role;
-                }
+        draw_row(
+            row,
+            theme,
+            area,
+            y,
+            x_scroll,
+            query,
+            buf,
+            roles.as_deref_mut(),
+            width,
+        );
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn draw_row(
+    row: &crate::core::layout::LayoutRow,
+    theme: &Theme,
+    area: Rect,
+    y: usize,
+    x_scroll: usize,
+    query: Option<&str>,
+    buf: &mut Buffer,
+    mut roles: Option<&mut Vec<Vec<Role>>>,
+    width: usize,
+) {
+    let hits = query
+        .filter(|query| !query.is_empty())
+        .map(|query| find_match_ranges(&Layout::row_text(row), query))
+        .unwrap_or_default();
+    let mut x = 0usize;
+    let mut gci = 0usize;
+    'spans: for span in &row.spans {
+        let style = theme.style(span.role);
+        for ch in span.text.chars() {
+            if row.fixed && x < x_scroll {
                 x += 1;
+                gci += 1;
+                continue;
+            }
+            if x >= width {
+                break 'spans;
+            }
+            let matched = hits.iter().any(|(start, end)| gci >= *start && gci < *end);
+            let style = if matched {
+                theme.style(Role::Match)
+            } else {
+                style
+            };
+            let bx = area.x + x as u16;
+            let by = area.y + y as u16;
+            let cell = &mut buf[(bx, by)];
+            cell.set_symbol(&ch.to_string());
+            cell.set_style(style);
+            if let Some(roles) = roles.as_mut() {
+                let col = area.x as usize + x;
+                let row_index = area.y as usize + y;
+                if let Some(cells) = roles.get_mut(row_index)
+                    && let Some(slot) = cells.get_mut(col)
+                {
+                    *slot = if matched { Role::Match } else { span.role };
+                }
+            }
+            x += 1;
+            gci += 1;
+        }
+    }
+}
+
+/// Tag a range of absolute cells in the role grid, ignoring out-of-bounds
+/// coordinates (painting may extend past the captured grid).
+fn mark_row(roles: &mut Option<&mut Vec<Vec<Role>>>, y: usize, x0: usize, len: usize, role: Role) {
+    if let Some(roles) = roles.as_mut()
+        && let Some(cells) = roles.get_mut(y)
+    {
+        for x in x0..x0 + len {
+            if let Some(slot) = cells.get_mut(x) {
+                *slot = role;
             }
         }
     }
 }
 
-/// Paint the status line: file name, current source line, and scroll percent.
+/// Case-insensitive char-range matches of `query` in `text`.
+fn find_match_ranges(text: &str, query: &str) -> Vec<(usize, usize)> {
+    let chars: Vec<char> = text.chars().collect();
+    let query_chars: Vec<char> = query.chars().collect();
+    if query_chars.is_empty() {
+        return Vec::new();
+    }
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i + query_chars.len() <= chars.len() {
+        let matched = (0..query_chars.len()).all(|k| {
+            chars[i + k].to_lowercase().collect::<String>()
+                == query_chars[k].to_lowercase().collect::<String>()
+        });
+        if matched {
+            out.push((i, i + query_chars.len()));
+            i += query_chars.len();
+        } else {
+            i += 1;
+        }
+    }
+    out
+}
+
+/// Paint the status line: file name, source line, page percent, scroll and
+/// wrap state.
+#[allow(clippy::too_many_arguments)]
 pub fn paint_status(
     path: &Path,
-    doc: &RenderedDoc,
+    layout: &Layout,
     scroll: usize,
+    x_scroll: usize,
+    wrap: bool,
     theme: &Theme,
     area: Rect,
     buf: &mut Buffer,
@@ -106,20 +224,281 @@ pub fn paint_status(
         .file_name()
         .and_then(|name| name.to_str())
         .unwrap_or("(unnamed)");
-    let top_line = doc
+    let top_line = layout.rows.get(scroll).map_or(0, |row| row.source_line);
+    let total_lines = layout
         .rows
-        .get(scroll)
-        .map_or(doc.total_source_lines.max(1), |row| row.source_line);
-    let total_rows = doc.rows.len().max(1);
-    let max_scroll = doc.rows.len().saturating_sub(area.height as usize);
+        .iter()
+        .map(|row| row.source_line)
+        .max()
+        .unwrap_or(0);
+    let max_scroll = layout.rows.len().saturating_sub(area.height as usize);
     let pct = scroll
         .saturating_mul(100)
         .checked_div(max_scroll)
         .unwrap_or(100);
-    let text = format!("{name}  |  Ln {top_line}/{total_rows}  |  {pct}%");
+    let wrap_state = if wrap { "wrap" } else { "no wrap" };
+    let mut text = format!("{name}  |  Ln {top_line}/{total_lines}  |  {pct}%  |  {wrap_state}");
+    if x_scroll > 0 {
+        text.push_str(&format!("  |  x{x_scroll}"));
+    }
 
     for x in area.x..area.x + area.width {
         buf[(x, area.y)].set_style(style);
     }
     buf.set_stringn(area.x, area.y, &text, area.width as usize, style);
+}
+
+/// Paint the outline panel: a title bar plus the headings, indented by level,
+/// with the selection kept visible.
+pub fn paint_outline(
+    theme: &Theme,
+    area: Rect,
+    headings: &[HeadingEntry],
+    selection: usize,
+    title: &str,
+    buf: &mut Buffer,
+    mut roles: Option<&mut Vec<Vec<Role>>>,
+) {
+    if area.width == 0 || area.height == 0 {
+        return;
+    }
+    let width = area.width as usize;
+    let height = area.height as usize;
+    let title_style = theme.style(Role::Prompt);
+    for x in 0..width {
+        let bx = area.x + x as u16;
+        let cell = &mut buf[(bx, area.y)];
+        cell.set_style(title_style);
+    }
+    mark_row(
+        &mut roles,
+        area.y as usize,
+        area.x as usize,
+        width,
+        Role::Prompt,
+    );
+    buf.set_stringn(area.x, area.y, title, width, title_style);
+
+    if headings.is_empty() {
+        return;
+    }
+    let avail = height.saturating_sub(1);
+    if avail == 0 {
+        return;
+    }
+    let selection = selection.min(headings.len() - 1);
+    let start = selection
+        .saturating_sub(avail - 1)
+        .min(headings.len().saturating_sub(avail));
+    for (i, heading) in headings.iter().enumerate().skip(start).take(avail) {
+        let row_y = i - start;
+        let indent = (heading.level as usize).saturating_sub(1) * 2;
+        let indent_str = " ".repeat(indent.min(width));
+        let max_text = width.saturating_sub(indent);
+        let mut text = String::new();
+        text.push_str(&indent_str);
+        let clipped: String = heading.text.chars().take(max_text).collect();
+        text.push_str(&clipped);
+        let active = i == selection;
+        let role = if active {
+            Role::OutlineActive
+        } else {
+            Role::OutlineItem
+        };
+        let style = theme.style(role);
+        for x in 0..width {
+            buf[(area.x + x as u16, area.y + 1 + row_y as u16)].set_style(style);
+        }
+        buf.set_stringn(area.x, area.y + 1 + row_y as u16, &text, width, style);
+        mark_row(
+            &mut roles,
+            area.y as usize + 1 + row_y,
+            area.x as usize,
+            width,
+            role,
+        );
+    }
+}
+
+/// Paint the in-file search prompt bar.
+pub fn paint_prompt(
+    theme: &Theme,
+    area: Rect,
+    text: &str,
+    buf: &mut Buffer,
+    mut roles: Option<&mut Vec<Vec<Role>>>,
+) {
+    if area.width == 0 {
+        return;
+    }
+    let style = theme.style(Role::Prompt);
+    let width = area.width as usize;
+    for x in 0..width {
+        buf[(area.x + x as u16, area.y)].set_style(style);
+    }
+    mark_row(
+        &mut roles,
+        area.y as usize,
+        area.x as usize,
+        width,
+        Role::Prompt,
+    );
+    let shown = format!("/{text}");
+    buf.set_stringn(area.x, area.y, &shown, width, style);
+}
+
+/// Paint the reading-stats overlay over the content area.
+pub fn paint_stats(
+    theme: &Theme,
+    area: Rect,
+    stats: &ReadingStats,
+    name: &str,
+    buf: &mut Buffer,
+    roles: Option<&mut Vec<Vec<Role>>>,
+) {
+    let lines = [
+        format!("Reading stats: {name}"),
+        format!("Words: {}", stats.words),
+        format!("Characters: {}", stats.chars),
+        format!("Source lines: {}", stats.lines),
+        format!("Reading time: ~{} min", stats.read_minutes),
+    ];
+    paint_overlay_lines(theme, area, &lines, buf, roles);
+}
+
+/// Paint the diagnostics overlay: one line per problem, selection active.
+pub fn paint_diagnostics(
+    theme: &Theme,
+    area: Rect,
+    diagnostics: &[Diagnostic],
+    selection: usize,
+    buf: &mut Buffer,
+    mut roles: Option<&mut Vec<Vec<Role>>>,
+) {
+    let lines: Vec<String> = diagnostics
+        .iter()
+        .map(|diag| format!("L{}: {}", diag.line, diag.message))
+        .collect();
+    let height = area.height as usize;
+    let avail = height.saturating_sub(2);
+    let selection = selection.min(diagnostics.len().saturating_sub(1));
+    let start = selection
+        .saturating_sub(avail.saturating_sub(1))
+        .min(diagnostics.len().saturating_sub(avail));
+    let width = area.width as usize;
+    let title_style = theme.style(Role::StatusLine);
+    buf.set_stringn(
+        area.x,
+        area.y,
+        format!("Problems ({})", diagnostics.len()),
+        area.width as usize,
+        title_style,
+    );
+    mark_row(
+        &mut roles,
+        area.y as usize,
+        area.x as usize,
+        width,
+        Role::StatusLine,
+    );
+    for (i, start_i) in (start..).enumerate().take(avail) {
+        let Some(line) = lines.get(start_i) else {
+            break;
+        };
+        let active = start_i == selection;
+        let role = if active {
+            Role::OutlineActive
+        } else {
+            Role::Diagnostic
+        };
+        let style = theme.style(role);
+        let y = area.y + 2 + i as u16;
+        for x in 0..width {
+            buf[(area.x + x as u16, y)].set_style(style);
+        }
+        buf.set_stringn(area.x, y, line, area.width as usize, style);
+        mark_row(
+            &mut roles,
+            area.y as usize + 2 + i,
+            area.x as usize,
+            width,
+            role,
+        );
+    }
+}
+
+/// Stack simple text lines in an overlay starting at the top of `area`: the
+/// first line is its title bar.
+fn paint_overlay_lines(
+    theme: &Theme,
+    area: Rect,
+    lines: &[String],
+    buf: &mut Buffer,
+    mut roles: Option<&mut Vec<Vec<Role>>>,
+) {
+    if area.width == 0 || area.height == 0 {
+        return;
+    }
+    let width = area.width as usize;
+    for (i, line) in lines.iter().enumerate().take(area.height as usize) {
+        let is_title = i == 0;
+        let role = if is_title {
+            Role::StatusLine
+        } else {
+            Role::Plain
+        };
+        let style = theme.style(role);
+        let y = area.y + i as u16;
+        mark_row(
+            &mut roles,
+            area.y as usize + i,
+            area.x as usize,
+            width,
+            role,
+        );
+        buf.set_stringn(area.x, y, line, area.width as usize, style);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Theme, find_match_ranges};
+    use crate::core::model::Role;
+    use ratatui::style::{Color, Modifier};
+
+    #[test]
+    fn match_ranges_are_case_insensitive_and_non_overlapping() {
+        let ranges = find_match_ranges("banana", "an");
+        assert_eq!(ranges, vec![(1, 3), (3, 5)]);
+    }
+
+    #[test]
+    fn no_query_yields_no_ranges() {
+        assert!(find_match_ranges("text", "").is_empty());
+        assert!(find_match_ranges("text", "zzz").is_empty());
+    }
+
+    #[test]
+    fn matching_roles_resolve_to_styles() {
+        let theme = Theme;
+        assert_eq!(
+            theme.style(Role::Match),
+            ratatui::style::Style::default()
+                .bg(Color::Yellow)
+                .fg(Color::Black)
+        );
+        assert_eq!(theme.style(Role::Strikethrough).fg, Some(Color::DarkGray));
+        assert!(
+            theme
+                .style(Role::Strong)
+                .add_modifier
+                .contains(Modifier::BOLD)
+        );
+        assert!(
+            theme
+                .style(Role::Heading(2))
+                .add_modifier
+                .contains(Modifier::BOLD)
+        );
+    }
 }

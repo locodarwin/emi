@@ -15,6 +15,18 @@ pub enum Role {
     ImagePlaceholder,
     ThematicBreak,
     StatusLine,
+    Strikethrough,
+    TaskList,
+    Frontmatter,
+    Table,
+    TableHeader,
+    /// Live search-hit highlighting.
+    Match,
+    /// The in-file search input bar.
+    Prompt,
+    OutlineItem,
+    OutlineActive,
+    Diagnostic,
 }
 
 /// One styled run of text in a rendered row.
@@ -33,14 +45,32 @@ impl Span {
     }
 }
 
+/// Push a role-tagged run onto a span list, merging into a previous run of the
+/// same role. Shared by the renderer, the layout wrapper, and table cells.
+pub(crate) fn push_span(spans: &mut Vec<Span>, role: Role, text: &str) {
+    if text.is_empty() {
+        return;
+    }
+    if let Some(last) = spans.last_mut()
+        && last.role == role
+    {
+        last.text.push_str(text);
+        return;
+    }
+    spans.push(Span::new(role, text));
+}
+
 /// One display row of the rendered document: a sequence of role-tagged runs
 /// plus the 1-based source line it came from. `blank` marks vertical spacer
 /// rows, which may still carry a blockquote marker but hold no content.
+/// `fixed` marks rows that must never soft-wrap (code, tables, rules,
+/// frontmatter) - they scroll horizontally instead.
 #[derive(Debug, Clone)]
 pub struct Row {
     pub spans: Vec<Span>,
     pub source_line: usize,
     pub blank: bool,
+    pub fixed: bool,
 }
 
 /// An entry in the document's heading index, built during parse so the outline
@@ -53,11 +83,14 @@ pub struct HeadingEntry {
     pub row_index: usize,
 }
 
-/// The finished render: display rows, the heading index, and a count of source
-/// lines for status and future editing work.
+/// The finished render: display rows, the heading index, the source lines
+/// (search and diagnostics match against these stored bytes), and whether a
+/// frontmatter block was detected.
 #[derive(Debug, Clone)]
 pub struct RenderedDoc {
     pub rows: Vec<Row>,
     pub headings: Vec<HeadingEntry>,
     pub total_source_lines: usize,
+    pub source_lines: Vec<String>,
+    pub has_frontmatter: bool,
 }

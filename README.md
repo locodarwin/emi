@@ -6,16 +6,18 @@ A CLI TUI for reading and writing markdown files, in the family of [olly] and
 headings, emphasis, lists, blockquotes, code, tables and task lists - and a
 view/edit toggle drops into the raw source for writing.
 
-**Status: milestone 1 - read a file: parse, render, scroll.** `emi file.md`
-opens the file in a full-screen reader: the baseline markdown block set
-(headings, paragraphs, emphasis, lists, code, blockquotes, rules, inline code,
-links, images) renders with semantic styling, and j/k, arrows, PgUp/PgDn and
-Home/End scroll it under a status line. Rendering is locked by 26 golden screens
-in `tests/golden` across four terminal sizes, plus 16 unit tests; `make test`
-(fmt check, clippy with `-D warnings`, tests) is green. What remains is milestone
-2 onward: soft wrap, tables, outline, search, frontmatter, stats. The decided
-feature set and the full plan are in [`ROADMAP.md`](ROADMAP.md); `HANDOFF.md` is
-the briefing for the next agent.
+**Status: milestone 2 - GFM and reading aids.** `emi file.md` opens the file in a
+full-screen reader. Rendering covers the milestone 1 baseline plus the GFM
+remainder (strikethrough, task lists, aligned tables, autolinks) and a leading
+YAML frontmatter block. Reading aids: word-boundary soft wrap (`z` to toggle),
+horizontal pan for fixed rows like code and tables (`h`/`l`), a heading outline
+panel (`o`), previous/next heading jumps (`[`/`]`), in-file search (`/`), a
+frontmatter collapse toggle (`f`), reading stats (`S`) and a diagnostics overlay
+(`D`) for unclosed fences and malformed tables. Rendering is locked by golden
+screens in `tests/golden` across four terminal sizes plus wrap, scroll, search,
+outline and overlay cases; `make test` (fmt check, clippy with `-D warnings`,
+tests) is green. The decided feature set and the full plan are in
+[`ROADMAP.md`](ROADMAP.md); `HANDOFF.md` is the briefing for the next agent.
 
 Run it with `cargo run -- README.md`, quit with `q`.
 

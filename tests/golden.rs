@@ -1,24 +1,38 @@
-//! Golden-screen tests for the milestone 1 renderer.
+//! Golden-screen tests for the renderer, layout, panels and overlays.
 //!
 //! Each fixture is rendered at a set of terminal sizes (three regular and one
 //! narrow) and compared against a stored snapshot under tests/golden. A
 //! snapshot records the screen text and, per cell, a single character code for
 //! the semantic role, so style drift shows up as a diff too.
 //!
-//! Regenerate snapshots with `EMI_UPDATE_GOLDEN=1 cargo test`.
+//! Regenerate snapshots with `EMI_UPDATE_GOLDEN=1 cargo test`, then eyeball the
+//! diff before committing.
 
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 
+use emi::core::diag;
+use emi::core::layout::Layout;
 use emi::core::md::render;
 use emi::core::model::Role;
-use emi::ui::{Theme, paint};
+use emi::core::stats;
+use emi::ui::{Theme, paint, paint_diagnostics, paint_outline, paint_stats};
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 
-const FIXTURES: &[&str] = &["headings", "emphasis", "lists", "code", "quotes", "inline"];
+const FIXTURES: &[&str] = &[
+    "headings",
+    "emphasis",
+    "lists",
+    "code",
+    "quotes",
+    "inline",
+    "gfm",
+    "table",
+    "frontmatter",
+];
 
 /// Three regular sizes plus a narrow one.
 const SIZES: &[(u16, u16)] = &[(80, 30), (60, 20), (40, 12), (24, 10)];
@@ -30,11 +44,14 @@ fn fixture_path(name: &str) -> PathBuf {
         .join(format!("{name}.md"))
 }
 
-fn golden_path(name: &str, w: u16, h: u16, scroll: usize) -> PathBuf {
+fn read_fixture(name: &str) -> String {
+    std::fs::read_to_string(fixture_path(name)).expect("fixture readable")
+}
+
+fn golden_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("tests")
         .join("golden")
-        .join(format!("{name}.{w}x{h}.s{scroll}.golden"))
 }
 
 fn role_code(role: Role) -> char {
@@ -57,15 +74,26 @@ fn role_code(role: Role) -> char {
         Role::Link => 'l',
         Role::ImagePlaceholder => 'i',
         Role::ThematicBreak => '-',
+        Role::Strikethrough => 'x',
+        Role::TaskList => 't',
+        Role::Frontmatter => 'm',
+        Role::Table => 'T',
+        Role::TableHeader => 'H',
+        Role::Match => 'M',
+        Role::Prompt => 'P',
+        Role::OutlineItem => 'o',
+        Role::OutlineActive => 'O',
+        Role::Diagnostic => 'd',
         Role::StatusLine => 'S',
     }
 }
 
-/// Render `md` into a `w`x`h` terminal at `scroll` and return the screen lines
+/// Run `draw` against a fresh `w`x`h` buffer, then serialize the screen text
 /// and the per-cell role codes.
-fn capture(md: &str, w: u16, h: u16, scroll: usize) -> (Vec<String>, Vec<String>) {
-    let doc = render(md);
-    let theme = Theme;
+fn capture_with<F>(w: u16, h: u16, draw: F) -> (Vec<String>, Vec<String>)
+where
+    F: FnOnce(&mut Buffer, &mut Vec<Vec<Role>>),
+{
     let backend = TestBackend::new(w, h);
     let mut terminal = Terminal::new(backend).expect("terminal from test backend");
     let mut roles: Vec<Vec<Role>> = vec![vec![Role::Plain; w as usize]; h as usize];
@@ -73,14 +101,7 @@ fn capture(md: &str, w: u16, h: u16, scroll: usize) -> (Vec<String>, Vec<String>
 
     terminal
         .draw(|frame| {
-            paint(
-                &doc,
-                &theme,
-                Rect::new(0, 0, w, h),
-                scroll,
-                frame.buffer_mut(),
-                Some(&mut roles),
-            );
+            draw(frame.buffer_mut(), &mut roles);
             *snapshot.borrow_mut() = Some(frame.buffer_mut().clone());
         })
         .expect("draw");
@@ -100,6 +121,35 @@ fn capture(md: &str, w: u16, h: u16, scroll: usize) -> (Vec<String>, Vec<String>
         attr.push(codes);
     }
     (screen, attr)
+}
+
+/// Capture the document view for `md` at the given viewport.
+#[allow(clippy::too_many_arguments)]
+fn capture_document(
+    md: &str,
+    w: u16,
+    h: u16,
+    scroll: usize,
+    x_scroll: usize,
+    wrap: bool,
+    query: Option<&str>,
+) -> (Vec<String>, Vec<String>) {
+    let doc = render(md);
+    let layout = Layout::build(&doc, w as usize, wrap, false);
+    let theme = Theme;
+    let area = Rect::new(0, 0, w, h);
+    capture_with(w, h, |buf, roles| {
+        paint(
+            &layout,
+            &theme,
+            area,
+            scroll,
+            x_scroll,
+            query,
+            buf,
+            Some(roles),
+        );
+    })
 }
 
 fn golden_text(w: u16, h: u16, scroll: usize, screen: &[String], attr: &[String]) -> String {
@@ -122,11 +172,15 @@ fn golden_text(w: u16, h: u16, scroll: usize, screen: &[String], attr: &[String]
     out
 }
 
-fn check_case(name: &str, w: u16, h: u16, scroll: usize) {
-    let md = std::fs::read_to_string(fixture_path(name)).expect("fixture readable");
-    let (screen, attr) = capture(&md, w, h, scroll);
-    let path = golden_path(name, w, h, scroll);
-    let expected = golden_text(w, h, scroll, &screen, &attr);
+/// Write (or compare) a snapshot under a logical key plus size.
+fn emit(key: &str, w: u16, h: u16, scroll: usize, screen: &[String], attr: &[String]) {
+    let file = if scroll == 0 {
+        format!("{key}.{w}x{h}.golden")
+    } else {
+        format!("{key}.{w}x{h}.s{scroll}.golden")
+    };
+    let path = golden_dir().join(file);
+    let expected = golden_text(w, h, scroll, screen, attr);
 
     if std::env::var_os("EMI_UPDATE_GOLDEN").is_some() {
         std::fs::write(&path, expected).expect("write golden");
@@ -142,21 +196,189 @@ fn check_case(name: &str, w: u16, h: u16, scroll: usize) {
     assert_eq!(
         actual.trim_end_matches('\n'),
         expected.trim_end_matches('\n'),
-        "golden mismatch for {name} at {w}x{h} scroll {scroll}"
+        "golden mismatch for {key} at {w}x{h} scroll {scroll}"
     );
+}
+
+#[allow(clippy::too_many_arguments)]
+fn check_document(
+    key: &str,
+    md: &str,
+    w: u16,
+    h: u16,
+    scroll: usize,
+    x_scroll: usize,
+    wrap: bool,
+    query: Option<&str>,
+) {
+    let (screen, attr) = capture_document(md, w, h, scroll, x_scroll, wrap, query);
+    emit(key, w, h, scroll, &screen, &attr);
 }
 
 #[test]
 fn golden_at_all_sizes() {
     for fixture in FIXTURES {
+        let md = read_fixture(fixture);
         for &(w, h) in SIZES {
-            check_case(fixture, w, h, 0);
+            check_document(fixture, &md, w, h, 0, 0, true, None);
         }
     }
 }
 
 #[test]
 fn golden_scrolled_viewport() {
-    check_case("code", 60, 20, 3);
-    check_case("headings", 80, 30, 7);
+    check_document("code", &read_fixture("code"), 60, 20, 3, 0, true, None);
+    check_document(
+        "headings",
+        &read_fixture("headings"),
+        80,
+        30,
+        7,
+        0,
+        true,
+        None,
+    );
+}
+
+#[test]
+fn golden_wrap_disabled_at_narrow_width() {
+    // With wrap off, overflowing rows keep their full text and rely on
+    // horizontal scroll, exactly like milestone 1.
+    check_document(
+        "inline.nowrap",
+        &read_fixture("inline"),
+        24,
+        10,
+        0,
+        0,
+        false,
+        None,
+    );
+    check_document(
+        "gfm.nowrap",
+        &read_fixture("gfm"),
+        40,
+        12,
+        0,
+        0,
+        false,
+        None,
+    );
+}
+
+#[test]
+fn golden_horizontal_scroll_of_fixed_rows() {
+    check_document(
+        "table.xscroll",
+        &read_fixture("table"),
+        40,
+        12,
+        0,
+        10,
+        true,
+        None,
+    );
+    check_document(
+        "code.xscroll",
+        &read_fixture("code"),
+        40,
+        12,
+        0,
+        6,
+        true,
+        None,
+    );
+}
+
+#[test]
+fn golden_in_file_search_highlight() {
+    check_document(
+        "inline.search",
+        &read_fixture("inline"),
+        60,
+        20,
+        0,
+        0,
+        true,
+        Some("strikethrough"),
+    );
+    check_document(
+        "gfm.search-task",
+        &read_fixture("gfm"),
+        60,
+        20,
+        0,
+        0,
+        true,
+        Some("task"),
+    );
+}
+
+#[test]
+fn golden_outline_panel() {
+    let md = read_fixture("headings");
+    let doc = render(&md);
+    let theme = Theme;
+    let (w, h) = (80u16, 24u16);
+    let layout = Layout::build(&doc, 52, true, false);
+    let (screen, attr) = capture_with(w, h, |buf, roles| {
+        paint_outline(
+            &theme,
+            Rect::new(0, 0, 28, h),
+            &doc.headings,
+            2,
+            "Outline",
+            buf,
+            Some(roles),
+        );
+        paint(
+            &layout,
+            &theme,
+            Rect::new(28, 0, w - 28, h),
+            0,
+            0,
+            None,
+            buf,
+            Some(roles),
+        );
+    });
+    emit("outline.open", w, h, 0, &screen, &attr);
+}
+
+#[test]
+fn golden_reading_stats_overlay() {
+    let md = read_fixture("headings");
+    let stats = stats::compute(&md);
+    let theme = Theme;
+    let (w, h) = (52u16, 8u16);
+    let (screen, attr) = capture_with(w, h, |buf, roles| {
+        paint_stats(
+            &theme,
+            Rect::new(0, 0, w, h),
+            &stats,
+            "headings.md",
+            buf,
+            Some(roles),
+        );
+    });
+    emit("stats.overlay", w, h, 0, &screen, &attr);
+}
+
+#[test]
+fn golden_diagnostics_overlay() {
+    let md = "Before.\n\n```rust\nfn main() {}\n\n| a | b |\n|---|---|\n| x | y | extra |\n";
+    let diagnostics = diag::scan(md);
+    let theme = Theme;
+    let (w, h) = (60u16, 6u16);
+    let (screen, attr) = capture_with(w, h, |buf, roles| {
+        paint_diagnostics(
+            &theme,
+            Rect::new(0, 0, w, h),
+            &diagnostics,
+            1,
+            buf,
+            Some(roles),
+        );
+    });
+    emit("diag.overlay", w, h, 0, &screen, &attr);
 }

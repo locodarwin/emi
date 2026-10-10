@@ -3,18 +3,20 @@
 //! The parse comes from comrak, which hands us a tree of nodes with source
 //! positions. We walk that tree into [`RenderedDoc`]: a list of display rows,
 //! each made of [`Span`]s tagged with a semantic [`Role`], plus the heading
-//! index. Nothing here touches a terminal; the UI layer resolves roles to
-//! styles.
+//! index and the stored source lines. Nothing here touches a terminal; the UI
+//! layer resolves roles to styles and applies soft wrapping on top.
 
-use comrak::nodes::{ListType, NodeValue};
+use comrak::nodes::{ListType, NodeValue, TableAlignment};
 use comrak::{Arena, Node, Options, parse_document};
+use unicode_width::UnicodeWidthStr;
 
+use crate::core::model::push_span;
 use crate::core::model::{HeadingEntry, RenderedDoc, Role, Row, Span};
 
 /// Parse and render a markdown document.
 pub fn render(text: &str) -> RenderedDoc {
     let arena = Arena::new();
-    let options = Options::default();
+    let options = options();
     let root = parse_document(&arena, text, &options);
 
     let mut ctx = Ctx::default();
@@ -24,8 +26,36 @@ pub fn render(text: &str) -> RenderedDoc {
     RenderedDoc {
         rows: ctx.rows,
         headings: ctx.headings,
-        total_source_lines: text.lines().count(),
+        total_source_lines: count_source_lines(text),
+        source_lines: source_lines(text),
+        has_frontmatter: ctx.has_frontmatter,
     }
+}
+
+/// comrak options for emi's reading dialect: CommonMark plus the GFM
+/// extensions we render (tables, task lists, strikethrough, autolinks) and a
+/// leading `---` YAML frontmatter block.
+fn options() -> Options<'static> {
+    let mut options = Options::default();
+    options.extension.strikethrough = true;
+    options.extension.table = true;
+    options.extension.tasklist = true;
+    options.extension.autolink = true;
+    options.extension.front_matter_delimiter = Some("---".to_string());
+    options
+}
+
+/// The stored bytes, one entry per source line. Search and diagnostics match
+/// against these so reported line numbers refer to the file, never to wrapped
+/// display rows.
+fn source_lines(text: &str) -> Vec<String> {
+    text.lines()
+        .map(|line| line.strip_suffix('\r').unwrap_or(line).to_string())
+        .collect()
+}
+
+fn count_source_lines(text: &str) -> usize {
+    text.lines().count()
 }
 
 /// The kinds of block we know how to render. Classifying first keeps the
@@ -34,10 +64,12 @@ enum Kind {
     Heading { level: u8 },
     Paragraph,
     List,
-    CodeBlock { literal: String },
+    CodeBlock { literal: String, fenced: bool },
     BlockQuote,
     ThematicBreak,
     HtmlBlock { literal: String },
+    Table,
+    FrontMatter { literal: String },
     Other,
 }
 
@@ -48,11 +80,16 @@ fn classify(value: &NodeValue) -> Kind {
         NodeValue::List(_) => Kind::List,
         NodeValue::CodeBlock(cb) => Kind::CodeBlock {
             literal: cb.literal.clone(),
+            fenced: cb.fenced,
         },
         NodeValue::BlockQuote => Kind::BlockQuote,
         NodeValue::ThematicBreak => Kind::ThematicBreak,
         NodeValue::HtmlBlock(hb) => Kind::HtmlBlock {
             literal: hb.literal.clone(),
+        },
+        NodeValue::Table(_) => Kind::Table,
+        NodeValue::FrontMatter(fm) => Kind::FrontMatter {
+            literal: fm.clone(),
         },
         _ => Kind::Other,
     }
@@ -88,12 +125,15 @@ fn render_one(child: Node, ctx: &mut Ctx, indent: usize) {
         }
         Kind::Paragraph => render_paragraph(child, ctx, indent, None),
         Kind::List => render_list(child, ctx, indent),
-        Kind::CodeBlock { literal } => {
+        Kind::CodeBlock { literal, fenced } => {
             ctx.ensure_blank();
+            // A fenced block's content starts on the line after the opening
+            // fence; an indented block's content starts on its first line.
+            let content_start = line + usize::from(fenced);
             for (i, code_line) in split_code_literal(&literal).iter().enumerate() {
-                ctx.push_row(
+                ctx.push_row_fixed(
                     vec![Span::new(Role::CodeBlock, code_line.clone())],
-                    line + i,
+                    content_start + i,
                 );
             }
         }
@@ -105,15 +145,31 @@ fn render_one(child: Node, ctx: &mut Ctx, indent: usize) {
         }
         Kind::ThematicBreak => {
             ctx.ensure_blank();
-            ctx.push_row(vec![Span::new(Role::ThematicBreak, "─".repeat(120))], line);
+            ctx.push_row_fixed(vec![Span::new(Role::ThematicBreak, "─".repeat(120))], line);
         }
         Kind::HtmlBlock { literal } => {
             ctx.ensure_blank();
             for (i, html_line) in split_code_literal(&literal).iter().enumerate() {
-                ctx.push_row(
+                ctx.push_row_fixed(
                     vec![Span::new(Role::CodeBlock, html_line.clone())],
                     line + i,
                 );
+            }
+        }
+        Kind::Table => {
+            ctx.ensure_blank();
+            render_table(child, ctx);
+        }
+        Kind::FrontMatter { literal } => {
+            ctx.has_frontmatter = true;
+            ctx.ensure_blank();
+            let lines = frontmatter_lines(&literal);
+            if lines.is_empty() {
+                ctx.push_row_fixed(vec![Span::new(Role::Frontmatter, String::new())], 2);
+            } else {
+                for (i, fm_line) in lines.iter().enumerate() {
+                    ctx.push_row_fixed(vec![Span::new(Role::Frontmatter, fm_line.clone())], 2 + i);
+                }
             }
         }
         Kind::Other => {}
@@ -147,12 +203,22 @@ fn render_list(node: Node, ctx: &mut Ctx, indent: usize) {
         if !tight && i > 0 {
             ctx.ensure_blank();
         }
-        let (role, text) = if ordered {
-            (Role::ListNumber, format!("{}. ", start + i))
-        } else {
-            (Role::ListBullet, "• ".to_string())
-        };
-        render_item(item, ctx, indent, Span::new(role, text));
+        let marker = item_marker(&item, ordered, start + i);
+        render_item(item, ctx, indent, marker);
+    }
+}
+
+/// The marker span for a list item: a checkbox for task items, a number for
+/// ordered lists, a bullet otherwise.
+fn item_marker(item: &Node, ordered: bool, number: usize) -> Span {
+    match &item.data().value {
+        NodeValue::TaskItem(nti) => {
+            let checked = nti.symbol.is_some();
+            let text = if checked { "☑ " } else { "☐ " };
+            Span::new(Role::TaskList, text)
+        }
+        _ if ordered => Span::new(Role::ListNumber, format!("{number}. ")),
+        _ => Span::new(Role::ListBullet, "• "),
     }
 }
 
@@ -180,16 +246,157 @@ fn render_item(item: Node, ctx: &mut Ctx, indent: usize, marker: Span) {
     ctx.spacing_off -= 1;
 }
 
-fn inline(node: Node, builder: &mut LineBuilder, stack: &mut Vec<Role>) {
+// ---------------------------------------------------------------------------
+// Tables
+// ---------------------------------------------------------------------------
+
+/// A parsed table row: header flag, cell spans, and the source line it came
+/// from.
+struct RowData {
+    header: bool,
+    cells: Vec<Vec<Span>>,
+    line: usize,
+}
+
+/// A rendered table: one aligned, fixed row per source line, with a divider
+/// under the header. Column widths come from the widest cell in each column,
+/// and alignment (center/right) pads within the column.
+fn render_table(node: Node, ctx: &mut Ctx) {
+    let (alignments, num_columns) = {
+        let data = node.data();
+        match &data.value {
+            NodeValue::Table(t) => (t.alignments.clone(), t.num_columns),
+            _ => return,
+        }
+    };
+    if num_columns == 0 {
+        return;
+    }
+
+    let rows: Vec<RowData> = node
+        .children()
+        .map(|row| {
+            let (header, line) = {
+                let data = row.data();
+                #[allow(clippy::match_like_matches_macro)]
+                let header = match data.value {
+                    NodeValue::TableRow(is_header) => is_header,
+                    _ => false,
+                };
+                (header, data.sourcepos.start.line)
+            };
+            let cells = row.children().map(cell_spans).collect();
+            RowData {
+                header,
+                cells,
+                line,
+            }
+        })
+        .collect();
+
+    let mut widths = vec![0usize; num_columns];
+    for row in &rows {
+        for (ci, cell) in row.cells.iter().enumerate() {
+            if ci < num_columns {
+                widths[ci] = widths[ci].max(spans_width(cell));
+            }
+        }
+    }
+
+    for row in &rows {
+        emit_table_row(ctx, row, &widths, &alignments);
+        if row.header {
+            ctx.push_row_fixed(table_divider(&widths), row.line);
+        }
+    }
+}
+
+/// Render one table row as a fixed row: "| a | b |" with per-column padding
+/// driven by alignment. Header cells are recolored to `TableHeader`.
+fn emit_table_row(ctx: &mut Ctx, row: &RowData, widths: &[usize], alignments: &[TableAlignment]) {
+    let mut out: Vec<Span> = Vec::new();
+    push_span(&mut out, Role::Table, "| ");
+    for ci in 0..widths.len() {
+        let width = widths[ci];
+        let cell = row.cells.get(ci).cloned().unwrap_or_default();
+        let text_width = spans_width(&cell);
+        let pad = width.saturating_sub(text_width);
+        let (left, right) = match alignments.get(ci).unwrap_or(&TableAlignment::None) {
+            TableAlignment::None | TableAlignment::Left => (0, pad),
+            TableAlignment::Center => (pad / 2, pad - pad / 2),
+            TableAlignment::Right => (pad, 0),
+        };
+        push_span(&mut out, Role::Table, &" ".repeat(left));
+        for span in &cell {
+            let span = if row.header {
+                Span::new(Role::TableHeader, span.text.clone())
+            } else {
+                span.clone()
+            };
+            out.push(span);
+        }
+        push_span(&mut out, Role::Table, &" ".repeat(right));
+        let last = ci + 1 == widths.len();
+        if last {
+            push_span(&mut out, Role::Table, " |");
+        } else {
+            push_span(&mut out, Role::Table, " | ");
+        }
+    }
+    ctx.push_row_fixed(out, row.line);
+}
+
+/// The GFM-style divider row that sits under the table header.
+fn table_divider(widths: &[usize]) -> Vec<Span> {
+    let mut out = vec![Span::new(Role::Table, "|")];
+    for width in widths {
+        push_span(
+            &mut out,
+            Role::Table,
+            &format!(" {} |", "-".repeat((*width).max(1))),
+        );
+    }
+    out
+}
+
+/// Render a table cell's inline content into spans.
+fn cell_spans(cell: Node) -> Vec<Span> {
+    let mut spans = Vec::new();
+    let mut stack = Vec::new();
+    for child in cell.children() {
+        inline(child, &mut CellSink(&mut spans), &mut stack);
+    }
+    spans
+}
+
+/// The column width of a span run in terminal cells.
+fn spans_width(spans: &[Span]) -> usize {
+    spans
+        .iter()
+        .map(|span| UnicodeWidthStr::width(span.text.as_str()))
+        .sum()
+}
+
+// ---------------------------------------------------------------------------
+// Inline rendering
+// ---------------------------------------------------------------------------
+
+/// Any target of [`inline`] traversal: a row being built, or a cell buffer.
+trait SpanSink {
+    fn push_role(&mut self, role: Role, text: &str);
+    fn break_row(&mut self);
+}
+
+fn inline(node: Node, sink: &mut impl SpanSink, stack: &mut Vec<Role>) {
     let data = node.data();
     let value = &data.value;
     match value {
         NodeValue::Text(t) => {
-            builder.push(combined_role(stack), t.as_ref());
+            sink.push_role(combined_role(stack), t.as_ref());
             return;
         }
         NodeValue::Code(c) => {
-            builder.push(Role::InlineCode, &c.literal);
+            sink.push_role(Role::InlineCode, &c.literal);
             return;
         }
         NodeValue::Image(_) => {
@@ -199,32 +406,35 @@ fn inline(node: Node, builder: &mut LineBuilder, stack: &mut Vec<Role>) {
             } else {
                 format!("[image: {alt}]")
             };
-            builder.push(Role::ImagePlaceholder, &text);
+            sink.push_role(Role::ImagePlaceholder, &text);
             return;
         }
         NodeValue::Emph => stack.push(Role::Emphasis),
         NodeValue::Strong => stack.push(Role::Strong),
+        NodeValue::Strikethrough => stack.push(Role::Strikethrough),
         NodeValue::Link(_) => stack.push(Role::Link),
         NodeValue::SoftBreak | NodeValue::LineBreak => {
-            builder.break_row();
+            sink.break_row();
             return;
         }
         _ => return,
     }
     for child in node.children() {
-        inline(child, builder, stack);
+        inline(child, sink, stack);
     }
     stack.pop();
 }
 
 /// A single role for the current leaf text, given the stack of active inline
-/// styles. Strong wins over emphasis, which wins over link.
+/// styles. Strong wins over emphasis, which wins over link, which wins over
+/// strikethrough.
 fn combined_role(stack: &[Role]) -> Role {
     for role in stack.iter().rev() {
         match role {
             Role::Strong => return Role::Strong,
             Role::Emphasis => return Role::Emphasis,
             Role::Link => return Role::Link,
+            Role::Strikethrough => return Role::Strikethrough,
             _ => {}
         }
     }
@@ -241,6 +451,18 @@ struct LineBuilder<'a> {
     spans: Vec<Span>,
 }
 
+impl SpanSink for LineBuilder<'_> {
+    fn push_role(&mut self, role: Role, text: &str) {
+        self.push(role, text);
+    }
+
+    fn break_row(&mut self) {
+        if !self.spans.is_empty() {
+            self.emit_row();
+        }
+    }
+}
+
 impl<'a> LineBuilder<'a> {
     fn new(ctx: &'a mut Ctx, line: usize, indent: usize, first_prefix: Option<Span>) -> Self {
         Self {
@@ -253,23 +475,7 @@ impl<'a> LineBuilder<'a> {
     }
 
     fn push(&mut self, role: Role, text: &str) {
-        if text.is_empty() {
-            return;
-        }
-        if let Some(last) = self.spans.last_mut()
-            && last.role == role
-        {
-            last.text.push_str(text);
-            return;
-        }
-        self.spans.push(Span::new(role, text));
-    }
-
-    /// End the current row at a hard or soft line break.
-    fn break_row(&mut self) {
-        if !self.spans.is_empty() {
-            self.emit_row();
-        }
+        push_span(&mut self.spans, role, text);
     }
 
     fn emit_row(&mut self) {
@@ -292,6 +498,20 @@ impl<'a> LineBuilder<'a> {
     }
 }
 
+/// A [SpanSink] that appends into a plain span vector (used for table cells).
+struct CellSink<'a>(&'a mut Vec<Span>);
+
+impl SpanSink for CellSink<'_> {
+    fn push_role(&mut self, role: Role, text: &str) {
+        push_span(self.0, role, text);
+    }
+
+    fn break_row(&mut self) {
+        // Table cells cannot hold line breaks; join with a space if parsed.
+        push_span(self.0, Role::Plain, " ");
+    }
+}
+
 #[derive(Default)]
 struct Ctx {
     rows: Vec<Row>,
@@ -300,20 +520,31 @@ struct Ctx {
     prelude: Vec<Span>,
     /// While > 0, blank-row inserts are suppressed (inside list items).
     spacing_off: u32,
+    /// Set once a leading frontmatter block has been rendered.
+    has_frontmatter: bool,
 }
 
 impl Ctx {
-    fn push_row(&mut self, mut spans: Vec<Span>, line: usize) {
+    fn push_row(&mut self, spans: Vec<Span>, line: usize) {
+        self.push_row_impl(spans, line, false);
+    }
+
+    fn push_row_fixed(&mut self, spans: Vec<Span>, line: usize) {
+        self.push_row_impl(spans, line, true);
+    }
+
+    fn push_row_impl(&mut self, mut spans: Vec<Span>, line: usize, fixed: bool) {
         if !self.prelude.is_empty() {
             let mut all = self.prelude.clone();
             all.append(&mut spans);
             spans = all;
         }
-        let blank = self.spans_are_blank(&spans);
+        let blank = !fixed && self.spans_are_blank(&spans);
         self.rows.push(Row {
             spans,
             source_line: line,
             blank,
+            fixed,
         });
     }
 
@@ -334,6 +565,7 @@ impl Ctx {
                 spans: self.prelude.clone(),
                 source_line: line,
                 blank: true,
+                fixed: false,
             });
         }
     }
@@ -353,6 +585,25 @@ fn split_code_literal(literal: &str) -> Vec<String> {
         .map(|line| line.strip_suffix('\r').unwrap_or(line).to_string())
         .collect();
     if out.last().is_some_and(|line| line.is_empty()) {
+        out.pop();
+    }
+    out
+}
+
+/// The YAML lines of a frontmatter block: the literal's delimiter lines and a
+/// trailing blank are dropped, so only the content renders.
+fn frontmatter_lines(literal: &str) -> Vec<String> {
+    let mut out = split_code_literal(literal);
+    while out.last().is_some_and(|line| line.is_empty()) {
+        out.pop();
+    }
+    if out.first().is_some_and(|line| line.trim() == "---") {
+        out.remove(0);
+    }
+    if out.last().is_some_and(|line| line.trim() == "---") {
+        out.pop();
+    }
+    while out.last().is_some_and(|line| line.is_empty()) {
         out.pop();
     }
     out
@@ -438,6 +689,12 @@ mod tests {
     }
 
     #[test]
+    fn code_rows_are_marked_fixed() {
+        let doc = render("```\nlet x = 1;\n```\n");
+        assert!(doc.rows.iter().any(|row| row.fixed && row.source_line == 2));
+    }
+
+    #[test]
     fn ordered_list_numbers_and_nested_bullets() {
         let doc = render("1. first\n2. second\n   - nested\n");
         let rows = plain_rows(&doc);
@@ -471,12 +728,24 @@ mod tests {
 
     #[test]
     fn thematic_break_is_a_rule() {
-        let doc = render("---\n");
+        // A leading `---` is frontmatter in emi's dialect; use `***` for a
+        // rule that starts a document.
+        let doc = render("***\n");
         assert!(
             doc.rows[0]
                 .spans
                 .iter()
                 .any(|s| s.role == Role::ThematicBreak)
+        );
+    }
+
+    #[test]
+    fn mid_file_rule_stays_a_rule() {
+        let doc = render("text\n\n---\n");
+        assert!(
+            doc.rows.iter().any(
+                |r| r.source_line == 3 && r.spans.iter().any(|s| s.role == Role::ThematicBreak)
+            )
         );
     }
 
@@ -504,5 +773,79 @@ mod tests {
         assert!(doc.rows.is_empty());
         assert!(doc.headings.is_empty());
         assert_eq!(doc.total_source_lines, 0);
+        assert!(doc.source_lines.is_empty());
+    }
+
+    #[test]
+    fn strikethrough_text_gets_its_role() {
+        let doc = render("~~done~~ and *~~both~~*\n");
+        let row = &doc.rows[0];
+        assert!(
+            row.spans
+                .iter()
+                .any(|s| s.role == Role::Strikethrough && s.text == "done")
+        );
+    }
+
+    #[test]
+    fn task_list_items_render_checkboxes() {
+        let doc = render("- [x] shipped\n- [ ] pending\n");
+        let rows = plain_rows(&doc);
+        assert_eq!(rows, vec!["☑ shipped", "☐ pending"]);
+        let first = &doc.rows[0];
+        assert!(first.spans.iter().any(|s| s.role == Role::TaskList));
+    }
+
+    #[test]
+    fn table_renders_aligned_rows_with_divider() {
+        let doc =
+            render("| name | score |\n|:-----|------:|\n| ada  |    10 |\n| bob  |    42 |\n");
+        let rows = plain_rows(&doc);
+        assert_eq!(
+            rows,
+            vec![
+                "| name | score |",
+                "| ---- | ----- |",
+                "| ada  |    10 |",
+                "| bob  |    42 |",
+            ]
+        );
+        // Widths: name len 4, score len 5. Header "score" padded left (right
+        // aligned), body "10"/"42" padded left to width 5.
+        assert!(doc.rows.iter().any(|r| r.fixed));
+        let header = &doc.rows[0];
+        assert!(
+            header
+                .spans
+                .iter()
+                .any(|s| s.role == Role::TableHeader && s.text == "score")
+        );
+    }
+
+    #[test]
+    fn frontmatter_parses_and_flags_doc() {
+        let doc = render("---\ntitle: My Doc\ntags: [a, b]\n---\n\n# Body\n");
+        assert!(doc.has_frontmatter);
+        let fm_rows: Vec<&crate::core::model::Row> = doc
+            .rows
+            .iter()
+            .filter(|r| r.spans.iter().any(|s| s.role == Role::Frontmatter))
+            .collect();
+        let text: Vec<String> = fm_rows
+            .iter()
+            .map(|r| r.spans.iter().map(|s| s.text.as_str()).collect::<String>())
+            .collect();
+        assert_eq!(text, vec!["title: My Doc", "tags: [a, b]"]);
+        assert!(fm_rows.iter().all(|r| r.fixed));
+        // Frontmatter occupies source lines 2 and 3.
+        assert_eq!(fm_rows[0].source_line, 2);
+        assert_eq!(fm_rows[1].source_line, 3);
+    }
+
+    #[test]
+    fn source_lines_store_the_bytes() {
+        let doc = render("alpha\nbeta\n");
+        assert_eq!(doc.source_lines, vec!["alpha", "beta"]);
+        assert_eq!(doc.total_source_lines, 2);
     }
 }

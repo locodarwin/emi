@@ -10,3 +10,4 @@ readme = "README.md"
 comrak = { version = "0.56.0", default-features = false }
 crossterm = "0.29.0"
 ratatui = "0.29"
+unicode-width = "=0.2.0"

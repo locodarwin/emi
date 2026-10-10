@@ -1,0 +1,27 @@
+SIZE=40x12
+SCREEN:
+Scores                                  
+                                        
+| name | score | notes                  
+| ---- | ----- | -----------------------
+| ada  |    10 | loves math             
+| bob  |    42 | answers everything corr
+| cy   |     7 | new here               
+                                        
+                                        
+                                        
+                                        
+                                        
+ATTRS:
+111111..................................
+........................................
+TTHHHHTTTHHHHHTTTHHHHHTTTTTTTTTTTTTTTTTT
+TTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTT
+TT...TTTTTTT..TTT..........TTTTTTTTTTTTT
+TT...TTTTTTT..TTT.......................
+TT..TTTTTTTTT.TTT........TTTTTTTTTTTTTTT
+........................................
+........................................
+........................................
+........................................
+........................................
