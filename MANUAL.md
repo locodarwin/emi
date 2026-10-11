@@ -94,8 +94,7 @@ Reading is the default mode: the rendered document, with no cursor.
 tables and horizontal rules do not: they keep their columns, and `h`/`l` pan
 them sideways when they are wider than the window. The pan applies to those
 rows only, so prose stays put while the table beside it moves. With wrap off
-(`z`), long prose lines are clipped at the right edge; panning them is not yet
-implemented.
+(`z`), nothing wraps, so `h`/`l` pan every row, prose included.
 
 **Frontmatter.** A `---`-delimited YAML block at the top of the file renders
 as itself, dimmed. `f` collapses it to a single row and back.

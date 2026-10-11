@@ -350,6 +350,19 @@ fn golden_wrap_disabled_at_narrow_width() {
         false,
         None,
     );
+    // And panned: with wrap off every row pans, prose included, so the tail
+    // of a long paragraph is reachable. It was not, until the layout started
+    // marking unwrapped rows as fixed.
+    check_document(
+        "inline.nowrap.xscroll",
+        &read_fixture("inline"),
+        24,
+        10,
+        0,
+        12,
+        false,
+        None,
+    );
 }
 
 #[test]

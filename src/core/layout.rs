@@ -104,7 +104,12 @@ impl Layout {
                     logical,
                     source_line: row.source_line,
                     spans,
-                    fixed: row.fixed,
+                    // `fixed` means "this row does not wrap, so it pans". A
+                    // code row is that by nature; with wrap off, every row
+                    // is. Before this, `z` turned wrap off and left the tail
+                    // of every long paragraph clipped and unreachable,
+                    // because the painter panned only the rows born fixed.
+                    fixed: row.fixed || !wrap,
                     blank: row.blank,
                 });
                 if i == 0 {
@@ -437,6 +442,22 @@ mod tests {
     use crate::core::layout::Layout;
     use crate::core::md::render;
     use crate::core::model::{CalloutKind, Role, Span};
+
+    #[test]
+    fn with_wrap_off_every_row_pans() {
+        // A row that does not wrap is a row that pans; that is what `fixed`
+        // means to the painter and the mouse. Prose is born unfixed and
+        // becomes fixed when the view stops wrapping it.
+        let doc = render("A paragraph of prose.\n\n```\ncode\n```\n");
+        let wrapped = Layout::build(&doc, 80, true, false);
+        let prose = wrapped.rows.iter().find(|r| !r.blank && !r.fixed);
+        assert!(prose.is_some(), "wrapped prose is not fixed");
+        let unwrapped = Layout::build(&doc, 80, false, false);
+        assert!(
+            unwrapped.rows.iter().filter(|r| !r.blank).all(|r| r.fixed),
+            "with wrap off, every row pans"
+        );
+    }
 
     #[test]
     fn a_layout_at_one_or_no_columns_terminates() {

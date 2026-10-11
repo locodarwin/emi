@@ -526,11 +526,11 @@ agenda.
     It read `!line.is_empty()` after pushing the word, where that is always
     true, so the first word on a line was charged for a separator it does not
     have. Every pane now wraps at its real width; five snapshots moved.
-  - **Unwrapped prose cannot be panned.** `h`/`l` move `x_scroll`, but `paint`
-    honors it only for `fixed` rows, so turning wrap off (`z`) on a long
-    paragraph leaves the tail of every line unreachable. Pan was specified for
-    code and tables, which are the fixed rows, so this is a gap in `z` rather
-    than a regression: either `z` should pan, or it should say it cannot.
+  - ~~**Unwrapped prose cannot be panned.**~~ **Fixed 2026-10-11.** `fixed`
+    means "this row does not wrap, so it pans"; a code row is that by nature
+    and, with wrap off, every row is. The layout now marks them so, and the
+    painter and the mouse, which both already read the flag, needed nothing.
+    `z` pans.
   - ~~A wrapped list item's continuation rows start at column zero instead of
     hanging under the item's text.~~ **Fixed 2026-10-10.** A marker that opens
     a block - a bullet, an ordered number, a task checkbox, a footnote's
