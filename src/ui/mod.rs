@@ -76,6 +76,11 @@ fn draw_row(
         .filter(|query| !query.is_empty())
         .map(|query| find_match_ranges(&Layout::row_text(row), query))
         .unwrap_or_default();
+    // `x` is the column in the row's own text; `col` is the column on the
+    // screen. They differ by the pan, and conflating them was the whole of
+    // the bug this names: a panned row dropped its first `x_scroll` columns
+    // and left everything else where it was, so panning erased the head of
+    // a line without ever reaching its tail.
     let mut x = 0usize;
     let mut gci = 0usize;
     'spans: for span in &row.spans {
@@ -86,7 +91,11 @@ fn draw_row(
                 gci += 1;
                 continue;
             }
-            if x >= width {
+            let col = match row.fixed {
+                true => x - x_scroll,
+                false => x,
+            };
+            if col >= width {
                 break 'spans;
             }
             let matched = hits.iter().any(|(start, end)| gci >= *start && gci < *end);
@@ -95,13 +104,13 @@ fn draw_row(
             } else {
                 style
             };
-            let bx = area.x + x as u16;
+            let bx = area.x + col as u16;
             let by = area.y + y as u16;
             let cell = &mut buf[(bx, by)];
             cell.set_symbol(&ch.to_string());
             cell.set_style(style);
             if let Some(roles) = roles.as_mut() {
-                let col = area.x as usize + x;
+                let col = area.x as usize + col;
                 let row_index = area.y as usize + y;
                 if let Some(cells) = roles.get_mut(row_index)
                     && let Some(slot) = cells.get_mut(col)

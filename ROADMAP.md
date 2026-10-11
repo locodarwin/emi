@@ -368,6 +368,16 @@ And two in task 4's committed keybinding code, found the same way:
   the embedded files from disk each time. Fine for a handful of small notes
   and not fine for a document that pulls in many; it belongs with milestone
   7's large-file work, which needs an incremental render anyway.
+- ~~Panning a fixed row erased its head instead of revealing its tail.~~
+  **Fixed 2026-10-11.** `draw_row` skipped the row's first `x_scroll`
+  characters and then painted the rest at the column they already had, so
+  `h`/`l` on a wide table blanked the left of each row and left the right of
+  it exactly as clipped as before: the pan could hide text but never reach
+  any. A row's own column and the screen column are now separate values.
+  Found while checking that a code row still pans now that it holds many
+  spans rather than one. The same fix lines a visual selection up with the
+  text it selects, because `paint_selection` had always subtracted the pan
+  and so was highlighting the blanked cells.
 - Rust is not in the v1 highlighting set, which emi's own documentation
   notices: every code block in `README.md`, in `HANDOFF.md` and in the `code`
   fixture is Rust, and all of them keep the plain look. It is the obvious
