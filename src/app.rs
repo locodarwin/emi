@@ -142,6 +142,7 @@ which lists every command with its key):
   w / wall                 write this file / every changed file
   q / q!                   quit (asking about changes) / quit regardless
   copy plain|ansi|source   copy the rendered view, or the raw source
+  export-html / export-pdf standalone HTML, or a PDF through a converter
   theme-default / theme-light / theme-minimal   switch theme for this run
   keymap-vim / keymap-modeless  switch keymap for this run
   save-session             remember these files, windows and cursors

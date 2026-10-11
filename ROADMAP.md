@@ -355,7 +355,11 @@ And two in task 4's committed keybinding code, found the same way:
 2. Large files: lazy parse or re-lex watermark so a hundred-thousand-row file stays responsive; a damage-pass over premature rendering.
 3. Correctness passes: wide characters and combining marks, CRLF files, non-UTF-8 error path, resizing from tiny sizes, terminal restoration on exit and signals.
 4. Docs: real `MANUAL.md`, finished `README.md`, `ROADMAP.md` current, `HANDOFF.md` ready for the next builder.
-5. Release profile and a `cargo install` path that works from a clean machine.
+5. Release profile and a `cargo install` path that works from a clean
+   machine. `make install` depends on `build`, so `sudo make install` compiles
+   as root and leaves a `target/` the user no longer owns - which is how this
+   repository's own `target/` ended up root-owned. Either break that
+   dependency or make the install step refuse to build.
 6. **Done when:** the manual matches the binary, the test gate is green from a clean build, and a fresh `cargo install` runs.
 
 ## Open items
@@ -382,6 +386,11 @@ And two in task 4's committed keybinding code, found the same way:
   spans rather than one. The same fix lines a visual selection up with the
   text it selects, because `paint_selection` had always subtracted the pan
   and so was highlighting the blanked cells.
+- `root` in the config file does not expand `~`. `root = "~/notes"` is taken
+  literally, `canonicalize` fails on it and the path is used as written, so
+  the browser and picker start somewhere that does not exist. A config file is
+  exactly where someone writes a tilde; CONFIG_EXAMPLES and the README both
+  show an absolute path, which documents the limitation rather than fixing it.
 - Rust is not in the v1 highlighting set, which emi's own documentation
   notices: every code block in `README.md`, in `HANDOFF.md` and in the `code`
   fixture is Rust, and all of them keep the plain look. It is the obvious
