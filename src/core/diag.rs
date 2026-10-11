@@ -204,8 +204,10 @@ pub fn broken_links(
 
     let mut out = Vec::new();
     let mut seen: HashSet<(usize, &str)> = HashSet::new();
+    // One tree for every link: the fallback for a bare name walks it.
+    let tree = links::Tree::new(root);
     for link in links {
-        if let Resolution::Missing(_) = links::resolve(current_file, root, &link.target)
+        if let Resolution::Missing(_) = links::resolve_in(&tree, current_file, &link.target)
             && seen.insert((link.source_line, link.target.as_str()))
         {
             out.push(Diagnostic {

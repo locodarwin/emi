@@ -11,6 +11,7 @@
 //!   first markdown file in the tree whose stem matches (case-insensitive),
 //! * a target that resolves nowhere is offered for creation.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use crate::core::files;
@@ -60,6 +61,53 @@ fn has_markdown_extension(segment: &str) -> bool {
 /// Resolve `target` against the tree rooted at `root`, as linked from
 /// `current_file`.
 pub fn resolve(current_file: &Path, root: &Path, target: &str) -> Resolution {
+    resolve_in(&Tree::new(root), current_file, target)
+}
+
+/// The markdown files under a root, scanned once and asked many times.
+///
+/// A bare name that is not a sibling falls back to a tree-wide match on the
+/// file stem, and finding that means walking the tree. Done per link, as it
+/// was, the broken-link pass walked the tree once for every missing wikilink
+/// on every keystroke: a thousand-link note in a three-hundred-file tree
+/// cost two hundred milliseconds a character. The walk is now lazy and
+/// shared across every link resolved against the same tree, and a tree that
+/// never needs it never does it.
+pub struct Tree<'a> {
+    root: &'a Path,
+    stems: std::cell::OnceCell<HashMap<String, PathBuf>>,
+}
+
+impl<'a> Tree<'a> {
+    pub fn new(root: &'a Path) -> Self {
+        Tree {
+            root,
+            stems: std::cell::OnceCell::new(),
+        }
+    }
+
+    /// The first file in scan order whose stem is `stem`, ignoring case -
+    /// the same answer the per-link walk gave.
+    fn by_stem(&self, stem: &str) -> Option<PathBuf> {
+        self.stems
+            .get_or_init(|| {
+                let mut stems = HashMap::new();
+                for path in files::scan_markdown(self.root) {
+                    let Some(name) = path.file_stem().and_then(|s| s.to_str()) else {
+                        continue;
+                    };
+                    stems.entry(name.to_ascii_lowercase()).or_insert(path);
+                }
+                stems
+            })
+            .get(&stem.to_ascii_lowercase())
+            .cloned()
+    }
+}
+
+/// [`resolve`], against a tree whose scan is shared.
+pub fn resolve_in(tree: &Tree, current_file: &Path, target: &str) -> Resolution {
+    let root = tree.root;
     let target = target.trim();
     if target.is_empty() {
         return Resolution::Anchor;
@@ -126,12 +174,7 @@ pub fn resolve(current_file: &Path, root: &Path, target: &str) -> Resolution {
     if sibling.exists() {
         return Resolution::Existing(sibling);
     }
-    let stem = path_part.to_ascii_lowercase();
-    if let Some(found) = files::scan_markdown(root).into_iter().find(|path| {
-        path.file_stem()
-            .and_then(|s| s.to_str())
-            .is_some_and(|s| s.eq_ignore_ascii_case(&stem))
-    }) {
+    if let Some(found) = tree.by_stem(path_part) {
         return Resolution::Existing(found);
     }
     Resolution::Missing(sibling)
