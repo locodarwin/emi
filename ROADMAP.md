@@ -311,6 +311,8 @@ And two in task 4's committed keybinding code, found the same way:
 
 ### Milestone 6 - Extended rendering
 
+**Complete, and approved by Shawn on 2026-10-11.**
+
 1. **DONE** Callouts: `> [!type]` blockquotes render as distinct blocks - a
    tinted bar and a bold title row, the body left as ordinary prose. comrak's
    `alerts` extension parses them, so the type is case-insensitive and
@@ -345,7 +347,7 @@ And two in task 4's committed keybinding code, found the same way:
 7. **DONE** Export: standalone HTML with embedded styles, and PDF by handing that HTML to a converter, **settled 2026-10-10**. `:export-html` writes `notes.html` beside `notes.md`, overwriting it the way every other markdown-to-HTML tool does and naming it in the status line. `:export-pdf` writes the same HTML to a temp file and runs the first converter it finds on `PATH`; with none installed it keeps the HTML as `notes.html` and names the four it looked for. `export.pdf_command` replaces the probe with a template taking `{html}` and `{pdf}`, and a configured command that is missing is an error rather than a reason to fall back: setting it was the act of choosing. No new Rust dependency.
    Three decisions the plan did not settle. **The export re-parses**, which `render_out` deliberately does not: an exported file goes to someone else, and a reader of it wants `<h1>`, `<ul>` and `<a href>` rather than a transcript of a terminal screen. Rows of styled spans would have been a screenshot in HTML's clothing. The cost is that a quirk of the reading is not necessarily a quirk of the export, so both read the same comrak options, every construct has an export test, and a code block is painted by the milestone 6 lexer through comrak's own highlighter hook rather than by anything second.
    **An embed expands**, seamlessly and with no gutter: the reader transcludes the note, so an export showing the directive would be a different document, and a gutter saying "this came from elsewhere" is only useful to someone who can go and look. A failure comes out as the same bracketed text the reader shows.
-   **The page carries the theme being read in,** so a dark theme exports a dark page. Switching silently to the light palette would be the friendlier PDF and the more surprising program; `theme = "light"` is one line and is the answer for paper.
+   **The page carries the theme being read in,** so a dark theme exports a dark page. Switching silently to the light palette would be the friendlier PDF and the more surprising program; `theme = "light"` is one line and is the answer for paper. **Confirmed by Shawn on 2026-10-11:** export what is on screen, and no hidden rule to learn.
    typst was in the settled probe order and is gone from it: it compiles its own markup and cannot read HTML at all, so probing for it would only ever have found a tool that could not do the job. The order is weasyprint, a headless chromium under any of its packaged names, wkhtmltopdf, then pandoc, which is last because it is the one converter that throws the embedded stylesheet away and re-typesets through LaTeX.
 8. **DONE.** Each construct has fixtures and golden screens, and the exports produce valid files: the HTML is tag-balanced and standalone under test, and the PDF path is tested through a stand-in converter rather than against whatever happens to be installed on the machine running the suite.
 
