@@ -459,6 +459,101 @@ agenda.
    the gate from a clean checkout on every push; and `cargo install --path .`
    from a fresh clone of `a254f27` produced a 2.17MB binary that opened a file.
 
+### Milestone 8 - Deferred features, a dependency refresh, hardening
+
+**Started 2026-10-11**, the day milestone 7 was approved. The handoff offered
+four directions and Shawn took three: the features the plan deferred, the
+hardening the open items describe, and the ratatui upgrade the parser note
+has carried since milestone 1. More languages were offered and not taken.
+Order is risk order: the upgrade first, while the goldens are a clean
+baseline and before any new code is written against the old API; then the
+two small features; then the one large one; then the hunt.
+
+1. Dependency refresh: ratatui 0.29 to 0.30. The 0.30 line rebuilt the crate
+   around `ratatui-core`; what reaches emi is a `Backend::Error` associated
+   type (`TestBackend` is now infallible, the crossterm backend still `io`),
+   `Style` no longer being `Styled`, and `unicode-width` no longer pinned to
+   exactly 0.2.0 by ratatui itself, which is the only reason emi pins it.
+   Loosen the pin if the goldens hold under 0.2.2 and keep it if they move:
+   a width table is a rendering decision and changing one is its own commit.
+   crossterm stays at 0.29, the newest, and signal-hook stays on crossterm's
+   0.3. **The gate is the goldens unchanged**; an upgrade that moves a
+   screen has changed something it was not asked to.
+2. Regex in-file search. `/` takes a regular expression, case-insensitive as
+   the literal search was; `regex-lite`, which is one crate with no
+   dependencies and leaves out backreferences and look-around, neither of
+   which a document search needs. A pattern that does not compile - which is
+   every pattern between typing `(` and typing `)` - is searched literally
+   and the status line says so, so the incremental highlight keeps working
+   while the pattern is half-typed. The cross-file search stays literal: it
+   is a live filter over every file in the tree, a half-typed `.*` over five
+   thousand files is a different cost, and its hits are listed rather than
+   highlighted. `R` replace stays literal for the same reason it was: the
+   preview shows what will change, and a regex replacement with captures is
+   a feature in its own right rather than a flag on this one.
+3. Spellcheck, in the diagnostics. The checker is a program on `PATH`, the
+   way the PDF converter is: `hunspell -l` first, then `aspell list`, each
+   reading words on stdin and printing the ones it does not know; a
+   `spell_command` in the config replaces the probe and, like `pdf_command`,
+   is an error if it is not installed; `spell = false` turns the pass off.
+   Only prose is checked - plain, emphasized, strong, struck and linked text,
+   headings, quotes, callouts, list and table text, footnotes - and never
+   code, math, a URL, frontmatter, or the inside of an embed, whose problems
+   belong to its own file. Each misspelling is a diagnostic naming the line
+   and the word, so `D` lists them and `Enter` jumps, with the structural
+   problems and broken links in line order as before. The checker is spawned
+   over the words emi has not asked about yet, with the answers kept per
+   word, so the first pass over a document costs one process and a freshen
+   that adds no new word costs nothing. A word list at
+   `~/.config/emi/words`, one per line, is read at startup and `a` in the
+   diagnostics overlay appends the selected word to it. No squiggles, no
+   suggestions: the question deferred was "which words are wrong", and that
+   is what is answered.
+4. Inline images, over the kitty graphics protocol. **Shawn's terminal
+   speaks kitty's protocol**, settled 2026-10-11, so that is the one built;
+   sixel and iTerm2 are a different transport behind the same reservation
+   and can follow if wanted. `images = "auto"` (the default), `"kitty"` or
+   `"off"`: auto means `TERM=xterm-kitty`, `KITTY_WINDOW_ID`, a
+   `TERM_PROGRAM` of WezTerm or ghostty, or `KONSOLE_VERSION`, and never
+   under tmux, which does not pass the sequences through without a
+   configuration emi cannot see. The layout keeps the placeholder row as the
+   caption, so `M` and the alt text still work, and reserves rows under it
+   sized from the file's pixel dimensions and the terminal's cell size,
+   capped at half the pane's height and its full width; a terminal that
+   reports no pixel size gets the placeholder alone. After ratatui draws a
+   frame, every placement is deleted and each visible reservation is placed
+   by image id with the protocol's column and row count, so the terminal
+   scales, and a crop for the rows the scroll has taken off the top. An
+   image is transmitted once per path and again if the file's mtime moves.
+   PNG and JPEG, decoded by the `image` crate with only those two decoders
+   on; a file that is missing or will not decode stays a placeholder that
+   says why, as an embed failure does. The goldens freeze the reservation
+   rows and a unit test freezes the escape bytes; the picture itself can
+   only be checked by eye in a kitty window, and was.
+5. Hardening. The three open items: a ZWJ emoji sequence occupies one
+   cluster's width rather than one cell per member, by grapheme
+   segmentation - `unicode-segmentation` is already in the tree through
+   ratatui - with the editor's cursor moving by cluster to match; the
+   embedded files are cached by path and mtime across renders; links inside
+   embedded content stay uncollected, deliberately, as recorded. Then the
+   corpus over everything on the machine and a pty session over real files,
+   with each defect found committed on its own.
+6. Docs: `MANUAL.md` for the new keys, commands and settings (the manual test
+   enforces the command and flag half), `README.md`, `CONFIG_EXAMPLES.md`,
+   `HANDOFF.md` rewritten, this file closed.
+7. **Done when:** the gate is green, the goldens moved only where a task
+   meant them to, the corpus is clean, and each of the four features has
+   been seen working in a terminal rather than only in a test.
+
+Keys and settings added in Milestone 8:
+
+| Key / setting | Action |
+| --- | --- |
+| `/` | now a regular expression; a pattern that does not compile is searched literally |
+| `a` (diagnostics) | add the selected misspelling to `~/.config/emi/words` |
+| `spell`, `spell_command` | spellcheck on or off; a checker command replacing the probe |
+| `images` | `auto`, `kitty` or `off` |
+
 ## Open items
 
 - Parser: **comrak, settled during Milestone 1.** comrak 0.56.0 with `default-features = false` (the default features drag in a CLI, syntect-onig — a C regex build — and bon; none needed). Its AST has source positions on every node plus alerts/callouts, wiki links and math nodes that later milestones use. ratatui pinned to the 0.29 series for its stable, classic API; the 0.30 rewrite (no_std core, Termina) is a future upgrade item.
