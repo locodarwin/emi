@@ -132,8 +132,25 @@ fn is_delimiter_row(line: &str) -> bool {
 
 /// A row's cells, without the empties that sit outside its outer pipes.
 /// Both `| a | b |` and `| a | b` hold two.
+///
+/// A `\|` is an escaped pipe inside a cell rather than a cell boundary, which
+/// is how a table documents a command spelled `plain|ansi|source`. Splitting
+/// on it counted that row as four cells against a two-cell delimiter row, and
+/// said emi's own README held a malformed table.
 fn cells(line: &str) -> Vec<&str> {
-    let mut parts: Vec<&str> = line.trim().split('|').map(str::trim).collect();
+    let trimmed = line.trim();
+    let bytes = trimmed.as_bytes();
+    let mut parts: Vec<&str> = Vec::new();
+    let mut start = 0;
+    for (at, ch) in trimmed.char_indices() {
+        // A backslash is ASCII, so a byte before a `|` that is not one is
+        // never the tail of a multi-byte character.
+        if ch == '|' && (at == 0 || bytes[at - 1] != b'\\') {
+            parts.push(trimmed[start..at].trim());
+            start = at + 1;
+        }
+    }
+    parts.push(trimmed[start..].trim());
     if parts.first().is_some_and(|cell| cell.is_empty()) {
         parts.remove(0);
     }
@@ -254,6 +271,13 @@ mod tests {
             messages(bad),
             vec![(3, "table row has 3 cells, delimiter row has 2".to_string())]
         );
+    }
+
+    #[test]
+    fn an_escaped_pipe_stays_inside_its_cell() {
+        // How a table documents a command spelled `plain|ansi|source`.
+        let text = "| Command | Does |\n| --- | --- |\n| `:copy a\\|b\\|c` | copies |\n";
+        assert!(messages(text).is_empty(), "{:?}", messages(text));
     }
 
     #[test]
