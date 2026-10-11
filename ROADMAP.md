@@ -430,10 +430,16 @@ And two in task 4's committed keybinding code, found the same way:
    fix.
 4. Docs: real `MANUAL.md`, finished `README.md`, `ROADMAP.md` current, `HANDOFF.md` ready for the next builder.
 5. Release profile and a `cargo install` path that works from a clean
-   machine. `make install` depends on `build`, so `sudo make install` compiles
-   as root and leaves a `target/` the user no longer owns - which is how this
-   repository's own `target/` ended up root-owned. Either break that
-   dependency or make the install step refuse to build.
+   machine. **Done 2026-10-11.** `[profile.release]` turns on LTO, one
+   codegen unit and symbol stripping: 3.49MB to 2.17MB, and a panic still
+   says its file and line through the hook, which does not need a symbol
+   table. Panics keep unwinding so the terminal guard's `Drop` runs as well.
+   `make install` no longer depends on `build`: it copies the binary and
+   refuses, with a message, if there is none. `sudo make install` used to
+   compile as root and leave a `target/` the user could not write to, which
+   is how this repository's own came to be root-owned for two milestones.
+   The clean-machine path is `git clone` then `cargo install --path .`,
+   verified against a fresh clone of the committed tree.
 6. **Done when:** the manual matches the binary, the test gate is green from a clean build, and a fresh `cargo install` runs.
 
 ## Open items

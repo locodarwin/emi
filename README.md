@@ -72,14 +72,16 @@ cd emi
 cargo install --path .
 ```
 
-Or install the binary with make, which honours `PREFIX`:
+Or build and install with make, which honours `PREFIX` (`/usr/local` by
+default):
 
 ```sh
-make install PREFIX=~/.local     # builds, then installs ~/.local/bin/emi
+make build                       # as yourself
+sudo make install                # copies one file; the only step that may need root
 ```
 
-`make install` builds first, so run it as yourself and point `PREFIX` somewhere
-you can write. Building as root leaves a `target/` directory you no longer own.
+`make install` only copies the binary and refuses if there is none, so a
+`sudo make install` can never leave you with a `target/` owned by root.
 
 ## Quick start
 
