@@ -228,7 +228,7 @@ Paste is the one place emi runs an external program, and the only exception to
 is a fixed table of known clipboard programs, run directly rather than through
 a shell. Copying remains entirely in-band over OSC 52.
 
-### Milestone 5 - Config, themes, command palette, session
+### Milestone 5 - Config, themes, command palette, session (DONE, 2026-10-10)
 
 Config format **decided 2026-10-10**: TOML, at `$XDG_CONFIG_HOME/emi/config.toml`
 falling back to `~/.config/emi/config.toml`, the same path on every platform.
@@ -242,14 +242,65 @@ Precedence is settled: `--keymap` flag > `EMI_KEYMAP` > config file > built-in
 default. The flag has to win or it is not a flag. A missing config file is not
 an error - emi uses its defaults.
 
-1. Config file at that path: keymap, theme, wrap default, tab width, tree start
-   directory. Unknown keys are an error naming the file and key, not a silent
-   default; a missing file is fine.
-2. Themes: the role-to-color resolution with terminal color depth detection; ship a Catppuccin-style default, a light theme and a minimal theme.
-3. Command palette over a command table (every action one record), plus the `:` command line.
-4. Keymap remapping through the config.
-5. Session persistence: session file with open files, layout and cursors; no-arg `emi` restores; save/clear commands.
-6. **Done when:** two sessions can be different, settings change behavior, and every command is reachable from the palette and documented.
+1. **DONE** Config file at that path: keymap, theme, wrap default, tab width,
+   tree start directory. Unknown keys are an error naming the file and key, not
+   a silent default; a missing file is fine.
+2. **DONE** Themes: the role-to-colour resolution with terminal colour depth
+   detection; a Catppuccin-style default, a light theme and a minimal theme
+   that carries structure on weight instead of colour.
+3. **DONE** Command palette over a command table - 51 records, each with a
+   name, a description and its key - plus the `:` command line. `F1` or
+   `Ctrl-Shift-P` opens the palette; `F1` exists because not every terminal
+   can send the chord, and a feature reachable only through a chord some
+   terminals lack is not reachable.
+4. **DONE** Keymap remapping through the config, `[keys.normal]` and
+   `[keys.insert]`, each entry a key and a command *name* from the table.
+5. **DONE** Session persistence: `session.toml` with the open files, the window
+   layout and every view's cursor, scroll and wrap; no-arg `emi` restores it;
+   `:save-session` and `:clear-session`.
+6. **DONE** Two sessions can be different, settings change behaviour, and every
+   command is in the palette and in `CONFIG_EXAMPLES.md`.
+
+Session shape, settled while building task 5: the window tree is **not** stored
+as a tree. Each visible window is recorded as its rectangle, in fractions of
+the screen, and `Window::from_leaves` works the shape back out of the
+rectangles on restore. Fractions because a session saved on a wide terminal
+has to reopen sensibly on a narrow one; rectangles rather than the tree because
+the depth-first leaf order plus each leaf's place is all the shape there is,
+and a serialised tree would have pinned the split ratios to a screen size that
+no longer applies.
+
+Three things found and fixed on review of task 5 before it was committed, all
+of the same kind - code that existed and was tested in isolation but was not
+reached, or was reached wrongly, from the path a user takes:
+
+- **The restore was never wired in.** `restore_session` was written and unit
+  tested, but startup only read the session's *file list* and opened it like a
+  command line, so a no-arg `emi` came back with one window, no splits and
+  every cursor at line 1. `main` now applies the session over the workspace
+  and names any file that has gone missing on the status line.
+- **Focus came back to the wrong pane.** The restore matched the saved active
+  view by its *file*, so with two views on one file - the case splits exist for
+  - it always landed on the first of them. It maps saved view to restored view
+  instead, the same mapping the windows already used.
+- **`:save-session` measured the wrong screen.** It passed the focused
+  window's content rows as the screen height, which scaled every stored
+  fraction by however far that one pane fell short of the screen.
+
+And two in task 4's committed keybinding code, found the same way:
+
+- **An uppercase key could not be bound.** `Key::parse` lowercased the whole
+  name before reading it, so `Z = "stats"` bound lowercase `z` and quietly
+  stole the wrap toggle. The reader binds `S`, `D`, `L`, `R` and `G` alongside
+  their lowercase counterparts, so half the keymap was unreachable by the
+  feature that exists to remap it. Case is now significant for a single
+  character and still ignored for the words, and `shift-j` is accepted as
+  another spelling of `J`.
+- **An unknown command name was accepted.** `Bindings`' own documentation said
+  a name that matches nothing is a parse error; nothing checked it, so such a
+  binding loaded cleanly and did nothing when pressed. The check needs the
+  command table, which lives above `core`, so `config::unknown_command` takes
+  the list of names and `main` supplies it.
 
 ### Milestone 6 - Extended rendering
 
@@ -282,5 +333,12 @@ an error - emi uses its defaults.
   export backend (milestone 6, task 7) and the v1 syntax-highlighting language
   set (milestone 6, task 6 - the proposal is Rust, C/C++, Python,
   TypeScript/JavaScript, JSON, YAML, TOML, shell, Go).
+- Small inconsistency left standing from milestone 5, recorded rather than
+  papered over: `--keymap cua` and `--theme catppuccin` are accepted on the
+  command line, because the flag goes through `Keymap::parse` and
+  `ThemeName::parse`, but the same spellings in the config file are rejected as
+  unknown variants, because the file goes through serde's derived
+  `Deserialize`. Either the aliases belong in both or in neither; a hand-written
+  `Deserialize` that calls `parse` is the fix if they stay.
 - Risk callout, flagged not buried: tabs and splits plus two keymaps is an ambitious first build; if the pair proves heavy, splits can follow tabs in a later milestone without changing the rest.
 - Remote: `git@github.com:locodarwin/emi.git` (HTTPS in use), **private**, created 2026-10-10 at the end of Milestone 3. `main` tracks `origin/main`; CI (`.github/workflows/test.yml`) runs make build + make test on push.

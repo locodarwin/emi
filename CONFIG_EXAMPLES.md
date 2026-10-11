@@ -1,117 +1,143 @@
-# emi Configuration Examples
+# emi configuration
 
-This document provides examples of emi's TOML configuration file showing various settings and their usage.
+emi reads `$XDG_CONFIG_HOME/emi/config.toml`, falling back to
+`~/.config/emi/config.toml`, and writes its session beside it as
+`session.toml`. One path on every platform.
 
-## Basic Configuration
+A missing config file is not an error - emi runs on its defaults. A file that
+exists and cannot be used *is* one, and the message names the file and the key
+so it can be fixed, because a typo that silently falls back to the default
+looks exactly like having set the value.
+
+## Every setting
 
 ```toml
-# Basic configuration with default settings
-keymap = "vim"
-theme = "default"
-wrap = true
-tab_width = 4
+keymap    = "vim"      # vim (default) or modeless
+theme     = "default"  # default, light or minimal
+wrap      = true       # whether a newly opened view soft-wraps; `z` still toggles one
+tab_width = 4          # cells a tab character is drawn across in the editor
+root      = "/home/shawn/notes"   # where the browser and picker start
 ```
 
-## Complete Configuration Example
+Every key is optional. `root` defaults to the directory of the first file
+opened; the rest default to the values above.
+
+Precedence, for the two settings that have more than one source:
+
+| Setting | Order |
+| --- | --- |
+| keymap | `--keymap` flag, then `EMI_KEYMAP`, then this file, then `vim` |
+| theme | `--theme` flag, then this file, then `default` |
+
+A flag has to win or it is not a flag. An unrecognised `EMI_KEYMAP` is an
+error for the same reason an unknown config key is.
+
+The file takes only the names above. `--keymap cua` and `--theme catppuccin`
+are accepted on the command line as aliases for `modeless` and `default`, but
+the file is not: `keymap = "cua"` is rejected as an unknown variant. That is an
+inconsistency, recorded in ROADMAP's open items rather than papered over.
+
+## Keybindings
+
+Two tables, by mode. `[keys.normal]` is consulted while reading the rendered
+document; `[keys.insert]` while typing into the source. The same key can mean
+one thing in each, which is the point of having both.
+
+Each entry maps **a key** to **a command name**. The names are the command
+table's own - the same spellings the `:` line and the palette use - so one
+spelling works in all three places.
 
 ```toml
-# Complete configuration with all settings
-keymap = "modeless"
-theme = "light"
-wrap = false
-tab_width = 8
-root = "/home/user/documents"
-
 [keys.normal]
-# Normal mode keybindings
-j = "down"
-k = "up"
-h = "left"
-l = "right"
-gg = "top"
-G = "bottom"
-# Add custom keybindings as needed
-```
+Z         = "stats"          # uppercase keys are distinct from lowercase ones
+"ctrl-g"  = "diagnostics"
+f5        = "toggle-wrap"
+space     = "page-down"
 
-## Keymap Configuration
-
-```toml
-# Vim keymap (default)
-keymap = "vim"
-
-# Or modeless (CUA-style)
-keymap = "modeless"
-
-# Or with explicit CUA spelling
-keymap = "cua"
-```
-
-## Theme Configuration
-
-```toml
-# Default theme (Catppuccin-style dark)
-theme = "default"
-
-# Light theme
-theme = "light"
-
-# Minimal theme
-theme = "minimal"
-```
-
-## Session and Navigation Settings
-
-```toml
-# Set the root directory for file browser
-root = "/home/user/projects"
-
-# Wrap settings
-wrap = true  # Enable soft wrap by default
-tab_width = 4  # Tab character width in spaces
-```
-
-## Keybinding Overrides
-
-```toml
-# Override keybindings in normal mode
-[keys.normal]
-j = "down"
-k = "up"
-h = "left"
-l = "right"
-gg = "top"
-G = "bottom"
-
-# Override keybindings in insert mode  
 [keys.insert]
-# Insert mode bindings here
+"ctrl-u"  = "undo"
+"ctrl-y"  = "redo"
 ```
 
-## Error Handling
+### Writing a key
 
-Invalid configurations will produce clear error messages:
+| Written | Means |
+| --- | --- |
+| `j`, `Z`, `7` | that one character, case significant |
+| `space`, `enter`, `esc`, `tab`, `backtab`, `backspace`, `delete`, `insert` | a named key |
+| `home`, `end`, `pgup`, `pgdn`, `up`, `down`, `left`, `right` | a cursor key |
+| `f1` .. `f12` | a function key |
+| `ctrl-s`, `alt-x`, `shift-tab` | a chord, modifiers first |
 
-```toml
-# This would produce an error:
-invalid_setting = "value"  # Unknown key
+Separators are ignored and the words are case-insensitive, so `ctrl-s`,
+`ctrl_s`, `CTRL-S` and `ctrls` are one key. A single character is the
+exception: `j` and `J` are different keys, and `shift-j` is another way of
+writing `J`. A key name TOML would read as something else needs quoting -
+hence `"ctrl-u"` rather than `ctrl-u`.
+
+One key per entry. There are no multi-key sequences, so `gg` is not a key name
+and does not parse; the built-in vim keymap owns `gg`, `dd` and the operators.
+
+### Command names
+
+Any name from the command table. `F1` or `Ctrl-Shift-P` opens the palette,
+which lists all of them with their descriptions and their keys:
+
+```
+save            save-all          quit               quit-force
+copy-plain      copy-ansi         copy-source        copy
+next-view       previous-view     split-below        split-right
+close-window    keep-only         next-window        previous-window
+equalize        scroll-down       scroll-up          page-down
+page-up         top               bottom             toggle-wrap
+toggle-frontmatter                outline            next-heading
+previous-heading                  search             stats
+diagnostics     links             replace            toggle-task
+picker          browser           cross-file-search  edit
+read            undo              redo               yank-line
+paste           paste-before      theme-default      theme-light
+theme-minimal   keymap-vim        keymap-modeless    save-session
+clear-session
 ```
 
-Error message example: `/home/user/.config/emi/config.toml:1: invalid_setting is not a valid configuration key`
+A name that is not one of these is rejected at startup:
 
-## Session File Structure
+```
+emi: keys.normal: "j" is not usable - "down" is not a command
+```
 
-Session files are stored as `session.toml` beside the config and contain:
+Reported rather than ignored, because the alternative is a key that loads
+cleanly and then does nothing when it is pressed. A key name that does not
+parse is reported the same way.
+
+## Sessions
+
+`:save-session` records the open files, the window layout, and each view's
+cursor, scroll and wrap state. `emi` with no arguments reopens it;
+`:clear-session` forgets it. With nothing saved, bare `emi` prints its usage.
+
+The file is written beside the config and is meant to be readable:
 
 ```toml
-# Session file example
-files = ["/home/user/doc1.md", "/home/user/doc2.md"]
-active = 0
+files = [
+    "/home/shawn/notes/alpha.md",
+    "/home/shawn/notes/beta.md",
+]
+active = 1
 
 [[views]]
 file = 0
-line = 42
-col = 10
-scroll = 5
+line = 1
+col = 0
+scroll = 0
+x_scroll = 0
+wrap = true
+
+[[views]]
+file = 1
+line = 4
+col = 0
+scroll = 0
 x_scroll = 0
 wrap = true
 
@@ -119,15 +145,24 @@ wrap = true
 view = 0
 x = 0.0
 y = 0.0
-width = 1.0
+width = 0.5
+height = 1.0
+
+[[windows]]
+view = 1
+x = 0.5
+y = 0.0
+width = 0.5
 height = 1.0
 ```
 
-## Default Configuration
+`files` holds absolute paths, so a session restores the same files whatever
+directory emi is started from. `views` has one entry per view - including the
+ones held only as tabs - and `line` is 1-based. `windows` has one entry per
+*visible* window, as fractions of the screen rather than cell counts, so a
+session saved on a wide terminal reopens sensibly on a narrow one.
 
-If no config file exists, emi uses these defaults:
-- keymap = "vim"
-- theme = "default" 
-- wrap = true
-- tab_width = 4
-- root = None
+A file that has moved since the session was saved is named on the status line
+and the rest still opens. A session file that is corrupt is an error naming
+the file: losing a session quietly is worse than saying so and letting it be
+deleted.
