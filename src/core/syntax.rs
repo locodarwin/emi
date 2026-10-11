@@ -655,8 +655,14 @@ fn scan_number(rest: &str) -> Option<usize> {
         return None;
     }
 
-    let radix_prefixed =
-        rest.len() > 2 && first == '0' && matches!(&rest[1..2], "x" | "X" | "b" | "B" | "o" | "O");
+    // Characters, not bytes: `0–1` in a comment is a zero followed by a
+    // three-byte dash, and slicing the second byte of it is a panic.
+    let mut radix = rest.chars();
+    let radix_prefixed = first == '0'
+        && radix
+            .nth(1)
+            .is_some_and(|c| matches!(c, 'x' | 'X' | 'b' | 'B' | 'o' | 'O'))
+        && radix.next().is_some();
     let mut i = if radix_prefixed { 2 } else { 0 };
     let mut seen_dot = false;
     while i < rest.len() {
@@ -1939,6 +1945,16 @@ mod tests {
             runs(&painted, Role::CodeNumber),
             ["0x1Fu", "1'000", "3.14f", "2e10", "42ULL", "1_000", ".5"]
         );
+    }
+
+    #[test]
+    fn a_zero_before_a_wide_character_is_a_number_and_not_a_panic() {
+        // `0–1` is a zero and an en dash. The radix check used to slice the
+        // byte after the zero, which is the middle of the dash. Found by
+        // running the lexer over a corpus of real files.
+        let painted = paint("py", "x = 0–1  # 0–1 scale\n");
+        assert_eq!(runs(&painted, Role::CodeNumber), ["0", "1"]);
+        assert_eq!(runs(&painted, Role::CodeComment), ["# 0–1 scale"]);
     }
 
     #[test]

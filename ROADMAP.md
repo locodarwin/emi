@@ -97,6 +97,7 @@ is green.
 ### Standing gates (apply to every milestone)
 
 - `cargo fmt --check`, `cargo clippy -- -D warnings`, `cargo test` all green at the end of the milestone and between commits.
+- `tests/corpus.rs` (ignored by default; `EMI_CORPUS=<dir> cargo test --release --test corpus -- --ignored`) runs every pure stage over a directory of real markdown files. Run it over everything on the machine before declaring a milestone done; the 5040 files found on 2026-10-11 turned up a lexer panic the goldens could not.
 - `README.md` reflects the current state; `ROADMAP.md` records what changed and why.
 - `HANDOFF.md` is rewritten at the end of each milestone so the next agent can resume from it, listing order, settled decisions and gotchas.
 - Commit to `main`, no PRs, Shawn approves each milestone's final state.
@@ -483,11 +484,12 @@ agenda.
   spans rather than one. The same fix lines a visual selection up with the
   text it selects, because `paint_selection` had always subtracted the pan
   and so was highlighting the blanked cells.
-- `root` in the config file does not expand `~`. `root = "~/notes"` is taken
-  literally, `canonicalize` fails on it and the path is used as written, so
-  the browser and picker start somewhere that does not exist. A config file is
-  exactly where someone writes a tilde; CONFIG_EXAMPLES and the README both
-  show an absolute path, which documents the limitation rather than fixing it.
+- ~~`root` in the config file does not expand `~`.~~ **Fixed 2026-10-11.**
+  `load_from` expands a leading `~` or `~/` against `$HOME`, and only that: a
+  config file is exactly where someone writes a tilde, and nothing else
+  expands one because there is no shell between the file and emi. The
+  examples still show an absolute path, which works everywhere, and
+  CONFIG_EXAMPLES says `~/notes` does too.
 - ~~A tab inside a fenced code block is dropped rather than expanded.~~
   **Fixed 2026-10-11.** The layout expands it to `tab_width` columns where
   document rows become screen rows, with the same flat rule the editor's
@@ -504,6 +506,11 @@ agenda.
   (Rust's lifetimes share the quote), a line comment that only opens at the
   start of a word (the shell's `${#array}`), and a word before a colon
   reading as a key (YAML is nothing else).
+- ~~A `0` followed by a multibyte character panicked the lexer.~~ **Fixed
+  2026-10-11.** The radix check sliced the byte after the zero to look for
+  `x`, `b` or `o`, and in `0–1` that byte is the middle of an en dash. Found
+  by the new corpus test on three copies of one file; every other one of
+  5040 markdown files on the machine survived every stage.
 - Links inside embedded content are not collected, so `L` and the broken-link
   diagnostics only see the host document's own links. Deliberate for now: a
   link list that mixes two files' links has no way to say which is which.

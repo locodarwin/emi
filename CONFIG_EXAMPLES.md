@@ -17,7 +17,7 @@ theme     = "default"  # default, light or minimal
 wrap      = true       # whether a newly opened view soft-wraps; `z` still toggles one
 mouse     = true       # wheel scrolls, click focuses a window or picks a tab
 tab_width = 4          # cells a tab character is drawn across in the editor
-root      = "/home/shawn/notes"   # where the browser and picker start
+root      = "/home/shawn/notes"   # where the browser and picker start; "~/notes" works too
 ```
 
 Every key is optional. `root` defaults to the directory of the first file
