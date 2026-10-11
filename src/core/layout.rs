@@ -133,7 +133,14 @@ fn wrap_row(spans: &[Span], width: usize) -> Vec<Vec<Span>> {
     let (prefix, content) = split_prefix(spans);
     let words = tokenize(&content);
     let available = width.saturating_sub(total_width(&prefix)).max(1);
-    fill(&words, available)
+    let lines = fill(&words, available);
+    if lines.is_empty() {
+        // Nothing to wrap: the prefix alone is as wide as the pane. The row
+        // still has to be produced, because `first_display` indexes display
+        // rows by logical row and a missing one slides every index after it.
+        return vec![render_line(&prefix, &[])];
+    }
+    lines
         .into_iter()
         .map(|line| render_line(&prefix, &line))
         .collect()
@@ -147,12 +154,22 @@ fn total_width(spans: &[Span]) -> usize {
         .sum()
 }
 
-/// Split off leading all-whitespace spans (the paragraph indent) so every
-/// wrapped line can be prefixed with it.
+/// Split off the leading spans every wrapped line has to repeat: the
+/// paragraph indent, and the container markers of any blockquote or callout
+/// the row sits inside.
+///
+/// A marker belongs to the block, not to its first line. Wrapping it along
+/// with the text put a `> ` on the first display row of a quote and nothing
+/// on the rest, which reads as a quote that ends mid-sentence; a callout's
+/// bar stopping halfway down reads as broken outright. Repeating the prefix
+/// is what this function already did for the indent, and the markers want
+/// exactly the same treatment.
 fn split_prefix(spans: &[Span]) -> (Vec<Span>, Vec<Span>) {
     let split_at = spans
         .iter()
-        .position(|span| !span.text.chars().all(char::is_whitespace))
+        .position(|span| {
+            !span.role.is_block_marker() && !span.text.chars().all(char::is_whitespace)
+        })
         .unwrap_or(spans.len());
     (spans[..split_at].to_vec(), spans[split_at..].to_vec())
 }
@@ -247,7 +264,7 @@ mod tests {
     use super::wrap_row;
     use crate::core::layout::Layout;
     use crate::core::md::render;
-    use crate::core::model::{Role, Span};
+    use crate::core::model::{CalloutKind, Role, Span};
 
     fn text(spans: &[Vec<Span>]) -> Vec<String> {
         spans
@@ -359,5 +376,135 @@ mod tests {
                 .iter()
                 .any(|s| s.role == Role::Frontmatter && s.text.contains("metadata"))
         );
+    }
+
+    // -- container markers across a wrap -------------------------------------
+
+    #[test]
+    fn a_wrapped_blockquote_keeps_its_marker_on_every_row() {
+        let spans = vec![
+            Span::new(Role::BlockQuote, "> "),
+            Span::new(Role::Plain, "one two three four five six"),
+        ];
+        let wrapped = wrap_row(&spans, 13);
+        assert_eq!(
+            text(&wrapped),
+            vec!["> one two", "> three four", "> five six"]
+        );
+        // And it is still a marker on the continuation rows, not prose.
+        for row in &wrapped {
+            assert_eq!(row[0].role, Role::BlockQuote);
+            assert_eq!(row[0].text, "> ");
+        }
+    }
+
+    #[test]
+    fn the_marker_width_comes_off_the_wrap_width() {
+        // Not the full width: a row prefixed with `> ` has two columns fewer
+        // for its text, or the marker pushes the last word over the edge.
+        let spans = vec![
+            Span::new(Role::BlockQuote, "> "),
+            Span::new(Role::Plain, "aaa bbb ccc"),
+        ];
+        let wrapped = wrap_row(&spans, 12);
+        for row in text(&wrapped) {
+            assert!(row.chars().count() <= 12, "{row:?} is wider than the pane");
+        }
+        // Undeducted, `ccc` would have fitted and the row would have come out
+        // 13 columns wide in a 12-column pane.
+        assert_eq!(text(&wrapped), vec!["> aaa bbb", "> ccc"]);
+    }
+
+    #[test]
+    fn a_wrapped_callout_keeps_its_bar_on_every_row() {
+        let spans = vec![
+            Span::new(Role::Callout(CalloutKind::Warning), "▌ "),
+            Span::new(Role::Plain, "one two three four"),
+        ];
+        let wrapped = wrap_row(&spans, 14);
+        assert_eq!(text(&wrapped), vec!["▌ one two", "▌ three four"]);
+        for row in &wrapped {
+            assert_eq!(row[0].role, Role::Callout(CalloutKind::Warning));
+        }
+    }
+
+    #[test]
+    fn nested_markers_all_repeat_in_order() {
+        let spans = vec![
+            Span::new(Role::BlockQuote, "> "),
+            Span::new(Role::Callout(CalloutKind::Note), "▌ "),
+            Span::new(Role::Plain, "one two three four"),
+        ];
+        let wrapped = wrap_row(&spans, 16);
+        assert_eq!(text(&wrapped), vec!["> ▌ one two", "> ▌ three four"]);
+        let roles: Vec<Role> = wrapped[1].iter().map(|span| span.role).collect();
+        assert_eq!(roles[0], Role::BlockQuote);
+        assert_eq!(roles[1], Role::Callout(CalloutKind::Note));
+    }
+
+    #[test]
+    fn a_callout_title_wraps_under_the_bar_and_stays_a_title() {
+        let spans = vec![
+            Span::new(Role::Callout(CalloutKind::Tip), "▌ "),
+            Span::new(
+                Role::CalloutTitle(CalloutKind::Tip),
+                "A very long overridden title",
+            ),
+        ];
+        let wrapped = wrap_row(&spans, 16);
+        assert_eq!(
+            text(&wrapped),
+            vec!["▌ A very long", "▌ overridden", "▌ title"]
+        );
+        for row in &wrapped {
+            assert_eq!(row[0].role, Role::Callout(CalloutKind::Tip));
+            assert_eq!(row[1].role, Role::CalloutTitle(CalloutKind::Tip));
+        }
+    }
+
+    #[test]
+    fn a_list_marker_does_not_repeat() {
+        // A bullet names one item; repeating it down the wrap would invent
+        // list items that are not in the document. Only container markers,
+        // which name the block the whole row sits in, come along.
+        let spans = vec![
+            Span::new(Role::ListBullet, "• "),
+            Span::new(Role::Plain, "one two three four"),
+        ];
+        let wrapped = wrap_row(&spans, 12);
+        assert_eq!(text(&wrapped), vec!["• one two", "three four"]);
+    }
+
+    #[test]
+    fn a_marker_wider_than_the_pane_still_yields_a_row() {
+        // Dropping the row would slide every display-row index after it, and
+        // `first_display` maps logical rows onto those indices.
+        let spans = vec![
+            Span::new(Role::BlockQuote, "> "),
+            Span::new(Role::Plain, "text"),
+        ];
+        let wrapped = wrap_row(&spans, 1);
+        assert!(!wrapped.is_empty());
+    }
+
+    #[test]
+    fn a_quote_spacer_row_survives_a_narrow_pane() {
+        // A row that is only a marker already fits, so it comes back as it
+        // was rather than through the wrapper.
+        let spans = vec![Span::new(Role::BlockQuote, "> ")];
+        assert_eq!(text(&wrap_row(&spans, 4)), vec!["> "]);
+    }
+
+    #[test]
+    fn a_wrapped_quote_keeps_one_display_row_per_logical_row_mapping() {
+        // The end-to-end check: a document whose quote wraps still maps every
+        // logical row to the display row it starts on.
+        let doc = render("> one two three four five six seven eight nine ten\n");
+        let layout = Layout::build(&doc, 14, true, false);
+        assert!(layout.rows.len() > 1, "the quote has to have wrapped");
+        assert_eq!(layout.display_row_for_logical(0), Some(0));
+        for row in &layout.rows {
+            assert_eq!(row.spans[0].role, Role::BlockQuote);
+        }
     }
 }
