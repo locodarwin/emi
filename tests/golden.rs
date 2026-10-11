@@ -18,6 +18,7 @@ use emi::core::edit::{Cursor, display_column, line_at, selection_columns, source
 use emi::core::layout::Layout;
 use emi::core::md::{Embeds, render, render_in};
 use emi::core::model::Role;
+use emi::core::search::Pattern;
 use emi::core::stats;
 use emi::ui::{
     EditStatus, Theme, paint, paint_border, paint_browser, paint_cursor, paint_diagnostics,
@@ -188,6 +189,7 @@ fn capture_document(
     let layout = Layout::build(&doc, w as usize, wrap, false, DEFAULT_TAB_WIDTH);
     let theme = Theme::default();
     let area = Rect::new(0, 0, w, h);
+    let pattern = query.and_then(Pattern::new);
     capture_with(w, h, |buf, roles| {
         paint(
             &layout,
@@ -195,7 +197,7 @@ fn capture_document(
             area,
             scroll,
             x_scroll,
-            query,
+            pattern.as_ref(),
             buf,
             Some(roles),
         );

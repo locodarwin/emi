@@ -498,6 +498,18 @@ two small features; then the one large one; then the hunt.
    highlighted. `R` replace stays literal for the same reason it was: the
    preview shows what will change, and a regex replacement with captures is
    a feature in its own right rather than a flag on this one.
+   **Done 2026-10-11.** One `search::Pattern` serves both matchers - the one
+   over the source lines that counts and jumps, and the one over each drawn
+   row that highlights, which used to be a second copy of the substring
+   search inside the painter. The literal fallback is the query escaped and
+   compiled by the same engine. Empty matches are dropped: `a*` matches
+   nothing at every position, and nothing is not a match anyone can see.
+   One thing regex-lite does not do: fold case outside ASCII, so `école`
+   no longer finds `École` where the substring search did. Measured before
+   deciding: the full `regex` crate with `unicode-case` is 570KB and two
+   more crates on a 2.1MB binary, and 1MB with its `perf` features;
+   regex-lite is 78KB and no crates. A test records the limit so the swap,
+   if ever wanted, is one dependency line and one `use`.
 3. Spellcheck, in the diagnostics. The checker is a program on `PATH`, the
    way the PDF converter is: `hunspell -l` first, then `aspell list`, each
    reading words on stdin and printing the ones it does not know; a

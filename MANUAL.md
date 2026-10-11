@@ -103,8 +103,16 @@ as itself, dimmed. `f` collapses it to a single row and back.
 
 `/` opens the search bar on the window's last row. Typing filters as you go,
 and every match in view is highlighted. `Enter` jumps to the next match and
-the bar shows `(n/m)`; `Esc` closes the bar and clears the highlights. The
-search is case-insensitive and literal: no regular expressions.
+the bar shows `(n/m)`; `Esc` closes the bar and clears the highlights.
+
+The query is a regular expression, matched without regard to case: `colou?r`
+finds both spellings, `^## ` finds the second-level headings, `\d{4}` finds a
+year. A query that is not a valid expression yet, which is every query between
+typing `(` and typing `)`, is searched as the literal text it is and the bar
+says `(literal)` beside it, so the highlight keeps up while you type. Case
+folding covers ASCII only: `école` finds `école` and not `École`. A match of
+nothing, as `a*` makes at every position, is not counted. Backreferences and
+look-around are not supported.
 
 ### The outline
 
@@ -203,7 +211,9 @@ a directory, `h` or `Backspace` goes up a directory, `Esc` or `q` closes.
 
 `Ctrl-F` searches every markdown file under the root as you type and lists the
 hits with the file and line. `↑`/`↓` move, `Enter` opens that file at that
-line, `Esc` closes. As in the picker, letters are search text.
+line, `Esc` closes. As in the picker, letters are search text, and the
+search is literal rather than a regular expression: it runs over every file
+in the tree on every keystroke.
 
 ## Editing
 

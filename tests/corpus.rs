@@ -27,6 +27,7 @@ use emi::core::export;
 use emi::core::layout::Layout;
 use emi::core::md::{Embeds, render_in};
 use emi::core::model::Role;
+use emi::core::search::Pattern;
 use emi::core::search::find_in_lines;
 use emi::core::stats;
 use emi::ui::{Theme, export_css, paint};
@@ -168,7 +169,7 @@ fn exercise(path: &Path, text: &str, root: &Path) -> Vec<String> {
                                     area,
                                     scroll,
                                     x_scroll,
-                                    Some("the"),
+                                    Pattern::new("the").as_ref(),
                                     frame.buffer_mut(),
                                     Some(&mut roles),
                                 );

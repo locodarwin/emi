@@ -35,7 +35,7 @@ use crate::core::md;
 use crate::core::model::{LinkEntry, RenderedDoc, Role};
 use crate::core::render_out;
 use crate::core::replace::{self, Occurrence};
-use crate::core::search::{self, SearchMatch};
+use crate::core::search::{Pattern, SearchMatch};
 use crate::core::stats::{self, ReadingStats};
 use crate::ui::{
     self, EditStatus, Theme, ansi_document, detect_depth, paint, paint_border, paint_browser,
@@ -205,6 +205,9 @@ Keys (modeless keymap, editor):
 pub struct SearchState {
     pub open: bool,
     pub query: String,
+    /// The query compiled, or `None` while it is empty. The painter matches
+    /// each drawn row against this rather than re-reading `query`.
+    pub pattern: Option<Pattern>,
     /// Matches against the stored source bytes, in document order.
     pub matches: Vec<SearchMatch>,
     /// Index of the current match in `matches`.
@@ -1332,15 +1335,20 @@ impl App {
         let view = self.active_view_mut();
         view.search.open = true;
         view.search.query.clear();
+        view.search.pattern = None;
         view.search.matches.clear();
         view.search.cursor = 0;
     }
 
     fn refresh_search(&mut self) {
         let buffer_index = self.views[self.active].buffer;
-        let query = self.views[self.active].search.query.clone();
-        let matches = search::find_in_lines(&query, &self.buffers[buffer_index].doc.source_lines);
+        let pattern = Pattern::new(&self.views[self.active].search.query);
+        let matches = pattern
+            .as_ref()
+            .map(|pattern| pattern.find_in_lines(&self.buffers[buffer_index].doc.source_lines))
+            .unwrap_or_default();
         let view = self.active_view_mut();
+        view.search.pattern = pattern;
         view.search.matches = matches;
         view.search.cursor = 0;
     }
@@ -3382,10 +3390,10 @@ fn run_loop(
         app.screen_width = size.width;
         app.screen_height = size.height;
         let tab_names = app.tab_names();
-        let search_query: Option<String> = {
+        let search_query: Option<Pattern> = {
             let view = app.active_view();
-            if view.search.open && !view.search.query.is_empty() {
-                Some(view.search.query.clone())
+            if view.search.open {
+                view.search.pattern.clone()
             } else {
                 None
             }
@@ -3577,7 +3585,7 @@ fn run_loop(
                     content_area,
                     view.scroll,
                     view.x_scroll,
-                    search_query.as_deref(),
+                    search_query.as_ref(),
                     frame.buffer_mut(),
                     None,
                 );
@@ -4059,15 +4067,21 @@ fn dispatch_reading_vim(
 /// different lines - a search, a `:` command, a status message and a
 /// confirmation - and for a long time put a `/` in front of all of them.
 fn search_line(search: &SearchState) -> String {
-    if search.matches.is_empty() {
-        return format!("/{}", search.query);
+    let mut line = format!("/{}", search.query);
+    if search.pattern.as_ref().is_some_and(Pattern::is_literal) {
+        // The query is not a regular expression yet - a `(` without its `)`,
+        // a bare `*` - and is being matched as the text it is. Saying so is
+        // what tells a reader why `a(b` found something and `a(b)` will not.
+        line.push_str("  (literal)");
     }
-    format!(
-        "/{}  ({}/{})",
-        search.query,
-        search.cursor + 1,
-        search.matches.len()
-    )
+    if !search.matches.is_empty() {
+        line.push_str(&format!(
+            "  ({}/{})",
+            search.cursor + 1,
+            search.matches.len()
+        ));
+    }
+    line
 }
 
 /// The byte range as text, clamped to the string.
@@ -4807,6 +4821,7 @@ fn dispatch_search(app: &mut App, key: KeyCode, modifiers: KeyModifiers) -> bool
             let view = app.active_view_mut();
             view.search.open = false;
             view.search.query.clear();
+            view.search.pattern = None;
             view.search.matches.clear();
             view.search.cursor = 0;
         }
@@ -6780,6 +6795,7 @@ mod tests {
         let mut search = super::SearchState {
             open: true,
             query: "needle".to_string(),
+            pattern: crate::core::search::Pattern::new("needle"),
             matches: Vec::new(),
             cursor: 0,
         };
@@ -6798,6 +6814,12 @@ mod tests {
         ];
         search.cursor = 1;
         assert_eq!(super::search_line(&search), "/needle  (2/2)");
+        // A query that is not a regular expression yet says it is text.
+        search.query = "need(".to_string();
+        search.pattern = crate::core::search::Pattern::new("need(");
+        assert_eq!(super::search_line(&search), "/need(  (literal)  (2/2)");
+        search.matches.clear();
+        assert_eq!(super::search_line(&search), "/need(  (literal)");
     }
 
     #[test]

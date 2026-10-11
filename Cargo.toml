@@ -15,6 +15,7 @@ crossterm = "0.29.0"
 # `time` crate for nothing. 0.30 also depends on this crate's own crossterm
 # rather than a second copy of an older one, which 0.29 did.
 ratatui = { version = "0.30", default-features = false, features = ["crossterm"] }
+regex-lite = "0.1"
 serde = { version = "1.0.229", features = ["derive"] }
 toml = "1.1.8"
 # Pinned to exactly 0.2.0 through milestone 7 because ratatui 0.29 pinned it

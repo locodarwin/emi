@@ -15,6 +15,7 @@ use unicode_width::UnicodeWidthChar;
 use crate::core::diag::Diagnostic;
 use crate::core::layout::Layout;
 use crate::core::model::{HeadingEntry, RenderedDoc, Role};
+use crate::core::search::Pattern;
 use crate::core::stats::ReadingStats;
 
 pub mod theme;
@@ -36,7 +37,7 @@ pub fn paint(
     area: Rect,
     scroll: usize,
     x_scroll: usize,
-    query: Option<&str>,
+    query: Option<&Pattern>,
     buf: &mut Buffer,
     mut roles: Option<&mut Vec<Vec<Role>>>,
 ) {
@@ -68,14 +69,13 @@ fn draw_row(
     area: Rect,
     y: usize,
     x_scroll: usize,
-    query: Option<&str>,
+    query: Option<&Pattern>,
     buf: &mut Buffer,
     mut roles: Option<&mut Vec<Vec<Role>>>,
     width: usize,
 ) {
     let hits = query
-        .filter(|query| !query.is_empty())
-        .map(|query| find_match_ranges(&Layout::row_text(row), query))
+        .map(|query| query.char_ranges(&Layout::row_text(row)))
         .unwrap_or_default();
     // Three counters, and conflating any two of them has been a bug here:
     //
@@ -196,30 +196,6 @@ fn mark_row(roles: &mut Option<&mut Vec<Vec<Role>>>, y: usize, x0: usize, len: u
             }
         }
     }
-}
-
-/// Case-insensitive char-range matches of `query` in `text`.
-fn find_match_ranges(text: &str, query: &str) -> Vec<(usize, usize)> {
-    let chars: Vec<char> = text.chars().collect();
-    let query_chars: Vec<char> = query.chars().collect();
-    if query_chars.is_empty() {
-        return Vec::new();
-    }
-    let mut out = Vec::new();
-    let mut i = 0;
-    while i + query_chars.len() <= chars.len() {
-        let matched = (0..query_chars.len()).all(|k| {
-            chars[i + k].to_lowercase().collect::<String>()
-                == query_chars[k].to_lowercase().collect::<String>()
-        });
-        if matched {
-            out.push((i, i + query_chars.len()));
-            i += query_chars.len();
-        } else {
-            i += 1;
-        }
-    }
-    out
 }
 
 /// Paint the top tab bar: one label per open view, the active one highlighted.
@@ -997,7 +973,7 @@ fn paint_overlay_lines(
 
 #[cfg(test)]
 mod tests {
-    use super::{Theme, find_match_ranges, paint, tab_at};
+    use super::{Pattern, Theme, paint, tab_at};
     use crate::core::layout::Layout;
     use crate::core::md::render;
     use crate::core::model::Role;
@@ -1041,7 +1017,7 @@ mod tests {
             area,
             0,
             0,
-            Some(query),
+            Pattern::new(query).as_ref(),
             &mut buf,
             Some(&mut roles),
         );
@@ -1176,18 +1152,6 @@ mod tests {
         // spaces - and the terminal never sees a tab character at all.
         let rows = cells("```\n\tx\n```\n", 8, 3, 0);
         assert_eq!(rows[0][..5].join(""), "    x");
-    }
-
-    #[test]
-    fn match_ranges_are_case_insensitive_and_non_overlapping() {
-        let ranges = find_match_ranges("banana", "an");
-        assert_eq!(ranges, vec![(1, 3), (3, 5)]);
-    }
-
-    #[test]
-    fn no_query_yields_no_ranges() {
-        assert!(find_match_ranges("text", "").is_empty());
-        assert!(find_match_ranges("text", "zzz").is_empty());
     }
 
     #[test]
