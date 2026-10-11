@@ -67,6 +67,29 @@ impl Window {
         }
     }
 
+    /// Rebuild a tree from a flat list of leaf rectangles in depth-first
+    /// order - the same order [`Window::rects`] produces.
+    ///
+    /// A session file records where each window sat rather than the shape of
+    /// the tree that put it there, so restoring has to work the shape back
+    /// out. Each split is found by looking for the boundary between the two
+    /// groups of leaves that separates them most cleanly, and the direction
+    /// comes from whether that boundary runs vertically or horizontally.
+    ///
+    /// Exact for the layouts a person builds by hand; for anything unusual it
+    /// still yields a valid arrangement of the same windows, which is what a
+    /// restore needs.
+    pub fn from_leaves(leaves: &[(usize, Rect)]) -> Window {
+        build_node(leaves, 0, leaves.len())
+    }
+
+    /// How many windows the tree has.
+    pub fn leaves_len(&self) -> usize {
+        let mut out = Vec::new();
+        self.leaves(&mut out);
+        out.len()
+    }
+
     pub fn contains(&self, view: usize) -> bool {
         match self {
             Window::Leaf(v) => *v == view,
@@ -286,6 +309,73 @@ impl Window {
     }
 }
 
+/// Build the node covering `leaves[lo..hi]`.
+fn build_node(leaves: &[(usize, Rect)], lo: usize, hi: usize) -> Window {
+    if hi <= lo + 1 {
+        return match leaves.get(lo) {
+            Some((view, _)) => Window::Leaf(*view),
+            None => Window::Leaf(0),
+        };
+    }
+    let (split, direction) = best_split(leaves, lo, hi);
+    Window::Split {
+        direction,
+        ratio: 0.5,
+        a: Box::new(build_node(leaves, lo, split)),
+        b: Box::new(build_node(leaves, split, hi)),
+    }
+}
+
+/// Where to cut `leaves[lo..hi]`, and in which direction.
+///
+/// Scored by how little the two groups' bounding boxes overlap. A side-by-side
+/// split leaves the groups sharing a top edge and differing in `x`; a stacked
+/// one shares a left edge and differs in `y`. Whichever cut overlaps least
+/// wins, and the direction follows from which axis that was.
+fn best_split(leaves: &[(usize, Rect)], lo: usize, hi: usize) -> (usize, Direction) {
+    let mut best = (lo + 1, Direction::SideBySide);
+    let mut best_overlap = u32::MAX;
+    for cut in lo + 1..hi {
+        let left = bounds(leaves, lo, cut);
+        let right = bounds(leaves, cut, hi);
+        let overlap_x = overlap(left.0, right.0, left.2, right.2);
+        let overlap_y = overlap(left.1, right.1, left.3, right.3);
+        // A side-by-side split has no horizontal overlap; a stacked one has.
+        let (direction, score) = if overlap_x <= overlap_y {
+            (Direction::SideBySide, overlap_x)
+        } else {
+            (Direction::Stacked, overlap_y)
+        };
+        if score < best_overlap {
+            best_overlap = score;
+            best = (cut, direction);
+        }
+    }
+    best
+}
+
+/// The bounding box of `leaves[lo..hi]` as `(x, y, right, bottom)`.
+fn bounds(leaves: &[(usize, Rect)], lo: usize, hi: usize) -> (u16, u16, u16, u16) {
+    if lo >= hi {
+        return (0, 0, 0, 0);
+    }
+    let mut bounds = (u16::MAX, u16::MAX, 0u16, 0u16);
+    for (_, rect) in &leaves[lo..hi] {
+        bounds.0 = bounds.0.min(rect.x);
+        bounds.1 = bounds.1.min(rect.y);
+        bounds.2 = bounds.2.max(rect.x.saturating_add(rect.width));
+        bounds.3 = bounds.3.max(rect.y.saturating_add(rect.height));
+    }
+    bounds
+}
+
+/// How much two spans overlap along one axis.
+fn overlap(a_start: u16, b_start: u16, a_end: u16, b_end: u16) -> u32 {
+    let low = a_start.max(b_start);
+    let high = a_end.min(b_end);
+    u32::from(high.saturating_sub(low))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -438,6 +528,83 @@ mod tests {
             panic!("expected split");
         };
         assert!((RATIO_MIN..=RATIO_MAX).contains(ratio));
+    }
+
+    #[test]
+    fn a_two_window_layout_rebuilds_from_its_rectangles() {
+        let area = Rect::new(0, 0, 80, 24);
+        let mut tree = Window::new(0);
+        tree.split(0, Direction::SideBySide, 1);
+        let recorded = tree.rects(area);
+        let rebuilt = Window::from_leaves(&recorded);
+        assert_eq!(rebuilt.rects(area), recorded, "the shape must come back");
+    }
+
+    #[test]
+    fn a_stacked_layout_rebuilds_from_its_rectangles() {
+        let area = Rect::new(0, 0, 80, 24);
+        let mut tree = Window::new(0);
+        tree.split(0, Direction::Stacked, 1);
+        let recorded = tree.rects(area);
+        let rebuilt = Window::from_leaves(&recorded);
+        assert_eq!(rebuilt.rects(area), recorded);
+    }
+
+    #[test]
+    fn a_four_way_layout_rebuilds_from_its_rectangles() {
+        let area = Rect::new(0, 0, 80, 24);
+        let mut tree = Window::new(0);
+        tree.split(0, Direction::Stacked, 1);
+        tree.split(0, Direction::SideBySide, 2);
+        tree.split(1, Direction::SideBySide, 3);
+        let recorded = tree.rects(area);
+        let rebuilt = Window::from_leaves(&recorded);
+        // Every window comes back, showing the same view, in the same place.
+        assert_eq!(rebuilt.rects(area), recorded);
+    }
+
+    #[test]
+    fn a_three_way_layout_rebuilds_too() {
+        let area = Rect::new(0, 0, 80, 24);
+        let mut tree = Window::new(0);
+        tree.split(0, Direction::Stacked, 1);
+        tree.split(1, Direction::Stacked, 2);
+        let recorded = tree.rects(area);
+        let rebuilt = Window::from_leaves(&recorded);
+        assert_eq!(rebuilt.rects(area), recorded);
+    }
+
+    #[test]
+    fn an_uneven_split_still_rebuilds_into_the_same_arrangement() {
+        let area = Rect::new(0, 0, 80, 24);
+        let mut tree = Window::new(0);
+        tree.split(0, Direction::SideBySide, 1);
+        tree.adjust(0, Axis::Width, Grow::Increase);
+        tree.adjust(0, Axis::Width, Grow::Increase);
+        let recorded = tree.rects(area);
+        let rebuilt = Window::from_leaves(&recorded);
+        // The proportions come back as halves, so exact rectangles are not
+        // expected - but the same views in the same left-to-right order are.
+        let views: Vec<usize> = rebuilt.rects(area).iter().map(|(view, _)| *view).collect();
+        assert_eq!(views, vec![0, 1]);
+        let placed = rebuilt.rects(area);
+        assert!(
+            placed[1].1.x > placed[0].1.x,
+            "the second window is still to the right"
+        );
+    }
+
+    #[test]
+    fn rebuilding_from_nothing_does_not_panic() {
+        let rebuilt = Window::from_leaves(&[]);
+        assert_eq!(rebuilt.leaves_len(), 1);
+    }
+
+    #[test]
+    fn rebuilding_a_single_window_gives_that_window() {
+        let area = Rect::new(0, 0, 80, 24);
+        let tree = Window::from_leaves(&[(7, area)]);
+        assert!(matches!(tree, Window::Leaf(7)));
     }
 
     #[test]

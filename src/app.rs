@@ -21,7 +21,7 @@ use ratatui::layout::Rect;
 use crate::command::{Command, Outcome};
 use crate::core::clipboard;
 use crate::core::config;
-use crate::core::config::{Config, Keymap, ThemeName};
+use crate::core::config::{Config, Keymap, Session, SessionView, SessionWindow, ThemeName};
 use crate::core::diag::{self, Diagnostic};
 use crate::core::edit::{self, Cursor, History};
 use crate::core::files::{self, Entry};
@@ -45,6 +45,8 @@ use crate::window::{Axis, Direction, Grow, Window};
 pub enum ArgsAction {
     Version,
     Usage,
+    /// No paths given: restore the saved session instead of showing usage.
+    Restore,
     /// `keymap` is `Some` only when `--keymap` was actually passed. `None`
     /// means "not on the command line", which is what lets the environment
     /// and the config file have their say; folding those in here would make
@@ -57,6 +59,10 @@ pub enum ArgsAction {
 }
 
 pub fn resolve_args(args: &[String]) -> ArgsAction {
+    // No arguments at all means "pick up where I left off".
+    if args.is_empty() {
+        return ArgsAction::Restore;
+    }
     let mut paths: Vec<PathBuf> = Vec::new();
     let mut keymap: Option<Keymap> = None;
     let mut theme: Option<ThemeName> = None;
@@ -115,9 +121,12 @@ pub fn resolve_args(args: &[String]) -> ArgsAction {
 
 pub fn usage() -> &'static str {
     "\
-: emi - read and write markdown in the terminal
+emi - read and write markdown in the terminal
 
 Usage: emi [--keymap vim|modeless] [file.md ...]
+
+With no file, emi reopens the session saved by `:save-session` - the same
+files, windows and cursors - and prints this when there is none to reopen.
 
 Options:
   -V, --version           print the version
@@ -127,10 +136,15 @@ Options:
   ~/.config/emi/config.toml, and a flag overrides the file.
   EMI_KEYMAP overrides the keymap the same way.
 
-Commands (type `:` then Enter):
+Commands (type `:` then the name, or F1 / Ctrl-Shift-P for the palette,
+which lists every command with its key):
   w / wall                 write this file / every changed file
   q / q!                   quit (asking about changes) / quit regardless
   copy plain|ansi|source   copy the rendered view, or the raw source
+  theme-default / theme-light / theme-minimal   switch theme for this run
+  keymap-vim / keymap-modeless  switch keymap for this run
+  save-session             remember these files, windows and cursors
+  clear-session            forget the saved session
 
 Keys (reading mode):
   j/k, arrows, PgUp/PgDn, Home/End  scroll
@@ -145,10 +159,14 @@ Keys (reading mode):
   Ctrl-W =                       equalize window sizes
   Ctrl-P                         fuzzy file picker
   Ctrl-B                         file browser
+  Ctrl-F                         search every open file
+  F1 / Ctrl-Shift-P              command palette
   z                              toggle soft wrap
   o                              toggle the outline panel
   [  ]                           previous / next heading
   /                              search in this file
+  R                              replace across open files
+  L                              follow a link
   f                              collapse / expand frontmatter
   S                              reading stats
   D                              problems (diagnostics)
@@ -500,6 +518,16 @@ impl View {
     }
 }
 
+/// The screen a session's window fractions are scaled against, and the width
+/// a view is first laid out at.
+///
+/// Neither number reaches the screen: the event loop relayouts every visible
+/// window to its real size on the first frame. They only have to be large
+/// enough that the fractions a session stores do not round two adjacent
+/// windows onto the same cell.
+const NOMINAL_WIDTH: u16 = 80;
+const NOMINAL_HEIGHT: u16 = 24;
+
 /// The full reader state: open buffers, the views onto them, the window tree
 /// arranging those views, and the focused view. Views that are not currently a
 /// leaf of the tree are held as tabs (the tab bar lists every view); focusing
@@ -557,6 +585,10 @@ pub struct App {
     pub clipboard_linewise: bool,
     /// Content rows in the focused window as of the last frame.
     pub view_height: usize,
+    /// Screen width as of the last frame, for the session's fractions.
+    pub screen_width: u16,
+    /// Screen height as of the last frame.
+    pub screen_height: u16,
     /// The user's keybinding overrides, resolved to keys at startup.
     pub bindings: config::Resolved,
     /// The command palette: the query and the filtered rows.
@@ -623,6 +655,8 @@ impl App {
             clipboard: None,
             clipboard_linewise: false,
             view_height: 20,
+            screen_width: 80,
+            screen_height: 24,
             palette: None,
             theme: Theme::new(config.theme, detect_depth()),
             bindings: config
@@ -1818,6 +1852,214 @@ impl App {
         true
     }
 
+    // -- sessions -------------------------------------------------------------
+
+    /// Capture the workspace as a session: files, views, cursors and layout.
+    ///
+    /// The window rectangles are recorded as fractions of the screen, so a
+    /// session saved on a wide terminal restores sensibly on a narrow one.
+    /// The tree is not replayed literally; the rectangles are enough to
+    /// rebuild the same shape.
+    pub fn capture_session(&self, width: u16, height: u16) -> Session {
+        let area = Rect::new(0, 0, width.max(1), height.max(1));
+        let width = f64::from(area.width);
+        let height = f64::from(area.height);
+        let windows = self
+            .tree
+            .rects(area)
+            .into_iter()
+            .map(|(view, rect)| SessionWindow {
+                view,
+                x: f64::from(rect.x) / width,
+                y: f64::from(rect.y) / height,
+                width: f64::from(rect.width) / width,
+                height: f64::from(rect.height) / height,
+            })
+            .collect();
+        Session {
+            files: self
+                .buffers
+                .iter()
+                .map(|buffer| buffer.path.clone())
+                .collect(),
+            views: self
+                .views
+                .iter()
+                .map(|view| SessionView {
+                    file: view.buffer,
+                    line: view.cursor.line + 1,
+                    col: view.cursor.col,
+                    scroll: view.scroll,
+                    x_scroll: view.x_scroll,
+                    wrap: view.wrap,
+                })
+                .collect(),
+            active: self.active,
+            windows,
+        }
+    }
+
+    /// Where a session file lives.
+    pub fn session_path() -> Option<PathBuf> {
+        config::session_path()
+    }
+
+    /// Write the current workspace to the session file.
+    pub fn save_session(&mut self, width: u16, height: u16) -> bool {
+        let Some(path) = Self::session_path() else {
+            self.status_message = Some("no session location".to_string());
+            return false;
+        };
+        let session = self.capture_session(width, height);
+        match config::save_session(&session, &path) {
+            Ok(()) => {
+                self.status_message = Some(format!("session saved to {}", file_name(&path)));
+                true
+            }
+            Err(err) => {
+                self.status_message = Some(err.to_string());
+                false
+            }
+        }
+    }
+
+    /// Delete the session file.
+    pub fn clear_session(&mut self) -> bool {
+        let Some(path) = Self::session_path() else {
+            return false;
+        };
+        match config::clear_session(&path) {
+            Ok(()) => {
+                self.status_message = Some("session cleared".to_string());
+                true
+            }
+            Err(err) => {
+                self.status_message = Some(err.to_string());
+                false
+            }
+        }
+    }
+
+    /// Rebuild a workspace from a session.
+    ///
+    /// Returns the session unchanged when it names nothing openable - a file
+    /// deleted since the session was saved is a normal thing to find, not a
+    /// reason to refuse to start.
+    pub fn restore_session(&mut self, session: Session) -> Vec<String> {
+        // One pass: a file either opens, and its buffer is kept, or it is
+        // named in the report. Probing with a throwaway open and then opening
+        // again would read every file twice and could still disagree with
+        // itself if the file went away in between.
+        let mut missing = Vec::new();
+        let mut opened: Vec<PathBuf> = Vec::new();
+        let mut buffers: Vec<Buffer> = Vec::new();
+        for path in &session.files {
+            match Buffer::open(path) {
+                Ok(buffer) => {
+                    opened.push(path.clone());
+                    buffers.push(buffer);
+                }
+                Err(_) => missing.push(file_name(path)),
+            }
+        }
+        if buffers.is_empty() {
+            // Nothing in the session is still there, so the workspace the
+            // caller already built is the best thing to show.
+            return missing;
+        }
+        // The files that survived, in the session's order, so the mapping
+        // below is the only thing that has to know about the ones that did not.
+        self.buffers = buffers;
+        let remap = |index: usize| -> Option<usize> {
+            session
+                .files
+                .get(index)
+                .and_then(|path| opened.iter().position(|candidate| candidate == path))
+        };
+        self.views.clear();
+        // Old view index -> new view index. Windows record view indices, not
+        // buffer indices, so they need their own mapping; conflating the two
+        // silently collapses a multi-window session to a single pane.
+        let mut view_remap: Vec<Option<usize>> = vec![None; session.views.len()];
+        for (old_index, view) in session.views.iter().enumerate() {
+            let Some(file) = remap(view.file) else {
+                continue;
+            };
+            let buffer = &self.buffers[file];
+            // The same nominal width a freshly opened view gets: the event
+            // loop relayouts every visible window to its real width on the
+            // first frame, so this only has to be a sane starting point.
+            let mut new_view = View::new(
+                file,
+                &buffer.doc,
+                &buffer.text,
+                NOMINAL_WIDTH as usize,
+                self.config.tab_width,
+            );
+            new_view.wrap = view.wrap;
+            new_view.scroll = view.scroll;
+            new_view.x_scroll = view.x_scroll;
+            new_view.cursor = Cursor::new(view.line.saturating_sub(1), view.col);
+            view_remap[old_index] = Some(self.views.len());
+            self.views.push(new_view);
+        }
+        if self.views.is_empty() {
+            // Every view pointed at a missing file; start on the first file.
+            self.views.push(View::new(
+                0,
+                &self.buffers[0].doc,
+                &self.buffers[0].text,
+                NOMINAL_WIDTH as usize,
+                self.config.tab_width,
+            ));
+        }
+        // Rebuild the window tree from the recorded rectangles. The leaf list
+        // is already in the depth-first order the rebuild wants, and the
+        // rectangles are what say how the tree was shaped.
+        let leaves: Vec<(usize, Rect)> = session
+            .windows
+            .iter()
+            .filter_map(|window| {
+                // `window.view` is a view index from the saved tree.
+                let view = view_remap.get(window.view).copied().flatten()?;
+                // Scaled back onto a nominal screen. Only the proportions
+                // matter - `from_leaves` reads the shape of the tree out of
+                // them and the event loop lays it out at the real size - but
+                // they have to be scaled up far enough that two adjacent
+                // windows do not round onto the same cell.
+                let x = (window.x * f64::from(NOMINAL_WIDTH)).round() as u16;
+                let y = (window.y * f64::from(NOMINAL_HEIGHT)).round() as u16;
+                let width = ((window.width * f64::from(NOMINAL_WIDTH)).round() as u16).max(1);
+                let height = ((window.height * f64::from(NOMINAL_HEIGHT)).round() as u16).max(1);
+                Some((view, Rect::new(x, y, width, height)))
+            })
+            .collect();
+        self.tree = if leaves.is_empty() {
+            Window::new(self.active.min(self.views.len().saturating_sub(1)))
+        } else {
+            Window::from_leaves(&leaves)
+        };
+        // Focus follows the view that had it, through the same mapping the
+        // windows used. Matching on the file instead would land on the first
+        // view showing it, which is the wrong pane whenever two views share a
+        // file - the case splits exist for.
+        self.active = view_remap
+            .get(session.active)
+            .copied()
+            .flatten()
+            .unwrap_or(0)
+            .min(self.views.len().saturating_sub(1));
+        // Focus has to land on a leaf; a view held only as a tab is not one.
+        if !self.tree.contains(self.active) {
+            let mut leaves = Vec::new();
+            self.tree.leaves(&mut leaves);
+            self.active = leaves.first().copied().unwrap_or(0);
+        }
+        self.clamp_cursor();
+        self.rebuild_diagnostics();
+        missing
+    }
+
     // -- the command palette --------------------------------------------------
 
     /// Open the palette with an empty query, showing every command.
@@ -2491,6 +2733,8 @@ fn run_loop(
         let active_content_h = active_area.height.saturating_sub(1) as usize;
         // Recorded so the command table can page by a real height.
         app.view_height = active_content_h;
+        app.screen_width = size.width;
+        app.screen_height = size.height;
         let tab_names = app.tab_names();
         let search_query: Option<String> = {
             let view = app.active_view();
@@ -3948,9 +4192,10 @@ mod tests {
     use super::dispatch;
     use super::resolve_args;
     use crate::core::config;
-    use crate::core::config::{Config, ThemeName};
+    use crate::core::config::{Config, Session, SessionView, ThemeName};
     use crate::core::edit::Cursor;
     use crate::core::model::Role;
+    use crate::window::Direction;
     use crossterm::event::{KeyCode, KeyModifiers};
     use std::path::{Path, PathBuf};
     use std::sync::atomic::{AtomicUsize, Ordering};
@@ -3962,8 +4207,14 @@ mod tests {
     }
 
     #[test]
-    fn no_args_is_usage() {
-        assert_eq!(resolve_args(&[]), ArgsAction::Usage);
+    fn no_args_restores_the_session_rather_than_printing_usage() {
+        // `emi` on its own means "pick up where I left off"; usage is what
+        // main falls back to when there is no session to pick up.
+        assert_eq!(resolve_args(&[]), ArgsAction::Restore);
+    }
+
+    #[test]
+    fn a_bare_flag_is_still_a_usage_error() {
         assert_eq!(resolve_args(&["--help".into()]), ArgsAction::Usage);
     }
 
@@ -5132,6 +5383,161 @@ mod tests {
             table.insert((*key).to_string(), (*command).to_string());
         }
         built
+    }
+
+    #[test]
+    fn a_session_round_trips_through_its_file() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let path = dir.path().join("session.toml");
+        let first = temp_markdown("sess-1", "# One\n\nbody\n");
+        let second = temp_markdown("sess-2", "# Two\n\nbody\n");
+        let mut app =
+            App::open_many_with(&[first.clone(), second.clone()], Config::default()).expect("open");
+        app.set_mode(Mode::Insert);
+        // Line 1 of "# Two" is empty, so move down to the paragraph first -
+        // moving right from an empty line correctly crosses to the next one.
+        app.move_cursor_vertical(2);
+        app.move_cursor_right();
+        app.move_cursor_right();
+        app.active_view_mut().scroll = 2;
+        let session = app.capture_session(80, 24);
+
+        config::save_session(&session, &path).expect("save");
+        let loaded = config::load_session(&path)
+            .expect("load")
+            .expect("a session");
+        assert_eq!(loaded, session, "a session must come back unchanged");
+
+        // And into a fresh workspace.
+        let mut restored = App::open(&first).expect("open for restore");
+        let missing = restored.restore_session(loaded);
+        assert!(missing.is_empty(), "{missing:?}");
+        assert_eq!(restored.buffers.len(), 2);
+        assert_eq!(restored.buffers[1].path, second);
+        assert_eq!(restored.active_view().cursor, Cursor::new(2, 2));
+        assert_eq!(restored.active_view().scroll, 2);
+    }
+
+    #[test]
+    fn a_missing_session_file_is_not_an_error() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let path = dir.path().join("nothing.toml");
+        assert_eq!(config::load_session(&path).expect("load"), None);
+    }
+
+    #[test]
+    fn a_corrupt_session_file_is_reported_rather_than_ignored() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let path = dir.path().join("session.toml");
+        std::fs::write(&path, "files = 3\n").expect("write");
+        let err = config::load_session(&path).expect_err("should reject");
+        assert!(err.to_string().contains("session.toml"), "{err}");
+    }
+
+    #[test]
+    fn clearing_a_session_is_idempotent() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let path = dir.path().join("session.toml");
+        config::clear_session(&path).expect("clearing a missing session is fine");
+        std::fs::write(&path, "files = []\n").expect("write");
+        config::clear_session(&path).expect("clear");
+        assert!(!path.exists());
+    }
+
+    #[test]
+    fn a_file_deleted_since_the_session_was_saved_is_reported_not_fatal() {
+        let present = temp_markdown("sess-here", "# Here\n");
+        let gone = std::env::temp_dir().join("emi-definitely-not-here-session.md");
+        let _ = std::fs::remove_file(&gone);
+        let session = Session {
+            files: vec![present.clone(), gone.clone()],
+            views: vec![
+                SessionView {
+                    file: 0,
+                    line: 1,
+                    col: 0,
+                    ..SessionView::default()
+                },
+                SessionView {
+                    file: 1,
+                    line: 1,
+                    col: 0,
+                    ..SessionView::default()
+                },
+            ],
+            active: 0,
+            windows: Vec::new(),
+        };
+        let mut app = App::open(&present).expect("open");
+        let missing = app.restore_session(session);
+        assert_eq!(missing.len(), 1, "the gone file is named");
+        assert!(missing[0].contains("emi-definitely-not-here-session"));
+        // The file that is still there was opened.
+        assert_eq!(app.buffers.len(), 1);
+        assert_eq!(app.buffers[0].path, present);
+    }
+
+    #[test]
+    fn a_session_naming_only_deleted_files_restores_nothing_and_says_so() {
+        let gone = std::env::temp_dir().join("emi-also-not-here.md");
+        let _ = std::fs::remove_file(&gone);
+        let session = Session {
+            files: vec![gone],
+            ..Session::default()
+        };
+        let present = temp_markdown("sess-fallback", "# Fallback\n");
+        let mut app = App::open(&present).expect("open");
+        assert_eq!(app.restore_session(session).len(), 1);
+    }
+
+    #[test]
+    fn a_restored_session_focuses_the_window_that_had_focus() {
+        // Two views on one file: the mapping from saved view to restored view
+        // is the only thing that can tell them apart, so a restore that
+        // matched on the file would always land on the first of them.
+        let only = temp_markdown("sess-focus", "# One\n\nalpha\n\nbeta\n");
+        let mut app = App::open(&only).expect("open");
+        app.split(SplitMode::SameView);
+        assert_eq!(app.views.len(), 2);
+        // A split leaves focus where it was, so move into the new pane; the
+        // point of the test is that focus comes back to whichever pane had it.
+        app.focus_window(1);
+        assert_eq!(app.active, 1);
+        app.active_view_mut().scroll = 2;
+        let session = app.capture_session(80, 24);
+        assert_eq!(session.active, 1);
+
+        let mut restored = App::open(&only).expect("open");
+        assert!(restored.restore_session(session).is_empty());
+        assert_eq!(restored.views.len(), 2);
+        assert_eq!(restored.active, 1, "focus comes back to the second pane");
+        assert_eq!(restored.active_view().scroll, 2);
+    }
+
+    #[test]
+    fn a_saved_session_restores_a_split_layout() {
+        let first = temp_markdown("sess-split-1", "# One\n");
+        let second = temp_markdown("sess-split-2", "# Two\n");
+        let mut app = App::open_many_with(&[first, second], Config::default()).expect("open");
+        app.split(SplitMode::Split(Direction::SideBySide));
+        // A split opens a new view, so there are now three views but only two
+        // windows - the third is held as a tab.
+        assert_eq!(app.views.len(), 3);
+        let session = app.capture_session(80, 24);
+        assert_eq!(session.windows.len(), 2, "both windows are recorded");
+        assert_eq!(session.views.len(), 3, "every view is remembered");
+
+        let again = App::open_many_with(
+            &[session.files[0].clone(), session.files[1].clone()],
+            Config::default(),
+        )
+        .expect("open");
+        let mut restored = again;
+        restored.restore_session(session);
+        // Both windows are back, side by side.
+        let mut leaves = Vec::new();
+        restored.tree.leaves(&mut leaves);
+        assert_eq!(leaves.len(), 2);
     }
 
     #[test]

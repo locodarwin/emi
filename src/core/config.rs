@@ -193,8 +193,9 @@ pub fn resolve_keymap(
 ///
 /// Each table maps a written key to a command *name*, not to a variant: names
 /// are what the command table and the `:` line use, so one spelling works in
-/// all three places. An unknown command name is a parse error rather than a
-/// binding that silently does nothing.
+/// all three places. An unknown name is rejected at startup by
+/// [`unknown_command`] rather than left as a binding that silently does
+/// nothing.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Bindings {
@@ -217,6 +218,150 @@ impl Bindings {
     pub fn for_editor(&self, editor: bool) -> Option<&BTreeMap<String, String>> {
         let table = if editor { &self.insert } else { &self.normal };
         (!table.is_empty()).then_some(table)
+    }
+}
+
+/// One window's place in the saved session: which view it shows and how the
+/// splits divide the screen.
+///
+/// Stored as fractions of the window's extent rather than as cell counts, so a
+/// session saved on a wide terminal restores sensibly on a narrow one and the
+/// other way round. The split tree is not replayed literally; it is described
+/// by each window's rectangle, which is enough to rebuild the same shape.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SessionWindow {
+    /// The buffer index this window shows.
+    pub view: usize,
+    /// Left edge, as a fraction of the width.
+    pub x: f64,
+    /// Top edge, as a fraction of the height.
+    pub y: f64,
+    pub width: f64,
+    pub height: f64,
+}
+
+/// A saved session: the files that were open, where the windows were, and
+/// where the cursor was in each view.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Session {
+    /// Files that were open, in buffer order. Paths are absolute so a session
+    /// restores the same files regardless of where emi is started.
+    pub files: Vec<PathBuf>,
+    /// One entry per view, in view order.
+    pub views: Vec<SessionView>,
+    /// Which view had focus.
+    pub active: usize,
+    /// The window layout, one entry per visible window.
+    pub windows: Vec<SessionWindow>,
+}
+
+/// One view's position in a saved session.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct SessionView {
+    /// Which file this view shows, as an index into `Session::files`.
+    pub file: usize,
+    /// 1-based source line the cursor was on.
+    pub line: usize,
+    /// 0-based char column.
+    pub col: usize,
+    /// Display row at the top of the viewport.
+    pub scroll: usize,
+    pub x_scroll: usize,
+    pub wrap: bool,
+}
+
+/// Why a session file could not be used.
+#[derive(Debug)]
+pub enum SessionError {
+    Io {
+        path: PathBuf,
+        source: std::io::Error,
+    },
+    Parse {
+        path: PathBuf,
+        message: String,
+    },
+}
+
+impl std::fmt::Display for SessionError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            SessionError::Io { path, source } => {
+                write!(f, "cannot read {}: {source}", path.display())
+            }
+            SessionError::Parse { path, message } => {
+                write!(f, "{}: {message}", path.display())
+            }
+        }
+    }
+}
+
+impl std::error::Error for SessionError {}
+
+/// The session file path, beside the config file.
+pub fn session_path_from(xdg: Option<PathBuf>, home: Option<PathBuf>) -> Option<PathBuf> {
+    config_path_from(xdg, home).map(|config| config.with_file_name("session.toml"))
+}
+
+/// Where sessions live, resolved from the environment.
+pub fn session_path() -> Option<PathBuf> {
+    session_path_from(
+        std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from),
+        std::env::var_os("HOME").map(PathBuf::from),
+    )
+}
+
+/// Write a session. The directory is created if it is not already there.
+pub fn save_session(session: &Session, path: &Path) -> Result<(), SessionError> {
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).map_err(|source| SessionError::Io {
+            path: parent.to_path_buf(),
+            source,
+        })?;
+    }
+    let text = toml::to_string_pretty(session).map_err(|err| SessionError::Parse {
+        path: path.to_path_buf(),
+        message: err.to_string(),
+    })?;
+    std::fs::write(path, text).map_err(|source| SessionError::Io {
+        path: path.to_path_buf(),
+        source,
+    })
+}
+
+/// Read a session, or `None` when there is none. A corrupt file is an error
+/// rather than a silent start from scratch: losing a session quietly is worse
+/// than saying so and letting the user delete it.
+pub fn load_session(path: &Path) -> Result<Option<Session>, SessionError> {
+    let text = match std::fs::read_to_string(path) {
+        Ok(text) => text,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(source) => {
+            return Err(SessionError::Io {
+                path: path.to_path_buf(),
+                source,
+            });
+        }
+    };
+    toml::from_str(&text)
+        .map(Some)
+        .map_err(|err| SessionError::Parse {
+            path: path.to_path_buf(),
+            message: err.to_string(),
+        })
+}
+
+/// Remove a saved session. Missing is not an error.
+pub fn clear_session(path: &Path) -> Result<(), SessionError> {
+    match std::fs::remove_file(path) {
+        Ok(()) => Ok(()),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(source) => Err(SessionError::Io {
+            path: path.to_path_buf(),
+            source,
+        }),
     }
 }
 
@@ -243,6 +388,10 @@ impl std::fmt::Display for BindingError {
 
 /// Resolve every written key in `bindings` to a real key.
 ///
+/// Only the key is checked here; the command name it points at is checked by
+/// [`unknown_command`], which needs the command table and therefore cannot
+/// live in `core`.
+///
 /// Returns the first problem rather than all of them: a config file is fixed
 /// one thing at a time, and a list of forty errors for a copy-pasted block is
 /// less useful than the first one.
@@ -265,6 +414,28 @@ pub fn resolve_bindings(bindings: &Bindings) -> Result<Resolved, BindingError> {
         }
     }
     Ok(Resolved { normal, insert })
+}
+
+/// The first binding whose command name is not one emi has, if any.
+///
+/// Separate from [`resolve_bindings`] because the list of names comes from the
+/// command table, which lives above `core`; the caller supplies it. A name
+/// that matches nothing would otherwise be a binding that parses, loads and
+/// then silently does nothing when pressed - the exact failure the config
+/// file reports rather than swallows everywhere else.
+pub fn unknown_command(bindings: &Bindings, known: &[&str]) -> Option<BindingError> {
+    for (mode, table) in [("normal", &bindings.normal), ("insert", &bindings.insert)] {
+        for (written, command) in table {
+            if !known.contains(&command.as_str()) {
+                return Some(BindingError {
+                    mode,
+                    key: written.clone(),
+                    problem: format!("{command:?} is not a command"),
+                });
+            }
+        }
+    }
+    None
 }
 
 /// Why a config file could not be used.
@@ -371,7 +542,8 @@ pub fn parse(text: &str, path: &Path) -> Result<Config, ConfigError> {
 #[cfg(test)]
 mod tests {
     use super::{
-        Config, ConfigError, Keymap, ThemeName, config_path_from, load_from, parse, resolve_keymap,
+        Bindings, Config, ConfigError, Keymap, ThemeName, config_path_from, load_from, parse,
+        resolve_keymap, unknown_command,
     };
     use std::path::{Path, PathBuf};
 
@@ -597,5 +769,44 @@ root = "/tmp/notes"
         let err = resolve_keymap(None, Some("modalless"), Keymap::Vim).expect_err("should reject");
         assert!(err.contains("EMI_KEYMAP"), "{err}");
         assert!(err.contains("modalless"), "{err}");
+    }
+
+    #[test]
+    fn a_binding_naming_a_command_that_does_not_exist_is_rejected() {
+        // The names emi knows come from the command table; a plausible-looking
+        // name that is not in it would otherwise load cleanly and then do
+        // nothing when the key is pressed.
+        let mut bindings = Bindings::default();
+        bindings.normal.insert("g".to_string(), "down".to_string());
+        let err = unknown_command(&bindings, &["scroll-down", "top"]).expect("should reject");
+        assert_eq!(err.mode, "normal");
+        assert_eq!(err.key, "g");
+        assert!(err.problem.contains("down"), "{}", err.problem);
+        assert!(
+            err.to_string().contains("keys.normal"),
+            "the message names the table to edit: {err}"
+        );
+    }
+
+    #[test]
+    fn a_binding_naming_a_real_command_is_accepted() {
+        let mut bindings = Bindings::default();
+        bindings
+            .normal
+            .insert("G".to_string(), "bottom".to_string());
+        bindings
+            .insert
+            .insert("ctrl-u".to_string(), "undo".to_string());
+        assert!(unknown_command(&bindings, &["bottom", "undo"]).is_none());
+    }
+
+    #[test]
+    fn the_insert_table_is_checked_too() {
+        let mut bindings = Bindings::default();
+        bindings
+            .insert
+            .insert("ctrl-y".to_string(), "nonsense".to_string());
+        let err = unknown_command(&bindings, &["undo"]).expect("should reject");
+        assert_eq!(err.mode, "insert");
     }
 }

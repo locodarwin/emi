@@ -90,6 +90,8 @@ pub enum Command {
     ThemeMinimal,
     KeymapVim,
     KeymapModeless,
+    SaveSession,
+    ClearSession,
 }
 
 /// One row of the command table: the command, the name it is invoked by, a
@@ -401,6 +403,18 @@ pub const TABLE: &[Spec] = &[
         description: "Use modeless keys",
         keys: "",
     },
+    Spec {
+        command: Command::SaveSession,
+        name: "save-session",
+        description: "Remember these files, windows and cursors",
+        keys: "",
+    },
+    Spec {
+        command: Command::ClearSession,
+        name: "clear-session",
+        description: "Forget the saved session",
+        keys: "",
+    },
 ];
 
 impl Command {
@@ -420,6 +434,12 @@ impl Command {
     /// The name this command is invoked by.
     pub fn name(self) -> &'static str {
         self.spec().name
+    }
+
+    /// Every name a command can be invoked by, for validating the bindings in
+    /// a config file before the key that uses one is ever pressed.
+    pub fn names() -> Vec<&'static str> {
+        TABLE.iter().map(|spec| spec.name).collect()
     }
 
     /// Resolve a name typed after `:` or matched in the palette.
@@ -653,6 +673,18 @@ impl Command {
                 app.set_keymap(crate::core::config::Keymap::Modeless);
                 Outcome::Done
             }
+            Command::SaveSession => {
+                // The whole screen, not the focused window: the session
+                // records each window as a fraction of the screen, and
+                // measuring against one pane's content rows would scale every
+                // fraction by however far that pane fell short of it.
+                app.save_session(app.screen_width, app.screen_height);
+                Outcome::Done
+            }
+            Command::ClearSession => {
+                app.clear_session();
+                Outcome::Done
+            }
         }
     }
 }
@@ -736,6 +768,8 @@ mod tests {
         Command::ThemeMinimal,
         Command::KeymapVim,
         Command::KeymapModeless,
+        Command::SaveSession,
+        Command::ClearSession,
     ];
 
     #[test]
@@ -790,7 +824,7 @@ mod tests {
         let last = TABLE.len() - 1;
         assert!(matches!(
             TABLE[last].command,
-            Command::KeymapVim | Command::KeymapModeless
+            Command::SaveSession | Command::ClearSession
         ));
     }
 }

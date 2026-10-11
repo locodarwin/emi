@@ -11,10 +11,15 @@
 //! | `up`, `down`, `left`, `right`, `home`, `end`, `pgup`, `pgdn` | a cursor key |
 //! | `Ctrl-S`, `alt-x`, `shift-tab` | a chord, modifiers first |
 //!
-//! Names are case-insensitive and separators are ignored, so `ctrl_s`,
+//! Separators are ignored and the words are case-insensitive, so `ctrl_s`,
 //! `CTRL-S` and `ctrls` are the same key. That is deliberate: a keybinding
 //! config is edited by hand, and rejecting a plausible spelling over a hyphen
 //! teaches the user nothing about the key it was meant to describe.
+//!
+//! A single character is the exception: `j` and `J` are different keys, which
+//! they have to be, because the reader binds `S`, `D`, `L`, `R` and `G`
+//! alongside their lowercase counterparts. `shift-j` is accepted as another
+//! way of writing `J`, since that is the key a terminal reports for it.
 
 use crossterm::event::{KeyCode, KeyModifiers};
 
@@ -39,24 +44,34 @@ impl Key {
         if cleaned.is_empty() {
             return None;
         }
-        let lowered = cleaned.to_ascii_lowercase();
 
-        // Modifiers first, so what is left is the key itself.
+        // Modifiers first, so what is left is the key itself. They are
+        // matched without regard to case, but the remainder keeps the case it
+        // was written with: `S` and `s` are two different keys, and emi binds
+        // several uppercase ones (`S`, `D`, `L`, `R`, `G`), so a parser that
+        // lowercased everything could not express half the keymap it exists
+        // to override.
         let mut modifiers = KeyModifiers::NONE;
-        let mut rest = lowered.as_str();
+        let mut rest = cleaned.as_str();
         for (prefix, modifier) in [
             ("ctrl", KeyModifiers::CONTROL),
             ("alt", KeyModifiers::ALT),
             ("shift", KeyModifiers::SHIFT),
         ] {
-            if let Some(stripped) = rest.strip_prefix(prefix) {
+            if rest
+                .get(..prefix.len())
+                .is_some_and(|head| head.eq_ignore_ascii_case(prefix))
+            {
                 modifiers |= modifier;
-                rest = stripped;
+                rest = &rest[prefix.len()..];
             }
         }
+        // Named and function keys are spelled in words, so they match
+        // case-insensitively; a single character is matched as written.
+        let lowered = rest.to_ascii_lowercase();
         // "shift-tab" removes the separator before filtering, so `shift-tab`
         // and `shifttab` both work; nothing above strips a bare "shift".
-        let code = match rest {
+        let code = match lowered.as_str() {
             "space" => KeyCode::Char(' '),
             "enter" | "return" => KeyCode::Enter,
             "esc" | "escape" => KeyCode::Esc,
@@ -74,10 +89,38 @@ impl Key {
             "left" => KeyCode::Left,
             "right" => KeyCode::Right,
             "null" => KeyCode::Null,
-            other => parse_function(other).or_else(|| parse_char(other))?,
+            other => parse_function(other).or_else(|| parse_char(rest))?,
         };
-        Some(Key { code, modifiers })
+        Some(normalize(Key { code, modifiers }))
     }
+}
+
+/// Settle the two spellings a terminal might send for the same key onto one.
+///
+/// Both rules exist because a key event and a config file do not describe a
+/// shifted letter the same way, and the binding has to match the event.
+fn normalize(key: Key) -> Key {
+    let KeyCode::Char(ch) = key.code else {
+        return key;
+    };
+    // On a chord, case is not meaningful: `Ctrl-S` arrives as `s` on most
+    // terminals and `S` on some, so one spelling has to stand for both.
+    if key
+        .modifiers
+        .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
+    {
+        return Key::new(KeyCode::Char(ch.to_ascii_lowercase()), key.modifiers);
+    }
+    // `shift-j` is how a person writes the key a terminal reports as `J`.
+    // Recorded as written it would bind a lowercase `j` that the shifted key
+    // never produces, so it becomes `J` and gives the shift back.
+    if key.modifiers.contains(KeyModifiers::SHIFT) && ch.is_ascii_lowercase() {
+        return Key::new(
+            KeyCode::Char(ch.to_ascii_uppercase()),
+            key.modifiers.difference(KeyModifiers::SHIFT),
+        );
+    }
+    key
 }
 
 /// `f1` through `f12`.
@@ -151,13 +194,60 @@ mod tests {
             Some(Key::new(KeyCode::Char('j'), KeyModifiers::NONE))
         );
         assert_eq!(
-            Key::parse("J"),
-            Some(Key::new(KeyCode::Char('j'), KeyModifiers::NONE))
-        );
-        assert_eq!(
             Key::parse("1"),
             Some(Key::new(KeyCode::Char('1'), KeyModifiers::NONE))
         );
+    }
+
+    #[test]
+    fn an_uppercase_letter_is_its_own_key() {
+        // emi binds `S`, `D`, `L`, `R` and `G` in the reader, so a config
+        // file that could not name them could not remap them either.
+        assert_eq!(
+            Key::parse("J"),
+            Some(Key::new(KeyCode::Char('J'), KeyModifiers::NONE))
+        );
+        assert_ne!(Key::parse("J"), Key::parse("j"), "two different keys");
+        for name in ["S", "D", "L", "R", "G"] {
+            let key = Key::parse(name).expect(name);
+            assert_eq!(
+                key.code,
+                KeyCode::Char(name.chars().next().unwrap()),
+                "{name}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_uppercase_binding_matches_the_shifted_key_a_terminal_reports() {
+        let bound = Key::parse("G").expect("G");
+        // A terminal sends the shifted letter with SHIFT set; the binding
+        // names neither, and must match anyway.
+        assert!(bound.matches(KeyCode::Char('G'), KeyModifiers::SHIFT));
+        assert!(bound.matches(KeyCode::Char('G'), KeyModifiers::NONE));
+        assert!(
+            !bound.matches(KeyCode::Char('g'), KeyModifiers::NONE),
+            "the unshifted key is a different binding"
+        );
+    }
+
+    #[test]
+    fn shift_plus_a_letter_is_the_uppercase_key() {
+        // `shift-j` is how a person writes `J`; recorded literally it would
+        // bind a lowercase `j` the shifted key never produces.
+        assert_eq!(Key::parse("shift-j"), Key::parse("J"));
+        assert_eq!(
+            Key::parse("shift-j"),
+            Some(Key::new(KeyCode::Char('J'), KeyModifiers::NONE))
+        );
+    }
+
+    #[test]
+    fn a_chord_is_case_insensitive_either_way_it_is_written() {
+        // Unlike a plain letter: `Ctrl-S` and `ctrl-s` are one chord, because
+        // terminals disagree about which case they report for it.
+        assert_eq!(Key::parse("Ctrl-S"), Key::parse("ctrl-s"));
+        assert_eq!(Key::parse("Alt-X"), Key::parse("alt-x"));
     }
 
     #[test]
