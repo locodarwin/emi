@@ -152,7 +152,7 @@ which lists every command with its key):
   clear-session            forget the saved session
 
 Keys (reading mode):
-  j/k, arrows, PgUp/PgDn, Home/End  scroll
+  j/k, arrows, PgUp/PgDn, Home/End  scroll (vim keymap: gg / G too)
   h/l                            pan horizontally (code, tables)
   Tab / Shift-Tab                next / previous tab
   1-9                            select tab
@@ -164,7 +164,7 @@ Keys (reading mode):
   Ctrl-W =                       equalize window sizes
   Ctrl-P                         fuzzy file picker
   Ctrl-B                         file browser
-  Ctrl-F                         search every open file
+  Ctrl-F                         search every file under the root
   F1 / Ctrl-Shift-P              command palette
   z                              toggle soft wrap
   o                              toggle the outline panel
