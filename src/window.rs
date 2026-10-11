@@ -101,14 +101,53 @@ impl Window {
     /// `area`. Leaves with a zero-size rect are still returned; painters
     /// guard on area width/height themselves.
     pub fn rects(&self, area: Rect) -> Vec<(usize, Rect)> {
-        let mut out = Vec::new();
-        self.collect_rects(area, &mut out);
-        out
+        self.layout(area).0
     }
 
-    fn collect_rects(&self, area: Rect, out: &mut Vec<(usize, Rect)>) {
+    /// The borders between side-by-side panes, one column wide each, in tree
+    /// order. The index into this list identifies a border for as long as the
+    /// tree's shape holds, which is what a drag needs: the pointer leaves the
+    /// border's column as soon as it starts moving it.
+    pub fn borders(&self, area: Rect) -> Vec<Rect> {
+        self.layout(area).1
+    }
+
+    /// Where every pane and every border goes.
+    ///
+    /// One walker for both, because the two answers come from the same
+    /// arithmetic and computing them apart is how they come to disagree.
+    pub fn layout(&self, area: Rect) -> (Vec<(usize, Rect)>, Vec<Rect>) {
+        let mut leaves = Vec::new();
+        let mut borders = Vec::new();
+        self.collect(area, &mut leaves, &mut borders);
+        (leaves, borders)
+    }
+
+    /// The columns a side-by-side split gives to its first pane, and whether
+    /// there is room for a border between them.
+    ///
+    /// A border is drawn only where both panes keep at least two columns
+    /// afterwards, which is five columns in all. Below that it is dropped
+    /// rather than a pane's last column: at three columns a border takes the
+    /// column a pane split again would have needed, and a one-column pane of
+    /// prose is not worth separating from its neighbour anyway.
+    fn side_by_side(total: u16, ratio: f32) -> (u16, u16, u16) {
+        let gap = u16::from(total >= 5);
+        let usable = total - gap;
+        let first =
+            (((usable as f32) * ratio).round() as u16).clamp(1, usable.saturating_sub(1).max(1));
+        let mut second = usable.saturating_sub(first);
+        let mut first = first;
+        if second == 0 && usable > 1 {
+            first -= 1;
+            second = 1;
+        }
+        (first, gap, second)
+    }
+
+    fn collect(&self, area: Rect, leaves: &mut Vec<(usize, Rect)>, borders: &mut Vec<Rect>) {
         match self {
-            Window::Leaf(view) => out.push((*view, area)),
+            Window::Leaf(view) => leaves.push((*view, area)),
             Window::Split {
                 direction,
                 ratio,
@@ -118,36 +157,32 @@ impl Window {
                 if area.width < 2 && area.height < 2 {
                     // Degenerate area: hand each side a 1x1 cell rather than
                     // dropping a window.
-                    a.collect_rects(area, out);
-                    b.collect_rects(Rect::new(area.x, area.y, 0, 0), out);
+                    a.collect(area, leaves, borders);
+                    b.collect(Rect::new(area.x, area.y, 0, 0), leaves, borders);
                     return;
                 }
                 match direction {
                     Direction::SideBySide => {
                         let total = area.width;
                         if total == 0 {
-                            a.collect_rects(area, out);
-                            b.collect_rects(area, out);
+                            a.collect(area, leaves, borders);
+                            b.collect(area, leaves, borders);
                             return;
                         }
-                        let first = (((total as f32) * ratio).round() as u16)
-                            .clamp(1, total.saturating_sub(1).max(1));
-                        let mut second = total.saturating_sub(first);
-                        let mut first = first;
-                        if second == 0 && total > 1 {
-                            first -= 1;
-                            second = 1;
-                        }
+                        let (first, gap, second) = Self::side_by_side(total, *ratio);
                         let a_rect = Rect::new(area.x, area.y, first, area.height);
-                        let b_rect = Rect::new(area.x + first, area.y, second, area.height);
-                        a.collect_rects(a_rect, out);
-                        b.collect_rects(b_rect, out);
+                        let b_rect = Rect::new(area.x + first + gap, area.y, second, area.height);
+                        if gap > 0 {
+                            borders.push(Rect::new(area.x + first, area.y, gap, area.height));
+                        }
+                        a.collect(a_rect, leaves, borders);
+                        b.collect(b_rect, leaves, borders);
                     }
                     Direction::Stacked => {
                         let total = area.height;
                         if total == 0 {
-                            a.collect_rects(area, out);
-                            b.collect_rects(area, out);
+                            a.collect(area, leaves, borders);
+                            b.collect(area, leaves, borders);
                             return;
                         }
                         let first = (((total as f32) * ratio).round() as u16)
@@ -158,12 +193,75 @@ impl Window {
                             first -= 1;
                             second = 1;
                         }
+                        // Stacked panes need no drawn border: each one ends
+                        // in its own status line, which is a stronger
+                        // separator than a rule would be.
                         let a_rect = Rect::new(area.x, area.y, area.width, first);
                         let b_rect = Rect::new(area.x, area.y + first, area.width, second);
-                        a.collect_rects(a_rect, out);
-                        b.collect_rects(b_rect, out);
+                        a.collect(a_rect, leaves, borders);
+                        b.collect(b_rect, leaves, borders);
                     }
                 }
+            }
+        }
+    }
+
+    /// Move border `index` to `column`, as a drag does.
+    ///
+    /// Returns whether there was such a border. The ratio is clamped the
+    /// same way the resize keys clamp it, so a drag cannot squeeze a pane to
+    /// nothing any more than `Ctrl-W <` can.
+    pub fn set_border(&mut self, area: Rect, index: usize, column: u16) -> bool {
+        let mut seen = 0usize;
+        self.place_border(area, index, column, &mut seen)
+    }
+
+    fn place_border(&mut self, area: Rect, index: usize, column: u16, seen: &mut usize) -> bool {
+        let Window::Split {
+            direction,
+            ratio,
+            a,
+            b,
+        } = self
+        else {
+            return false;
+        };
+        if area.width < 2 && area.height < 2 {
+            return false;
+        }
+        match direction {
+            Direction::SideBySide => {
+                let total = area.width;
+                if total == 0 {
+                    return false;
+                }
+                let (first, gap, second) = Self::side_by_side(total, *ratio);
+                if gap > 0 {
+                    if *seen == index {
+                        let usable = (total - gap) as f32;
+                        let wanted = column.saturating_sub(area.x) as f32;
+                        *ratio = (wanted / usable).clamp(RATIO_MIN, RATIO_MAX);
+                        return true;
+                    }
+                    *seen += 1;
+                }
+                let a_rect = Rect::new(area.x, area.y, first, area.height);
+                let b_rect = Rect::new(area.x + first + gap, area.y, second, area.height);
+                a.place_border(a_rect, index, column, seen)
+                    || b.place_border(b_rect, index, column, seen)
+            }
+            Direction::Stacked => {
+                let total = area.height;
+                if total == 0 {
+                    return false;
+                }
+                let first = (((total as f32) * *ratio).round() as u16)
+                    .clamp(1, total.saturating_sub(1).max(1));
+                let second = total.saturating_sub(first);
+                let a_rect = Rect::new(area.x, area.y, area.width, first);
+                let b_rect = Rect::new(area.x, area.y + first, area.width, second);
+                a.place_border(a_rect, index, column, seen)
+                    || b.place_border(b_rect, index, column, seen)
             }
         }
     }

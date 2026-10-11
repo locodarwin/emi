@@ -371,12 +371,18 @@ And two in task 4's committed keybinding code, found the same way:
    `edit::char_at_column` - the inverse of the `display_column` the caret is
    painted with, so either half of a wide character and anywhere inside a tab
    land on that character.
-   Left: **dragging a split border, which needs a border to drag.** emi draws
-   nothing between two side-by-side panes: the left pane's text simply stops
-   and the right pane's begins, and with prose filling both widths they
-   touch. A drag on an invisible boundary is a target nobody can aim at, so
-   the honest order is to draw a separator column first - which is a change
-   to how every split looks and wants a decision rather than a guess. An overlay swallows the mouse entirely for now; clicking an
+   **Done 2026-10-11.** A press on a split's border takes hold of it and the
+   pointer carries it, clamped the same way `Ctrl-W <` is, so a drag cannot
+   squeeze a pane to a sliver.
+   It needed a border to drag, and emi drew none: two side-by-side panes were
+   adjacent, so prose filling both widths read as one document
+   (`...well past theits pane and keeps...`). **Settled by Shawn 2026-10-11:**
+   a `\u{2502}` column between them, which is what vim, tmux and helix all
+   draw. It costs a column, and only appears where both panes keep at least
+   two columns afterwards - at three columns a border takes the column a
+   nested split needed, which the window tree's own invariant test caught.
+   Stacked panes get nothing: each one ends in its own status line, which
+   separates them more firmly than a rule would. An overlay swallows the mouse entirely for now; clicking an
    outline entry or a picker row to choose it is the obvious next thing after
    the document itself.
 2. Large files: lazy parse or re-lex watermark so a hundred-thousand-row file stays responsive; a damage-pass over premature rendering.

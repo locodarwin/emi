@@ -286,6 +286,34 @@ pub fn paint_tabs(
     }
 }
 
+/// Draw the column between two side-by-side windows.
+///
+/// Without it the left pane's text and the right pane's touch wherever prose
+/// fills both widths, and two documents read as one. A stacked split needs
+/// nothing: each pane ends in its own status line.
+pub fn paint_border(
+    theme: &Theme,
+    area: Rect,
+    buf: &mut Buffer,
+    mut roles: Option<&mut Vec<Vec<Role>>>,
+) {
+    let style = theme.style(Role::Border);
+    for y in area.y..area.y + area.height {
+        for x in area.x..area.x + area.width {
+            let cell = &mut buf[(x, y)];
+            cell.set_symbol("\u{2502}");
+            cell.set_style(style);
+        }
+        mark_row(
+            &mut roles,
+            y as usize,
+            area.x as usize,
+            area.width as usize,
+            Role::Border,
+        );
+    }
+}
+
 /// Where each tab sits on the bar: `(index, start column, width)`, clipped to
 /// the bar and skipping any tab that does not fit at all.
 ///

@@ -38,8 +38,8 @@ use crate::core::replace::{self, Occurrence};
 use crate::core::search::{self, SearchMatch};
 use crate::core::stats::{self, ReadingStats};
 use crate::ui::{
-    self, EditStatus, Theme, ansi_document, detect_depth, paint, paint_browser, paint_cursor,
-    paint_diagnostics, paint_list_overlay, paint_outline, paint_picker, paint_prompt,
+    self, EditStatus, Theme, ansi_document, detect_depth, paint, paint_border, paint_browser,
+    paint_cursor, paint_diagnostics, paint_list_overlay, paint_outline, paint_picker, paint_prompt,
     paint_selection, paint_stats, paint_status, paint_status_edit, paint_tabs,
 };
 use crate::window::{Axis, Direction, Grow, Window};
@@ -622,6 +622,10 @@ pub struct App {
     pub status_message: Option<String>,
     pub outline_open: bool,
     pub outline_selection: usize,
+    /// The border being dragged, as an index into the window tree's border
+    /// list. Held across events because the pointer leaves the border's own
+    /// column the moment it starts moving it.
+    pub drag_border: Option<usize>,
     /// Which image `M` reveals next. Walking the list needs somewhere to
     /// keep its place: deriving it from the scroll position stalls on an
     /// image near the end of a document, where the pane cannot scroll far
@@ -703,6 +707,7 @@ impl App {
             quit_save_all: false,
             outline_open: false,
             outline_selection: 0,
+            drag_border: None,
             image_reveal: 0,
             stats_open: false,
             stats: ReadingStats {
@@ -3193,7 +3198,7 @@ fn run_loop(
             (width.saturating_sub(panel_w)).max(1) as u16,
             body_height as u16,
         );
-        let leaf_rects = app.tree.rects(tree_area);
+        let (leaf_rects, border_rects) = app.tree.layout(tree_area);
 
         let active_view_index = app.active;
         // Keep every visible window's layout and scroll valid at its size.
@@ -3413,6 +3418,13 @@ fn run_loop(
                 frame.buffer_mut(),
                 None,
             );
+
+            // Before the panes, so a pane that paints over its own edge
+            // wins rather than leaving half a border behind. Nothing does
+            // today, and the border is not content either way.
+            for border in &border_rects {
+                paint_border(theme, *border, frame.buffer_mut(), None);
+            }
 
             if app.outline_open {
                 let panel_area =
@@ -3654,7 +3666,13 @@ fn run_loop(
             }
             Event::Mouse(mouse) => {
                 app.status_message = None;
-                dispatch_mouse(app, mouse, &leaf_rects, size.width);
+                let frame = Frame {
+                    width: size.width,
+                    tree: tree_area,
+                    leaves: &leaf_rects,
+                    borders: &border_rects,
+                };
+                dispatch_mouse(app, mouse, &frame);
             }
             Event::Resize(..) => {}
             _ => {}
@@ -3668,13 +3686,29 @@ fn run_loop(
 /// because a terminal's own wheel acceleration already varies.
 const WHEEL_STEP: usize = 3;
 
+/// Where everything was on the frame the mouse event arrived against.
+///
+/// A mouse event means nothing without the geometry it happened on, and
+/// passing six positional arguments for it was worse than naming them.
+struct Frame<'a> {
+    /// The whole screen's width, which is the tab bar's.
+    width: u16,
+    /// The area the window tree is laid out in.
+    tree: Rect,
+    leaves: &'a [(usize, Rect)],
+    borders: &'a [Rect],
+}
+
 /// Route a mouse event. A mouse cannot quit emi, so this returns nothing.
-fn dispatch_mouse(app: &mut App, mouse: MouseEvent, leaves: &[(usize, Rect)], width: u16) {
+fn dispatch_mouse(app: &mut App, mouse: MouseEvent, frame: &Frame) {
     // While an overlay or a confirmation is up, the mouse does nothing. The
     // document underneath is not what the keys are talking to either, and a
     // click that moved the focus behind an overlay would be a change with
     // nothing on screen to show it.
     if app.overlay_open() {
+        // Including any drag in progress: an overlay opening mid-drag means
+        // the border the pointer was holding is no longer on screen.
+        app.drag_border = None;
         return;
     }
     let (column, row) = (mouse.column, mouse.row);
@@ -3683,7 +3717,7 @@ fn dispatch_mouse(app: &mut App, mouse: MouseEvent, leaves: &[(usize, Rect)], wi
         // the focus, which is what a terminal, a browser and an editor all
         // do.
         MouseEventKind::ScrollDown | MouseEventKind::ScrollUp => {
-            let Some(&(view, area)) = leaf_at(leaves, column, row) else {
+            let Some(&(view, area)) = leaf_at(frame.leaves, column, row) else {
                 return;
             };
             let down = mouse.kind == MouseEventKind::ScrollDown;
@@ -3691,12 +3725,21 @@ fn dispatch_mouse(app: &mut App, mouse: MouseEvent, leaves: &[(usize, Rect)], wi
         }
         MouseEventKind::Down(MouseButton::Left) => {
             if row < TAB_HEIGHT as u16 {
-                if let Some(tab) = ui::tab_at(&app.tab_names(), width as usize, column as usize) {
+                if let Some(tab) =
+                    ui::tab_at(&app.tab_names(), frame.width as usize, column as usize)
+                {
                     app.select_view(tab);
                 }
                 return;
             }
-            let Some(&(view, area)) = leaf_at(leaves, column, row) else {
+            // A press on a border takes hold of it. The border is the only
+            // thing on screen that is not part of a window, so there is
+            // nothing else this could have meant.
+            if let Some(index) = border_at(frame.borders, column, row) {
+                app.drag_border = Some(index);
+                return;
+            }
+            let Some(&(view, area)) = leaf_at(frame.leaves, column, row) else {
                 return;
             };
             // The focus moves first, so a link opens in the window that was
@@ -3708,8 +3751,25 @@ fn dispatch_mouse(app: &mut App, mouse: MouseEvent, leaves: &[(usize, Rect)], wi
                 app.click_in_document(view, area, column, row);
             }
         }
+        MouseEventKind::Drag(MouseButton::Left) => {
+            if let Some(index) = app.drag_border {
+                app.tree.set_border(frame.tree, index, column);
+            }
+        }
+        MouseEventKind::Up(MouseButton::Left) => app.drag_border = None,
         _ => {}
     }
+}
+
+/// The border under a screen position, as an index into the frame's border
+/// list.
+fn border_at(borders: &[Rect], column: u16, row: u16) -> Option<usize> {
+    borders.iter().position(|area| {
+        column >= area.x
+            && column < area.x + area.width
+            && row >= area.y
+            && row < area.y + area.height
+    })
 }
 
 /// The window under a screen position, if any. A click on a split border or
@@ -4932,9 +4992,23 @@ mod tests {
         (app, path)
     }
 
-    /// Two windows side by side, as the event loop would hand them over.
-    fn two_panes() -> Vec<(usize, Rect)> {
-        vec![(0, Rect::new(0, 1, 40, 9)), (1, Rect::new(40, 1, 40, 9))]
+    /// Two windows side by side with the border between them, as the event
+    /// loop would hand them over.
+    fn two_panes() -> (Vec<(usize, Rect)>, Vec<Rect>) {
+        (
+            vec![(0, Rect::new(0, 1, 40, 9)), (1, Rect::new(41, 1, 39, 9))],
+            vec![Rect::new(40, 1, 1, 9)],
+        )
+    }
+
+    /// The geometry a mouse event is routed against.
+    fn frame<'a>(leaves: &'a [(usize, Rect)], borders: &'a [Rect], width: u16) -> super::Frame<'a> {
+        super::Frame {
+            width,
+            tree: Rect::new(0, 1, width, 9),
+            leaves,
+            borders,
+        }
     }
 
     fn mouse_at(kind: MouseEventKind, column: u16, row: u16) -> MouseEvent {
@@ -4955,32 +5029,18 @@ mod tests {
         let (mut app, path) = open_one("wheel", &long);
         app.split(SplitMode::Split(Direction::SideBySide));
         app.active = 0;
-        let panes = two_panes();
+        let (panes, borders) = two_panes();
+        let only = frame(&panes, &borders, 80);
 
-        dispatch_mouse(
-            &mut app,
-            mouse_at(MouseEventKind::ScrollDown, 50, 4),
-            &panes,
-            80,
-        );
+        dispatch_mouse(&mut app, mouse_at(MouseEventKind::ScrollDown, 50, 4), &only);
         assert_eq!(app.views[1].scroll, super::WHEEL_STEP);
         assert_eq!(app.views[0].scroll, 0, "the other window stayed put");
         assert_eq!(app.active, 0, "and the focus did not move");
 
-        dispatch_mouse(
-            &mut app,
-            mouse_at(MouseEventKind::ScrollUp, 50, 4),
-            &panes,
-            80,
-        );
+        dispatch_mouse(&mut app, mouse_at(MouseEventKind::ScrollUp, 50, 4), &only);
         assert_eq!(app.views[1].scroll, 0);
         // Scrolling up at the top stays at the top rather than wrapping.
-        dispatch_mouse(
-            &mut app,
-            mouse_at(MouseEventKind::ScrollUp, 50, 4),
-            &panes,
-            80,
-        );
+        dispatch_mouse(&mut app, mouse_at(MouseEventKind::ScrollUp, 50, 4), &only);
         assert_eq!(app.views[1].scroll, 0);
         let _ = std::fs::remove_file(&path);
     }
@@ -4990,19 +5050,18 @@ mod tests {
         let (mut app, path) = open_one("focus", "# One\n\ntext\n");
         app.split(SplitMode::Split(Direction::SideBySide));
         app.active = 0;
-        let panes = two_panes();
+        let (panes, borders) = two_panes();
+        let frame = frame(&panes, &borders, 80);
         dispatch_mouse(
             &mut app,
             mouse_at(MouseEventKind::Down(MouseButton::Left), 50, 4),
-            &panes,
-            80,
+            &frame,
         );
         assert_eq!(app.active, 1);
         dispatch_mouse(
             &mut app,
             mouse_at(MouseEventKind::Down(MouseButton::Left), 5, 4),
-            &panes,
-            80,
+            &frame,
         );
         assert_eq!(app.active, 0);
         let _ = std::fs::remove_file(&path);
@@ -5019,8 +5078,7 @@ mod tests {
         dispatch_mouse(
             &mut app,
             mouse_at(MouseEventKind::Down(MouseButton::Left), second as u16, 0),
-            &two_panes(),
-            80,
+            &frame(&two_panes().0, &[], 80),
         );
         assert_eq!(app.active, 1);
         let _ = std::fs::remove_file(&path);
@@ -5033,12 +5091,12 @@ mod tests {
         let source = "- [ ] first\n- [ ] second\n";
         let (mut app, path) = open_one("clickbox", source);
         let pane = vec![(0, Rect::new(0, 1, 40, 9))];
+        let only = frame(&pane, &[], 40);
         // Display row 1 is the second item; the tab bar is row 0.
         dispatch_mouse(
             &mut app,
             mouse_at(MouseEventKind::Down(MouseButton::Left), 0, 2),
-            &pane,
-            40,
+            &only,
         );
         let text = &app.buffers[0].text;
         assert!(
@@ -5060,12 +5118,12 @@ mod tests {
 
         let mut app = App::open(&host).expect("open app");
         let pane = vec![(0, Rect::new(0, 1, 40, 9))];
+        let only = frame(&pane, &[], 40);
         // `See ` is four columns, so the link starts at column 4.
         dispatch_mouse(
             &mut app,
             mouse_at(MouseEventKind::Down(MouseButton::Left), 5, 1),
-            &pane,
-            40,
+            &only,
         );
         assert_eq!(app.buffers.len(), 2, "the target opened");
         assert!(
@@ -5085,12 +5143,12 @@ mod tests {
         let (mut app, path) = open_one("clickedit", source);
         app.set_mode(Mode::Insert);
         let pane = vec![(0, Rect::new(0, 1, 40, 9))];
+        let only = frame(&pane, &[], 40);
         let click = |app: &mut App, column: u16, row: u16| {
             dispatch_mouse(
                 app,
                 mouse_at(MouseEventKind::Down(MouseButton::Left), column, row),
-                &pane,
-                40,
+                &only,
             );
         };
 
@@ -5120,17 +5178,98 @@ mod tests {
         let (mut app, path) = open_one("clickprose", source);
         let before = app.buffers[0].text.clone();
         let pane = vec![(0, Rect::new(0, 1, 40, 9))];
+        let only = frame(&pane, &[], 40);
         for (column, row) in [(5u16, 1u16), (5, 9)] {
             dispatch_mouse(
                 &mut app,
                 mouse_at(MouseEventKind::Down(MouseButton::Left), column, row),
-                &pane,
-                40,
+                &only,
             );
         }
         assert_eq!(app.buffers.len(), 1);
         assert_eq!(app.buffers[0].text, before);
         assert_eq!(app.active, 0);
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn dragging_a_border_moves_it_to_the_pointer() {
+        let (mut app, path) = open_one("dragborder", "# One\n\ntext\n");
+        app.split(SplitMode::Split(Direction::SideBySide));
+        let (panes, borders) = two_panes();
+        let only = frame(&panes, &borders, 80);
+
+        // Press on the border column, then move the pointer: the border
+        // follows, and the ratio is taken from where the pointer is rather
+        // than stepped like the resize keys.
+        dispatch_mouse(
+            &mut app,
+            mouse_at(MouseEventKind::Down(MouseButton::Left), 40, 4),
+            &only,
+        );
+        assert_eq!(app.drag_border, Some(0));
+        let before = app.tree.rects(only.tree)[0].1.width;
+        dispatch_mouse(
+            &mut app,
+            mouse_at(MouseEventKind::Drag(MouseButton::Left), 20, 4),
+            &only,
+        );
+        let after = app.tree.rects(only.tree)[0].1.width;
+        assert!(after < before, "{after} should be narrower than {before}");
+
+        // Releasing lets go, so a later move is not still dragging.
+        dispatch_mouse(
+            &mut app,
+            mouse_at(MouseEventKind::Up(MouseButton::Left), 20, 4),
+            &only,
+        );
+        assert_eq!(app.drag_border, None);
+        dispatch_mouse(
+            &mut app,
+            mouse_at(MouseEventKind::Drag(MouseButton::Left), 60, 4),
+            &only,
+        );
+        assert_eq!(app.tree.rects(only.tree)[0].1.width, after);
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn a_drag_cannot_squeeze_a_pane_to_nothing() {
+        // The same clamp the resize keys use, so a drag off the left edge
+        // leaves a pane to read rather than a sliver.
+        let (mut app, path) = open_one("dragclamp", "# One\n");
+        app.split(SplitMode::Split(Direction::SideBySide));
+        let (panes, borders) = two_panes();
+        let only = frame(&panes, &borders, 80);
+        app.drag_border = Some(0);
+        dispatch_mouse(
+            &mut app,
+            mouse_at(MouseEventKind::Drag(MouseButton::Left), 0, 4),
+            &only,
+        );
+        let width = app.tree.rects(only.tree)[0].1.width;
+        assert!(
+            width >= 80 / 5,
+            "a fifth of the width at least, got {width}"
+        );
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn a_press_on_a_border_does_not_move_the_focus() {
+        // A border belongs to no window, so there is nothing to focus and
+        // nothing in a document to click.
+        let (mut app, path) = open_one("borderfocus", "# One\n");
+        app.split(SplitMode::Split(Direction::SideBySide));
+        app.active = 1;
+        let (panes, borders) = two_panes();
+        let only = frame(&panes, &borders, 80);
+        dispatch_mouse(
+            &mut app,
+            mouse_at(MouseEventKind::Down(MouseButton::Left), 40, 4),
+            &only,
+        );
+        assert_eq!(app.active, 1);
         let _ = std::fs::remove_file(&path);
     }
 
@@ -5147,8 +5286,7 @@ mod tests {
         dispatch_mouse(
             &mut app,
             mouse_at(MouseEventKind::ScrollDown, 50, 4),
-            &two_panes(),
-            80,
+            &frame(&two_panes().0, &[], 80),
         );
         assert_eq!(app.views[1].scroll, 0);
         assert_eq!(app.active, 0);

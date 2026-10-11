@@ -20,10 +20,11 @@ use emi::core::md::{Embeds, render, render_in};
 use emi::core::model::Role;
 use emi::core::stats;
 use emi::ui::{
-    EditStatus, Theme, paint, paint_browser, paint_cursor, paint_diagnostics, paint_list_overlay,
-    paint_outline, paint_picker, paint_prompt, paint_selection, paint_stats, paint_status,
-    paint_status_edit, paint_tabs,
+    EditStatus, Theme, paint, paint_border, paint_browser, paint_cursor, paint_diagnostics,
+    paint_list_overlay, paint_outline, paint_picker, paint_prompt, paint_selection, paint_stats,
+    paint_status, paint_status_edit, paint_tabs,
 };
+use emi::window::{Direction, Window};
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
 use ratatui::buffer::Buffer;
@@ -119,6 +120,8 @@ fn role_code(role: Role) -> char {
         Role::OutlineActive => 'O',
         Role::Diagnostic => 'd',
         Role::StatusLine => 'S',
+        // `|` for the column it draws.
+        Role::Border => '|',
         Role::Tab => 'a',
         Role::TabActive => 'A',
         Role::Picker => 'p',
@@ -1133,6 +1136,48 @@ fn golden_split_windows() {
         );
     });
     emit("split.stacked", 80, 24, 0, &screen, &attr);
+}
+
+/// A side-by-side split, laid out by the window tree rather than by the test:
+/// the border column is the tree's arithmetic, which is the part worth
+/// locking. Without the border the two documents' prose touches wherever it
+/// fills both widths.
+#[test]
+fn golden_split_side_by_side() {
+    let md = "Prose that fills the width of its pane and keeps going past the \
+              point where a reader would want to know which document it is.\n";
+    let doc = render(md);
+    let theme = Theme::default();
+    let (w, h) = (60u16, 10u16);
+    let mut tree = Window::new(0);
+    assert!(tree.split(0, Direction::SideBySide, 1));
+    let body = Rect::new(0, 1, w, h - 1);
+    let (leaves, borders) = tree.layout(body);
+    let names = vec!["a.md".to_string(), "b.md".to_string()];
+    let (screen, attr) = capture_with(w, h, |buf, roles| {
+        paint_tabs(&theme, Rect::new(0, 0, w, 1), &names, 0, buf, Some(roles));
+        for border in &borders {
+            paint_border(&theme, *border, buf, Some(roles));
+        }
+        for (view, area) in &leaves {
+            let layout = Layout::build(&doc, area.width as usize, true, false);
+            let content = Rect::new(area.x, area.y, area.width, area.height - 1);
+            paint(&layout, &theme, content, 0, 0, None, buf, Some(roles));
+            paint_status(
+                Path::new(&names[*view]),
+                &layout,
+                0,
+                0,
+                true,
+                false,
+                *view == 0,
+                &theme,
+                Rect::new(area.x, area.y + area.height - 1, area.width, 1),
+                buf,
+            );
+        }
+    });
+    emit("split.sidebyside", w, h, 0, &screen, &attr);
 }
 
 #[test]

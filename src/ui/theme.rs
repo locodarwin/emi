@@ -224,6 +224,7 @@ const SLOTS: &[Role] = &[
     Role::OutlineActive,
     Role::Diagnostic,
     Role::StatusLine,
+    Role::Border,
     Role::Tab,
     Role::TabActive,
     Role::Picker,
@@ -277,6 +278,7 @@ fn slot(role: Role) -> Option<usize> {
         Role::OutlineActive => Role::OutlineActive,
         Role::Diagnostic => Role::Diagnostic,
         Role::StatusLine => Role::StatusLine,
+        Role::Border => Role::Border,
         Role::Tab => Role::Tab,
         Role::TabActive => Role::TabActive,
         Role::Picker => Role::Picker,
@@ -343,6 +345,7 @@ const MOCHA: &[Spec] = &[
     Spec::on_bold(0x11111b, 0x89b4fa), // OutlineActive
     Spec::fg(0xf38ba8),                // Diagnostic
     Spec::on_bold(0xcdd6f4, 0x45475a), // StatusLine
+    Spec::fg(0x585b70),                // Border
     Spec::fg(0x6c7086),                // Tab
     Spec::on_bold(0x11111b, 0x89b4fa), // TabActive
     Spec::plain(),                     // Picker
@@ -412,6 +415,7 @@ const LATTE: &[Spec] = &[
     Spec::on_bold(0x4c4f69, 0xb4befe), // OutlineActive
     Spec::fg(0xd20f39),                // Diagnostic
     Spec::on_bold(0x4c4f69, 0xdce0e8), // StatusLine
+    Spec::fg(0xbcc0cc),                // Border
     Spec::fg(0x9ca0b0),                // Tab
     Spec::on_bold(0x4c4f69, 0xb4befe), // TabActive
     Spec::plain(),                     // Picker
@@ -488,6 +492,7 @@ const MINIMAL: &[Spec] = &[
     Spec::reversed(),           // OutlineActive
     Spec::fg_bold(0xffffff),    // Diagnostic
     Spec::reversed(),           // StatusLine
+    Spec::plain(),              // Border
     Spec::italic(),             // Tab
     Spec::reversed(),           // TabActive
     Spec::plain(),              // Picker

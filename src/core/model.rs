@@ -101,6 +101,8 @@ pub enum Role {
     OutlineItem,
     OutlineActive,
     Diagnostic,
+    /// The column drawn between two side-by-side windows.
+    Border,
     /// A tab in the top tab bar.
     Tab,
     /// The active tab in the top tab bar.
