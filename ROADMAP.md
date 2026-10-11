@@ -531,6 +531,14 @@ agenda.
   now tries the system clipboard first, so a copy made in another program
   is not shadowed by a stale one from inside emi, and falls back to emi's
   own copy.
+- ~~The file picker matched the root's own name, and took the leftmost
+  alignment.~~ **Fixed 2026-10-11.** Candidates were absolute paths, so a
+  letter anywhere in the root let every file match it, and a scratch root
+  with a hex name made `brow` list `overview.md` above `browser.md`. The
+  picker now matches what it shows, the path under the root, and the
+  matcher scores every place the query could start and keeps the best,
+  so `browser` beats a `b` in a directory name. The palette shares the
+  matcher and only gains from it.
 - Links inside embedded content are not collected, so `L` and the broken-link
   diagnostics only see the host document's own links. Deliberate for now: a
   link list that mixes two files' links has no way to say which is which.

@@ -121,14 +121,32 @@ fn is_boundary(previous: Option<char>) -> bool {
 
 /// Score a candidate that contains `query` as a subsequence, or `None` when it
 /// does not.
+///
+/// The query can usually be laid over the candidate in more than one way,
+/// and the leftmost way is often the worst: `brow` over
+/// `f86b/scratch/browser.md` takes the `b` in the directory and then has to
+/// reach the rest from there, which scores the real `browser` no better than
+/// `overview.md` in the same directory. So every place the query could start
+/// is tried, greedily from there, and the best alignment is the score.
 fn subsequence_score(query: &str, lower: &str) -> Option<i64> {
+    let first = query.chars().next()?;
+    lower
+        .char_indices()
+        .filter(|(_, c)| *c == first)
+        .filter_map(|(start, _)| alignment_score(query, lower, start))
+        .max()
+}
+
+/// The score of the greedy alignment of `query` over `lower` that begins at
+/// byte `start`, or `None` when the query does not fit from there.
+fn alignment_score(query: &str, lower: &str, start: usize) -> Option<i64> {
     let query_len = query.chars().count();
     let mut query_chars = query.chars();
     let mut needle = query_chars.next()?;
     let mut matched: Vec<usize> = Vec::new();
-    for (index, c) in lower.char_indices() {
+    for (index, c) in lower[start..].char_indices() {
         if c == needle {
-            matched.push(index);
+            matched.push(start + index);
             if let Some(next) = query_chars.next() {
                 needle = next;
             } else {
@@ -270,6 +288,20 @@ mod tests {
         assert_eq!(fuzzy_match("", &candidates), vec![0, 1]);
         let idx = fuzzy_match("readme", &candidates);
         assert_eq!(idx, vec![0]);
+    }
+
+    #[test]
+    fn fuzzy_takes_the_best_alignment_not_the_leftmost() {
+        // Both live under a directory with a `b` in its name. The leftmost
+        // alignment of "brow" over browser.md used that `b` and then crawled
+        // to the file name, scoring no better than overview.md, which only
+        // matches through the directory at all.
+        let candidates = vec![
+            "f86b-4453/overview.md".to_string(),
+            "f86b-4453/browser.md".to_string(),
+        ];
+        let idx = fuzzy_match("brow", &candidates);
+        assert_eq!(idx.first(), Some(&1), "browser.md ranks first");
     }
 
     #[test]

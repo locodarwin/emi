@@ -1496,13 +1496,22 @@ impl App {
     }
 
     fn refresh_picker(&mut self) {
+        let root = self.root.clone();
         let Some(picker) = &mut self.picker else {
             return;
         };
+        // The query is matched against what the picker shows, the path under
+        // the root, and not the root itself: every file shares the root, so
+        // a letter in it would let every file match whatever was typed.
         let candidates: Vec<String> = picker
             .all
             .iter()
-            .map(|path| path.display().to_string())
+            .map(|path| {
+                path.strip_prefix(&root)
+                    .unwrap_or(path)
+                    .display()
+                    .to_string()
+            })
             .collect();
         let ranked = files::fuzzy_match(&picker.query, &candidates);
         picker.results = ranked
@@ -7290,6 +7299,25 @@ mod tests {
         assert!(app.picker.is_none(), "opening closes the picker");
         assert_eq!(app.buffers.len(), 2);
         assert!(app.active_buffer().path.ends_with("sub/b.md"));
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn the_picker_matches_under_the_root_and_not_the_root_itself() {
+        // The root's own name is in every candidate, so a `b` in it let every
+        // file match `b`; in a pty under a scratch directory with a hex name,
+        // `brow` listed overview.md first and browser.md second.
+        let root = temp_tree(&["bees/a.md", "bees/sub/b.md"]);
+        let mut app = App::open(&root.join("bees/a.md")).expect("open a");
+        assert!(app.root.ends_with("bees"));
+        app.open_picker();
+        if let Some(picker) = &mut app.picker {
+            picker.query = "b".to_string();
+        }
+        app.refresh_picker();
+        let results = app.picker.as_ref().unwrap().results.clone();
+        assert_eq!(results.len(), 1, "a.md has no b of its own: {results:?}");
+        assert!(results[0].ends_with("sub/b.md"));
         let _ = std::fs::remove_dir_all(root);
     }
 
