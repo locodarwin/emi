@@ -668,6 +668,9 @@ pub fn source_doc(text: &str, tab_width: usize) -> RenderedDoc {
         total_source_lines: lines.len(),
         source_lines: lines.into_iter().map(str::to_string).collect(),
         has_frontmatter: false,
+        // The source view indexes nothing: a footnote jump there would be a
+        // jump between two lines of raw markdown, which `/` already does.
+        footnotes: Vec::new(),
     }
 }
 

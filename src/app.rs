@@ -167,6 +167,7 @@ Keys (reading mode):
   /                              search in this file
   R                              replace across open files
   L                              follow a link
+  F                              footnote: reference to definition and back
   f                              collapse / expand frontmatter
   S                              reading stats
   D                              problems (diagnostics)
@@ -1037,6 +1038,34 @@ impl App {
             .display_row_for_logical(row_index)
         {
             self.views[self.active].scroll = display;
+        }
+    }
+
+    /// Jump between a footnote reference and its definition.
+    ///
+    /// The first footnote at or below the top of the pane decides, for the
+    /// same reason `Space` acts on the first checkbox in view: the rendered
+    /// view has no cursor to anchor a choice on. A reference goes to its
+    /// definition and a definition goes back to its first reference, and
+    /// because the jump puts its target at the top of the pane, pressing the
+    /// key again reverses it.
+    pub fn jump_footnote(&mut self) -> bool {
+        let view = self.active_view();
+        let Some(from) = view.layout.rows.get(view.scroll).map(|row| row.logical) else {
+            self.status_message = Some("no footnotes in this file".to_string());
+            return false;
+        };
+        let target = self.buffers[view.buffer].doc.footnote_jump(from);
+        let display = target.and_then(|row| self.active_view().layout.display_row_for_logical(row));
+        match display {
+            Some(display) => {
+                self.active_view_mut().scroll = display;
+                true
+            }
+            None => {
+                self.status_message = Some("no footnote below here".to_string());
+                false
+            }
         }
     }
 
@@ -4131,6 +4160,9 @@ fn dispatch_document(app: &mut App, key: KeyCode, modifiers: KeyModifiers, heigh
         KeyCode::Char('S') => app.open_stats(),
         KeyCode::Char('D') => app.open_diagnostics(),
         KeyCode::Char('L') => app.open_links(),
+        KeyCode::Char('F') => {
+            app.jump_footnote();
+        }
         KeyCode::Char('R') => app.open_replace(),
         KeyCode::Tab => app.next_view(),
         KeyCode::BackTab => app.previous_view(),
@@ -5514,6 +5546,38 @@ mod tests {
                     .collect::<String>()
             })
             .collect()
+    }
+
+    #[test]
+    fn f_jumps_to_a_footnote_definition_and_back() {
+        // Wired end to end on purpose: the goldens paint a layout they chose
+        // themselves, so only an app-level test proves the key reaches the
+        // jump and the jump moves the pane.
+        let (mut app, _path) = open_one(
+            "footnote-jump",
+            "A claim[^src] here.\n\nFiller.\n\nMore filler.\n\n[^src]: The source.\n",
+        );
+        app.relayout_view(0, 40);
+        assert_eq!(app.active_view().scroll, 0);
+
+        let definition = app.buffers[0].doc.footnotes[0]
+            .definition_row
+            .expect("the definition is on the page");
+        let expected = app
+            .active_view()
+            .layout
+            .display_row_for_logical(definition)
+            .expect("the definition has a display row");
+
+        dispatch(&mut app, KeyCode::Char('F'), KeyModifiers::NONE, 20);
+        assert_eq!(
+            app.active_view().scroll,
+            expected,
+            "F goes to the definition"
+        );
+
+        dispatch(&mut app, KeyCode::Char('F'), KeyModifiers::NONE, 20);
+        assert_eq!(app.active_view().scroll, 0, "F goes back to the reference");
     }
 
     #[test]

@@ -64,6 +64,7 @@ pub enum Command {
     ToggleFrontmatter,
     Outline,
     NextHeading,
+    FootnoteJump,
     PreviousHeading,
     Search,
     Stats,
@@ -258,6 +259,12 @@ pub const TABLE: &[Spec] = &[
         name: "outline",
         description: "Show the heading outline",
         keys: "o",
+    },
+    Spec {
+        command: Command::FootnoteJump,
+        name: "footnote-jump",
+        description: "Jump between a footnote and its definition",
+        keys: "F",
     },
     Spec {
         command: Command::NextHeading,
@@ -568,6 +575,10 @@ impl Command {
                 app.open_outline();
                 Outcome::Done
             }
+            Command::FootnoteJump => {
+                app.jump_footnote();
+                Outcome::Done
+            }
             Command::NextHeading => {
                 app.step_heading(1);
                 Outcome::Done
@@ -746,6 +757,7 @@ mod tests {
         Command::Outline,
         Command::NextHeading,
         Command::PreviousHeading,
+        Command::FootnoteJump,
         Command::Search,
         Command::Stats,
         Command::Diagnostics,

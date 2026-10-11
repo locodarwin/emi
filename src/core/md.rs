@@ -11,7 +11,9 @@ use comrak::{Arena, Node, Options, parse_document};
 use unicode_width::UnicodeWidthStr;
 
 use crate::core::model::push_span;
-use crate::core::model::{CalloutKind, HeadingEntry, LinkEntry, RenderedDoc, Role, Row, Span};
+use crate::core::model::{
+    CalloutKind, FootnoteEntry, HeadingEntry, LinkEntry, RenderedDoc, Role, Row, Span,
+};
 
 /// Parse and render a markdown document.
 pub fn render(text: &str) -> RenderedDoc {
@@ -33,6 +35,7 @@ pub fn render(text: &str) -> RenderedDoc {
         total_source_lines: count_source_lines(text),
         source_lines: source_lines(text),
         has_frontmatter: ctx.has_frontmatter,
+        footnotes: ctx.footnotes,
     }
 }
 
@@ -61,6 +64,13 @@ fn options() -> Options<'static> {
     // `math_code` (``$`x`$``) and `math_latex` (`\(x\)`) stay off: neither
     // is in the feature set, and each would claim more punctuation.
     options.extension.math_dollars = true;
+    // Milestone 6 task 3. comrak moves every definition to the end of the
+    // document in order of first reference, whatever order they were
+    // written in, which is where the feature set wants them. It also drops a
+    // definition nothing refers to, so `[^spare]: text` disappears from the
+    // page entirely; a test locks that, and it is a diagnostics candidate
+    // rather than something to paper over here.
+    options.extension.footnotes = true;
     options.extension.front_matter_delimiter = Some("---".to_string());
     options.extension.wikilinks_title_after_pipe = true;
     options
@@ -134,6 +144,7 @@ enum Kind {
     HtmlBlock { literal: String },
     Table,
     FrontMatter { literal: String },
+    FootnoteDefinition { name: String },
     Other,
 }
 
@@ -163,6 +174,9 @@ fn classify(value: &NodeValue) -> Kind {
         NodeValue::Table(_) => Kind::Table,
         NodeValue::FrontMatter(fm) => Kind::FrontMatter {
             literal: fm.clone(),
+        },
+        NodeValue::FootnoteDefinition(def) => Kind::FootnoteDefinition {
+            name: def.name.clone(),
         },
         _ => Kind::Other,
     }
@@ -277,6 +291,7 @@ fn render_one(child: Node, ctx: &mut Ctx, indent: usize) {
                 }
             }
         }
+        Kind::FootnoteDefinition { name } => render_footnote(child, ctx, &name, line),
         Kind::Other => {}
     }
 }
@@ -325,6 +340,38 @@ fn item_marker(item: &Node, ordered: bool, number: usize) -> Span {
         _ if ordered => Span::new(Role::ListNumber, format!("{number}. ")),
         _ => Span::new(Role::ListBullet, "• "),
     }
+}
+
+/// A footnote's marker, `[1]`, drawn both where it is referenced and at the
+/// head of its definition so the two read as the same thing.
+fn footnote_marker(number: u32) -> String {
+    format!("[{number}]")
+}
+
+/// One footnote definition, in the shape of a list item: the numbered marker
+/// on the first row, any further blocks indented under it.
+///
+/// A rule before the first definition separates the notes from the document.
+/// comrak has already moved every definition to the end and put them in
+/// order of first reference, so one rule in front of the first is all it
+/// takes, and `line` is that definition's own source line.
+fn render_footnote(node: Node, ctx: &mut Ctx, name: &str, line: usize) {
+    if !ctx.footnotes_started {
+        ctx.footnotes_started = true;
+        ctx.ensure_blank();
+        ctx.push_row_fixed(
+            vec![Span::new(Role::ThematicBreak, "\u{2500}".repeat(120))],
+            line,
+        );
+    }
+    ctx.ensure_blank();
+    // The entry exists already: references render before the definitions,
+    // and comrak drops a definition nothing refers to.
+    let number = ctx.footnote_mut(name, 0).number;
+    let row = ctx.rows.len();
+    ctx.footnote_mut(name, number).definition_row = Some(row);
+    let marker = Span::new(Role::Footnote, format!("{} ", footnote_marker(number)));
+    render_item(node, ctx, 0, marker);
 }
 
 fn render_item(item: Node, ctx: &mut Ctx, indent: usize, marker: Span) {
@@ -490,6 +537,12 @@ fn spans_width(spans: &[Span]) -> usize {
 trait SpanSink {
     fn push_role(&mut self, role: Role, text: &str);
     fn break_row(&mut self);
+
+    /// Record that a reference to `name` sits on the row being built. Only
+    /// the paragraph builder can answer where that row will land, so a table
+    /// cell takes the default and contributes nothing to the index: a
+    /// footnote inside a cell still renders, it just cannot be jumped to.
+    fn note_footnote(&mut self, _name: &str, _number: u32) {}
 }
 
 fn inline(node: Node, sink: &mut impl SpanSink, stack: &mut Vec<Role>) {
@@ -502,6 +555,11 @@ fn inline(node: Node, sink: &mut impl SpanSink, stack: &mut Vec<Role>) {
         }
         NodeValue::Code(c) => {
             sink.push_role(Role::InlineCode, &c.literal);
+            return;
+        }
+        NodeValue::FootnoteReference(r) => {
+            sink.note_footnote(&r.name, r.ix);
+            sink.push_role(Role::Footnote, &footnote_marker(r.ix));
             return;
         }
         NodeValue::Math(m) => {
@@ -565,6 +623,19 @@ struct LineBuilder<'a> {
 }
 
 impl SpanSink for LineBuilder<'_> {
+    fn note_footnote(&mut self, name: &str, number: u32) {
+        // `rows.len()` is the index the row under construction will take:
+        // nothing pushes a row between here and the `emit_row` that pushes
+        // this one, and a soft break emits at this same index.
+        let row = self.ctx.rows.len();
+        let note = self.ctx.footnote_mut(name, number);
+        // Two references to one footnote on the same row are one place to
+        // jump from, so the row is recorded once.
+        if note.reference_rows.last() != Some(&row) {
+            note.reference_rows.push(row);
+        }
+    }
+
     fn push_role(&mut self, role: Role, text: &str) {
         self.push(role, text);
     }
@@ -635,6 +706,12 @@ struct Ctx {
     spacing_off: u32,
     /// Set once a leading frontmatter block has been rendered.
     has_frontmatter: bool,
+    /// The footnote index, in order of first reference, which is the order
+    /// comrak hands the definitions over in.
+    footnotes: Vec<FootnoteEntry>,
+    /// Set once the first footnote definition has drawn its separating rule,
+    /// so the rest do not each draw another.
+    footnotes_started: bool,
     /// Set after a row the next block must sit directly under: a callout's
     /// title. The next `ensure_blank` consumes it and does nothing, so the
     /// title and the first line of the body read as one block.
@@ -642,6 +719,20 @@ struct Ctx {
 }
 
 impl Ctx {
+    /// The index entry for one footnote, created on first sight.
+    fn footnote_mut(&mut self, name: &str, number: u32) -> &mut FootnoteEntry {
+        if let Some(position) = self.footnotes.iter().position(|note| note.name == name) {
+            return &mut self.footnotes[position];
+        }
+        self.footnotes.push(FootnoteEntry {
+            name: name.to_string(),
+            number,
+            reference_rows: Vec::new(),
+            definition_row: None,
+        });
+        self.footnotes.last_mut().expect("just pushed")
+    }
+
     fn push_row(&mut self, spans: Vec<Span>, line: usize) {
         self.push_row_impl(spans, line, false);
     }
@@ -1134,6 +1225,99 @@ mod tests {
             plain_rows(&doc),
             vec!["▌ Important", "▌ • one", "▌ ", "▌ • two"]
         );
+    }
+
+    #[test]
+    fn a_footnote_reference_renders_as_its_number() {
+        let doc = render("A claim[^src].\n\n[^src]: The source.\n");
+        assert_eq!(plain_rows(&doc)[0], "A claim[1].");
+        assert!(
+            doc.rows[0]
+                .spans
+                .iter()
+                .any(|s| s.role == Role::Footnote && s.text == "[1]")
+        );
+    }
+
+    #[test]
+    fn definitions_move_to_the_end_in_reference_order() {
+        // Written z then a, referenced a then z: the page shows a first.
+        let doc = render("One[^a] two[^z].\n\n[^z]: Zed.\n\n[^a]: Ay.\n\nTrailing.\n");
+        let rows = plain_rows(&doc);
+        let notes: Vec<&String> = rows.iter().filter(|row| row.starts_with('[')).collect();
+        assert_eq!(notes, vec!["[1] Ay.", "[2] Zed."]);
+        // And after the body, not where they were written.
+        let trailing = rows.iter().position(|row| row == "Trailing.").unwrap();
+        let first_note = rows.iter().position(|row| row == "[1] Ay.").unwrap();
+        assert!(trailing < first_note);
+    }
+
+    #[test]
+    fn a_rule_separates_the_notes_from_the_document() {
+        let doc = render("One[^a] two[^z].\n\n[^a]: Ay.\n\n[^z]: Zed.\n");
+        let rules = doc
+            .rows
+            .iter()
+            .filter(|row| row.spans.iter().any(|s| s.role == Role::ThematicBreak))
+            .count();
+        // One rule for the whole section, not one per note.
+        assert_eq!(rules, 1);
+    }
+
+    #[test]
+    fn the_index_records_both_ends_of_a_footnote() {
+        let doc = render("A[^src] claim.\n\n[^src]: The source.\n");
+        assert_eq!(doc.footnotes.len(), 1);
+        let note = &doc.footnotes[0];
+        assert_eq!(note.name, "src");
+        assert_eq!(note.number, 1);
+        assert_eq!(note.reference_rows, vec![0]);
+        assert!(note.definition_row.is_some());
+    }
+
+    #[test]
+    fn two_references_on_one_row_are_one_place_to_jump_from() {
+        let doc = render("Here[^a] and here[^a].\n\n[^a]: Ay.\n");
+        assert_eq!(doc.footnotes[0].reference_rows, vec![0]);
+    }
+
+    #[test]
+    fn a_definition_nothing_refers_to_disappears() {
+        // comrak drops it, so the text the author wrote is not on the page.
+        // Locked rather than endorsed: emi cannot show what it is not given,
+        // and reporting it belongs in diagnostics.
+        let doc = render("Body.\n\n[^spare]: Never referenced.\n");
+        assert_eq!(plain_rows(&doc), vec!["Body."]);
+        assert!(doc.footnotes.is_empty());
+    }
+
+    #[test]
+    fn a_reference_with_no_definition_stays_literal() {
+        let doc = render("A claim[^missing].\n");
+        assert_eq!(plain_rows(&doc), vec!["A claim[^missing]."]);
+        assert!(doc.footnotes.is_empty());
+    }
+
+    #[test]
+    fn a_footnote_jump_goes_to_the_definition_and_back() {
+        let doc = render("A[^a] claim.\n\nBody.\n\n[^a]: Ay.\n");
+        let definition = doc.footnotes[0].definition_row.unwrap();
+        // From the top of the document, to the definition.
+        assert_eq!(doc.footnote_jump(0), Some(definition));
+        // And from the definition, back to the reference.
+        assert_eq!(doc.footnote_jump(definition), Some(0));
+    }
+
+    #[test]
+    fn a_footnote_jump_from_below_every_footnote_goes_nowhere() {
+        let doc = render("A[^a] claim.\n\n[^a]: Ay.\n");
+        assert_eq!(doc.footnote_jump(doc.rows.len()), None);
+    }
+
+    #[test]
+    fn a_document_without_footnotes_has_nowhere_to_jump() {
+        let doc = render("Just prose.\n");
+        assert_eq!(doc.footnote_jump(0), None);
     }
 
     #[test]

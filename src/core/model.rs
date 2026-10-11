@@ -51,6 +51,9 @@ pub enum Role {
     Callout(CalloutKind),
     /// A callout's title row.
     CalloutTitle(CalloutKind),
+    /// A footnote's marker: `[1]` where it is referenced, and `[1]` again at
+    /// the head of its definition.
+    Footnote,
     /// A math span, inline `$x$` or a display `$$...$$` block. One role for
     /// both: a terminal cannot typeset either, so nothing a reader needs is
     /// carried by telling them apart in color, and display math is already
@@ -177,6 +180,22 @@ pub struct LinkEntry {
     pub source_line: usize,
 }
 
+/// A footnote: the name as written, the number it renders as, the display
+/// rows its references sit on, and the row its definition starts on.
+///
+/// Both sides are recorded because the jump works in both directions. A
+/// footnote referenced twice has two reference rows and one definition;
+/// `definition_row` is an `Option` only for safety, since comrak drops a
+/// definition nothing refers to and a reference with no definition never
+/// parses as a reference at all.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FootnoteEntry {
+    pub name: String,
+    pub number: u32,
+    pub reference_rows: Vec<usize>,
+    pub definition_row: Option<usize>,
+}
+
 /// The finished render: display rows, the heading index, the source lines
 /// (search and diagnostics match against these stored bytes), and whether a
 /// frontmatter block was detected.
@@ -188,4 +207,38 @@ pub struct RenderedDoc {
     pub total_source_lines: usize,
     pub source_lines: Vec<String>,
     pub has_frontmatter: bool,
+    pub footnotes: Vec<FootnoteEntry>,
+}
+
+impl RenderedDoc {
+    /// Where a footnote jump from logical row `from` lands.
+    ///
+    /// The first footnote row at or below `from` decides, whether it is a
+    /// reference or a definition, and the jump goes to its counterpart. That
+    /// single rule is what makes the jump reverse itself: landing on a
+    /// definition puts that definition at the top of the pane, so the next
+    /// press sees it first and goes back.
+    pub fn footnote_jump(&self, from: usize) -> Option<usize> {
+        let mut best: Option<(usize, usize)> = None;
+        let mut consider = |here: usize, target: usize| {
+            if here < from {
+                return;
+            }
+            if best.is_none_or(|(seen, _)| here < seen) {
+                best = Some((here, target));
+            }
+        };
+        for note in &self.footnotes {
+            let Some(definition) = note.definition_row else {
+                continue;
+            };
+            for &reference in &note.reference_rows {
+                consider(reference, definition);
+            }
+            if let Some(&first_reference) = note.reference_rows.first() {
+                consider(definition, first_reference);
+            }
+        }
+        best.map(|(_, target)| target)
+    }
 }
