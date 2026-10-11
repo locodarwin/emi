@@ -9,6 +9,7 @@
 
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
+use crate::core::edit;
 use crate::core::model::{RenderedDoc, Role, Span, push_span};
 
 /// One display row after layout.
@@ -65,6 +66,7 @@ impl Layout {
         width: usize,
         wrap: bool,
         collapse_frontmatter: bool,
+        tab_width: usize,
     ) -> Layout {
         let mut rows: Vec<LayoutRow> = Vec::new();
         let mut first_display: Vec<usize> = Vec::with_capacity(doc.rows.len());
@@ -94,10 +96,23 @@ impl Layout {
                 first_display.push(rows.len() - 1);
                 continue;
             }
+            // A tab is drawn as `tab_width` columns, here, where document
+            // rows become screen rows. Left in the text it reached the
+            // painter, which could give it no cell: written into one, a tab
+            // makes the terminal jump to its next stop and shifts the rest
+            // of the row, and the width arithmetic had counted it as nothing.
+            // So the painter dropped it, and a tab-indented code block lost
+            // its indentation. The same flat expansion the editor uses, so a
+            // tab is the same width on both sides of `i`.
+            let spans: Vec<Span> = row
+                .spans
+                .iter()
+                .map(|span| Span::new(span.role, edit::expand_tabs(&span.text, tab_width)))
+                .collect();
             let display = if wrap && !row.fixed {
-                wrap_row(&row.spans, width)
+                wrap_row(&spans, width)
             } else {
-                vec![row.spans.clone()]
+                vec![spans]
             };
             for (i, spans) in display.into_iter().enumerate() {
                 rows.push(LayoutRow {
@@ -444,15 +459,37 @@ mod tests {
     use crate::core::model::{CalloutKind, Role, Span};
 
     #[test]
+    fn a_tab_is_drawn_as_tab_width_columns() {
+        // A tab-indented code block kept its indentation in the file and
+        // lost it on screen, because nothing between the parser and the
+        // painter could give a tab a cell.
+        let doc = render("```\n\tindented\n```\n");
+        let layout = Layout::build(&doc, 80, true, false, 4);
+        let code = layout
+            .rows
+            .iter()
+            .find(|r| r.fixed && !r.blank)
+            .expect("the code row");
+        assert_eq!(Layout::row_text(code), "    indented");
+        let layout = Layout::build(&doc, 80, true, false, 2);
+        let code = layout
+            .rows
+            .iter()
+            .find(|r| r.fixed && !r.blank)
+            .expect("the code row");
+        assert_eq!(Layout::row_text(code), "  indented", "the configured width");
+    }
+
+    #[test]
     fn with_wrap_off_every_row_pans() {
         // A row that does not wrap is a row that pans; that is what `fixed`
         // means to the painter and the mouse. Prose is born unfixed and
         // becomes fixed when the view stops wrapping it.
         let doc = render("A paragraph of prose.\n\n```\ncode\n```\n");
-        let wrapped = Layout::build(&doc, 80, true, false);
+        let wrapped = Layout::build(&doc, 80, true, false, 4);
         let prose = wrapped.rows.iter().find(|r| !r.blank && !r.fixed);
         assert!(prose.is_some(), "wrapped prose is not fixed");
-        let unwrapped = Layout::build(&doc, 80, false, false);
+        let unwrapped = Layout::build(&doc, 80, false, false, 4);
         assert!(
             unwrapped.rows.iter().filter(|r| !r.blank).all(|r| r.fixed),
             "with wrap off, every row pans"
@@ -467,7 +504,7 @@ mod tests {
         // column, and a column of zero would make no progress.
         let doc = render("# Title\n\nA paragraph long enough to need wrapping somewhere.\n");
         for width in [0usize, 1, 2] {
-            let layout = Layout::build(&doc, width, true, false);
+            let layout = Layout::build(&doc, width, true, false, 4);
             assert!(!layout.rows.is_empty(), "width {width}");
         }
     }
@@ -551,7 +588,7 @@ mod tests {
         let doc = render(
             "```\nlet x = 1;\n```\n\n# Heading\n\nA paragraph with many words that will wrap.\n",
         );
-        let layout = Layout::build(&doc, 12, true, false);
+        let layout = Layout::build(&doc, 12, true, false, 4);
         // The code block row (logical 0) is untouched and fixed.
         let code_display = layout.display_row_for_logical(0).expect("code logical row");
         assert_eq!(code_display, 0);
@@ -570,8 +607,8 @@ mod tests {
     #[test]
     fn frontmatter_collapse_reduces_rows() {
         let doc = render("---\ntitle: X\ntags: [a]\n---\n\n# Body\n");
-        let wide = Layout::build(&doc, 80, true, false);
-        let collapsed = Layout::build(&doc, 80, true, true);
+        let wide = Layout::build(&doc, 80, true, false, 4);
+        let collapsed = Layout::build(&doc, 80, true, true, 4);
         // Wide: frontmatter occupies 2 content rows (plus blank spacers), so
         // collapsed must be strictly shorter.
         assert!(collapsed.rows.len() < wide.rows.len());
@@ -649,7 +686,7 @@ mod tests {
     fn a_wrapped_paragraph_invents_no_separator() {
         // End to end, against what the renderer actually produces.
         let doc = render("A line with `inline code`, a [link](x), and more.\n");
-        let layout = Layout::build(&doc, 24, true, false);
+        let layout = Layout::build(&doc, 24, true, false, 4);
         let joined: String = layout
             .rows
             .iter()
@@ -855,7 +892,7 @@ mod tests {
         // The end-to-end check: a document whose quote wraps still maps every
         // logical row to the display row it starts on.
         let doc = render("> one two three four five six seven eight nine ten\n");
-        let layout = Layout::build(&doc, 14, true, false);
+        let layout = Layout::build(&doc, 14, true, false, 4);
         assert!(layout.rows.len() > 1, "the quote has to have wrapped");
         assert_eq!(layout.display_row_for_logical(0), Some(0));
         for row in &layout.rows {

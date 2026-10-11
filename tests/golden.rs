@@ -185,7 +185,7 @@ fn capture_document(
     query: Option<&str>,
 ) -> (Vec<String>, Vec<String>) {
     let doc = render(md);
-    let layout = Layout::build(&doc, w as usize, wrap, false);
+    let layout = Layout::build(&doc, w as usize, wrap, false, DEFAULT_TAB_WIDTH);
     let theme = Theme::default();
     let area = Rect::new(0, 0, w, h);
     capture_with(w, h, |buf, roles| {
@@ -292,7 +292,7 @@ fn golden_embeds() {
     let doc = render_in(&md, Some(embeds));
     let theme = Theme::default();
     for &(w, h) in SIZES {
-        let layout = Layout::build(&doc, w as usize, true, false);
+        let layout = Layout::build(&doc, w as usize, true, false, DEFAULT_TAB_WIDTH);
         let area = Rect::new(0, 0, w, h);
         let (screen, attr) = capture_with(w, h, |buf, roles| {
             paint(&layout, &theme, area, 0, 0, None, buf, Some(roles));
@@ -427,7 +427,7 @@ fn golden_overlays_cover_the_document_under_them() {
     let doc = render(LONG_DOCUMENT);
     let theme = Theme::default();
     let (w, h) = (60u16, 10u16);
-    let layout = Layout::build(&doc, w as usize, true, false);
+    let layout = Layout::build(&doc, w as usize, true, false, DEFAULT_TAB_WIDTH);
     let area = Rect::new(0, 0, w, h);
 
     let (screen, attr) = capture_with(w, h, |buf, roles| {
@@ -448,7 +448,7 @@ fn golden_overlays_cover_the_document_under_them() {
     let problems = "| a | b |\n|---|---|\n| x | y | extra |\n\n```rust\nfn main() {}\n";
     let with_problems = format!("{problems}\n{LONG_DOCUMENT}");
     let pdoc = render(&with_problems);
-    let players = Layout::build(&pdoc, w as usize, true, false);
+    let players = Layout::build(&pdoc, w as usize, true, false, DEFAULT_TAB_WIDTH);
     let (screen, attr) = capture_with(w, h, |buf, roles| {
         paint(&players, &theme, area, 0, 0, None, buf, Some(roles));
         paint_diagnostics(
@@ -483,7 +483,7 @@ fn golden_outline_panel() {
     let doc = render(&md);
     let theme = Theme::default();
     let (w, h) = (80u16, 24u16);
-    let layout = Layout::build(&doc, 52, true, false);
+    let layout = Layout::build(&doc, 52, true, false, DEFAULT_TAB_WIDTH);
     let (screen, attr) = capture_with(w, h, |buf, roles| {
         paint_outline(
             &theme,
@@ -587,6 +587,7 @@ fn capture_editor(
         w as usize,
         false,
         false,
+        DEFAULT_TAB_WIDTH,
     );
     let theme = Theme::default();
     let content_h = h.saturating_sub(1);
@@ -745,6 +746,7 @@ fn capture_editor_with_selection(
         w as usize,
         false,
         false,
+        DEFAULT_TAB_WIDTH,
     );
     let theme = Theme::default();
     let content_h = h.saturating_sub(1);
@@ -914,7 +916,7 @@ fn golden_reader_status_shows_the_modified_marker() {
     let doc = render(md);
     let theme = Theme::default();
     for &(w, h) in &[(80u16, 12u16), (40, 8)] {
-        let layout = Layout::build(&doc, w as usize, true, false);
+        let layout = Layout::build(&doc, w as usize, true, false, DEFAULT_TAB_WIDTH);
         let content_h = h.saturating_sub(1);
         let content = Rect::new(0, 0, w, content_h);
         let (screen, attr) = capture_with(w, h, |buf, roles| {
@@ -943,7 +945,7 @@ fn golden_command_line_and_quit_prompt() {
     let theme = Theme::default();
     let w = 60u16;
     let h = 10u16;
-    let layout = Layout::build(&doc, w as usize, true, false);
+    let layout = Layout::build(&doc, w as usize, true, false, DEFAULT_TAB_WIDTH);
     let content_h = h.saturating_sub(1);
     let content = Rect::new(0, 0, w, content_h);
     let prompt_area = Rect::new(0, content_h.saturating_sub(1), w, 1);
@@ -974,7 +976,7 @@ fn every_theme_paints_the_same_document_the_same_way() {
         for theme_name in ThemeName::all() {
             let theme = Theme::new(theme_name, Depth::TrueColor);
             let doc = render(source);
-            let layout = Layout::build(&doc, w as usize, true, false);
+            let layout = Layout::build(&doc, w as usize, true, false, DEFAULT_TAB_WIDTH);
             let content_h = h.saturating_sub(1);
             let content = Rect::new(0, 0, w, content_h);
             let (screen, attr) = capture_with(w, h, |buf, roles| {
@@ -1029,7 +1031,7 @@ fn capture_document_with_theme(
     theme: &Theme,
 ) -> (Vec<String>, Vec<String>) {
     let doc = render(md);
-    let layout = Layout::build(&doc, w as usize, true, false);
+    let layout = Layout::build(&doc, w as usize, true, false, DEFAULT_TAB_WIDTH);
     let area = Rect::new(0, 0, w, h);
     capture_with(w, h, |buf, roles| {
         paint(&layout, theme, area, 0, 0, None, buf, Some(roles));
@@ -1092,8 +1094,8 @@ fn golden_split_windows() {
     let theme = Theme::default();
     let headings_doc = render(&read_fixture("headings"));
     let gfm_doc = render(&read_fixture("gfm"));
-    let top_layout = Layout::build(&headings_doc, 80, true, false);
-    let bottom_layout = Layout::build(&gfm_doc, 80, true, false);
+    let top_layout = Layout::build(&headings_doc, 80, true, false, DEFAULT_TAB_WIDTH);
+    let bottom_layout = Layout::build(&gfm_doc, 80, true, false, DEFAULT_TAB_WIDTH);
 
     let top_path = Path::new("headings.md");
     let bottom_path = Path::new("gfm.md");
@@ -1173,7 +1175,7 @@ fn golden_split_side_by_side() {
             paint_border(&theme, *border, buf, Some(roles));
         }
         for (view, area) in &leaves {
-            let layout = Layout::build(&doc, area.width as usize, true, false);
+            let layout = Layout::build(&doc, area.width as usize, true, false, DEFAULT_TAB_WIDTH);
             let content = Rect::new(area.x, area.y, area.width, area.height - 1);
             paint(&layout, &theme, content, 0, 0, None, buf, Some(roles));
             paint_status(

@@ -96,12 +96,11 @@ fn draw_row(
         let style = theme.style(span.role);
         for ch in span.text.chars() {
             let Some(w) = UnicodeWidthChar::width(ch) else {
-                // A control character has no width and no cell. The case that
-                // reaches here is a tab inside a fenced code block: written
-                // into a cell it makes the terminal jump to its next tab stop
-                // and shifts the rest of the row, and `Layout` has already
-                // counted it as nothing, so drawing it would put the painter
-                // and the wrap width at odds. See ROADMAP's open items.
+                // A control character has no width and no cell. The layout
+                // expands tabs before a row gets here, so this is the
+                // fallback for anything else: written into a cell, a control
+                // character does whatever the terminal does with it, and
+                // the width arithmetic has counted it as nothing.
                 gci += 1;
                 continue;
             };
@@ -1010,7 +1009,7 @@ mod tests {
     /// continuation cell is visible as the empty string it has to be.
     fn cells(md: &str, w: u16, h: u16, x_scroll: usize) -> Vec<Vec<String>> {
         let doc = render(md);
-        let layout = Layout::build(&doc, w as usize, true, false);
+        let layout = Layout::build(&doc, w as usize, true, false, 4);
         let area = Rect::new(0, 0, w, h);
         let mut buf = Buffer::empty(area);
         paint(
@@ -1032,7 +1031,7 @@ mod tests {
     /// screens record and what a search hit has to line up with.
     fn roles_of(md: &str, w: u16, h: u16, query: &str) -> Vec<Vec<Role>> {
         let doc = render(md);
-        let layout = Layout::build(&doc, w as usize, true, false);
+        let layout = Layout::build(&doc, w as usize, true, false, 4);
         let area = Rect::new(0, 0, w, h);
         let mut buf = Buffer::empty(area);
         let mut roles = vec![vec![Role::Plain; w as usize]; h as usize];
@@ -1078,7 +1077,7 @@ mod tests {
         // This is the second line of that defense: the painter itself must
         // not be the thing that reaches for a cell that is not there.
         let doc = render("# Title\n\nSome text.\n");
-        let layout = Layout::build(&doc, 10, true, false);
+        let layout = Layout::build(&doc, 10, true, false, 4);
         for (w, h) in [(0u16, 0u16), (0, 4), (4, 0)] {
             let area = Rect::new(0, 0, w, h);
             let mut buf = Buffer::empty(area);
@@ -1171,12 +1170,12 @@ mod tests {
     }
 
     #[test]
-    fn a_tab_in_a_code_block_is_not_written_into_a_cell() {
-        // `Layout` counts a tab as no columns, so a cell holding one would
-        // put the painter and the wrap width at odds - and the terminal
-        // would jump to its next tab stop and shift the rest of the row.
+    fn a_tab_in_a_code_block_is_drawn_as_its_width_in_spaces() {
+        // The layout expands it, so by the time a row is painted a
+        // tab-indented line is indented by `tab_width` columns of ordinary
+        // spaces - and the terminal never sees a tab character at all.
         let rows = cells("```\n\tx\n```\n", 8, 3, 0);
-        assert_eq!(rows[0][0], "x");
+        assert_eq!(rows[0][..5].join(""), "    x");
     }
 
     #[test]

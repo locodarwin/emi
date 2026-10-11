@@ -1688,7 +1688,7 @@ mod tests {
             ("host.md", "![[note]]\n"),
             ("note.md", "One two three four five six seven eight.\n"),
         ]);
-        let wrapped = crate::core::layout::Layout::build(&doc, 16, true, false);
+        let wrapped = crate::core::layout::Layout::build(&doc, 16, true, false, 4);
         for row in &wrapped.rows {
             let text = crate::core::layout::Layout::row_text(row);
             assert!(text.starts_with('\u{250a}'), "{text:?}");

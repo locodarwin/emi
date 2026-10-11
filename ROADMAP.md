@@ -488,14 +488,12 @@ agenda.
   the browser and picker start somewhere that does not exist. A config file is
   exactly where someone writes a tilde; CONFIG_EXAMPLES and the README both
   show an absolute path, which documents the limitation rather than fixing it.
-- A tab inside a fenced code block is dropped rather than expanded. `Layout`
-  counts it as no columns, so the painter cannot give it a cell without the
-  two disagreeing, and writing one into a cell makes the terminal jump to its
-  next tab stop and shifts the rest of the row. Expansion is the right answer
-  and it belongs with the layout, which would need the configured tab width
-  threaded in the way the editor's `source_doc` already has it. Dropping it in
-  the meantime keeps the row honest about its columns; the buffer and `:copy
-  source` still have the tab.
+- ~~A tab inside a fenced code block is dropped rather than expanded.~~
+  **Fixed 2026-10-11.** The layout expands it to `tab_width` columns where
+  document rows become screen rows, with the same flat rule the editor's
+  caret uses, so a tab is the same width on both sides of `i`. `tab_width`
+  now reaches `Layout::build`. `:copy plain` reads the document rows, not the
+  layout, and still carries the tab, which is the better copy.
 - ~~Rust is not in the v1 highlighting set.~~ **Settled 2026-10-11:** Shawn
   asked for Rust, shell, JSON, TOML and YAML, so emi highlights eleven
   languages. Rust because emi is written in it and its own documentation was

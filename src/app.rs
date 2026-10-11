@@ -519,10 +519,16 @@ impl View {
             wrap: true,
             frontmatter_collapsed: false,
             search: SearchState::default(),
-            layout: Layout::build(doc, width, true, false),
+            layout: Layout::build(doc, width, true, false, tab_width),
             // Built from the buffer's own text, so a view never holds a
             // source layout that disagrees with the file it shows.
-            source_layout: Layout::build(&edit::source_doc(source, tab_width), width, false, false),
+            source_layout: Layout::build(
+                &edit::source_doc(source, tab_width),
+                width,
+                false,
+                false,
+                tab_width,
+            ),
             tab_width,
             mode: Mode::Reading,
             cursor: Cursor::default(),
@@ -547,12 +553,19 @@ impl View {
             return;
         }
         self.layout_width = width;
-        self.layout = Layout::build(doc, width, self.wrap, self.frontmatter_collapsed);
+        self.layout = Layout::build(
+            doc,
+            width,
+            self.wrap,
+            self.frontmatter_collapsed,
+            self.tab_width,
+        );
         self.source_layout = Layout::build(
             &edit::source_doc(source, self.tab_width),
             width,
             false,
             false,
+            self.tab_width,
         );
     }
 
@@ -2703,6 +2716,7 @@ impl App {
                 width,
                 false,
                 false,
+                view.tab_width,
             );
         }
     }

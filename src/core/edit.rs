@@ -721,7 +721,11 @@ pub fn source_doc(text: &str, tab_width: usize) -> RenderedDoc {
 }
 
 /// Replace tabs with `tab_width` spaces each, leaving everything else alone.
-fn expand_tabs(line: &str, tab_width: usize) -> String {
+///
+/// Flat, not to a tab stop: a tab is `tab_width` columns wherever it sits.
+/// That is the rule the caret's arithmetic uses, so the reader's layout uses
+/// it too, and a tab is the same width on both sides of `i`.
+pub(crate) fn expand_tabs(line: &str, tab_width: usize) -> String {
     if !line.contains('\t') {
         return line.to_string();
     }

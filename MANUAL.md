@@ -421,7 +421,7 @@ names the file.
 | `theme` | `"default"` | or `"light"`, or `"minimal"` (weight and style, no color) |
 | `wrap` | `true` | whether a new view soft-wraps |
 | `mouse` | `true` | whether emi handles the mouse |
-| `tab_width` | `4` | columns a tab is drawn across in the editor |
+| `tab_width` | `4` | columns a tab is drawn across, in the editor and in code blocks |
 | `root` | the first file's directory | the tree root; `~` expands |
 | `[export] pdf_command` | unset | a converter template with `{html}` and `{pdf}` |
 | `[keys.normal]`, `[keys.insert]` | | key = command name, by mode |
@@ -462,8 +462,8 @@ autolinks. On top of that:
   (`sh`, `bash`), JSON, TOML or YAML (`yml`). A fence naming anything else
   keeps the plain look rather than being guessed at.
 
-Raw HTML in the source is shown as code. Tabs inside a code block are not
-drawn; the layout counts them as no width.
+Raw HTML in the source is shown as code. A tab inside a code block is drawn
+as `tab_width` columns, the same width the editor gives it.
 
 ## Terminal matters
 
