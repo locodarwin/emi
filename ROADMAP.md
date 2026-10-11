@@ -353,6 +353,10 @@ And two in task 4's committed keybinding code, found the same way:
 
 ### Milestone 7 - Polish, mouse, hardening, docs
 
+**Complete 2026-10-11, awaiting Shawn's approval.** The last milestone in the
+plan; what follows it is a conversation, and the open items below are its
+agenda.
+
 1. Mouse: wheel scroll, click links/checkboxes/tabs, drag split borders, SGR
    1006. **Started 2026-10-11.** Done: capture (crossterm's turns on SGR 1006
    among the older encodings, which is what carries a column past 223), the
@@ -428,7 +432,15 @@ And two in task 4's committed keybinding code, found the same way:
    segmentation rather than character widths; terminals disagree about these
    so thoroughly that matching any particular one is a choice rather than a
    fix.
-4. Docs: real `MANUAL.md`, finished `README.md`, `ROADMAP.md` current, `HANDOFF.md` ready for the next builder.
+4. Docs: real `MANUAL.md`, finished `README.md`, `ROADMAP.md` current,
+   `HANDOFF.md` ready for the next builder. **Done 2026-10-11.** `MANUAL.md`
+   describes every key, command, overlay, setting and rendering rule, and
+   `tests/manual.rs` fails if a command in `Command::TABLE`, a key the table
+   lists, a highlighted language or a command-line flag has no line in it -
+   which is what "the manual matches the binary" can mean mechanically.
+   Written from the dispatchers rather than from memory, which caught one
+   thing worth writing down: in the picker and the cross-file search, letters
+   are filter text, so `j` and `k` do not move there and only the arrows do.
 5. Release profile and a `cargo install` path that works from a clean
    machine. **Done 2026-10-11.** `[profile.release]` turns on LTO, one
    codegen unit and symbol stripping: 3.49MB to 2.17MB, and a panic still
@@ -440,7 +452,11 @@ And two in task 4's committed keybinding code, found the same way:
    is how this repository's own came to be root-owned for two milestones.
    The clean-machine path is `git clone` then `cargo install --path .`,
    verified against a fresh clone of the committed tree.
-6. **Done when:** the manual matches the binary, the test gate is green from a clean build, and a fresh `cargo install` runs.
+6. **Done when:** the manual matches the binary, the test gate is green from
+   a clean build, and a fresh `cargo install` runs. **Met 2026-10-11:** the
+   manual is checked against the command table by a test; CI builds and runs
+   the gate from a clean checkout on every push; and `cargo install --path .`
+   from a fresh clone of `a254f27` produced a 2.17MB binary that opened a file.
 
 ## Open items
 

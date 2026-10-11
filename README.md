@@ -38,7 +38,7 @@ first: what fills the screen is your document, not a frame around it.
 +------------------------------------------------------------------------+
 ```
 
-In a real terminal it is in colour, in whichever of the three themes you
+In a real terminal it is in color, in whichever of the three themes you
 prefer.
 
 ## What's in it
@@ -72,7 +72,7 @@ cd emi
 cargo install --path .
 ```
 
-Or build and install with make, which honours `PREFIX` (`/usr/local` by
+Or build and install with make, which honors `PREFIX` (`/usr/local` by
 default):
 
 ```sh
@@ -94,7 +94,7 @@ emi --help               # every key and every command
 
 `q` quits, `i` starts editing, `:` opens the command line, and `F1` (or
 `Ctrl-Shift-P`) opens a palette of every command with its key, for when you
-would rather look than remember.
+would rather look than remember. [`MANUAL.md`](MANUAL.md) has all of it.
 
 ## Reading
 
@@ -186,7 +186,7 @@ is optional.
 
 ```toml
 keymap    = "vim"                # or "modeless"
-theme     = "default"            # or "light", or "minimal" (weight, no colour)
+theme     = "default"            # or "light", or "minimal" (weight, no color)
 wrap      = true                 # soft wrap new views; `z` still toggles one
 mouse     = true                 # wheel scrolls; click focuses a window
 tab_width = 4
@@ -218,9 +218,12 @@ Set `export.pdf_command` to choose for yourself.
 
 ## Status
 
-Milestone 6 of 7 is complete: emi reads, writes, is configurable, and
-exports. Milestone 7 is polish - mouse support, large-file performance,
-correctness passes over wide characters and line endings, and a manual.
+All seven milestones are complete: emi reads, writes, is configurable,
+exports, works with the mouse, stays responsive on large files, handles wide
+characters, and hands the terminal back however it leaves.
+
+[`MANUAL.md`](MANUAL.md) describes every key and command, and a test fails if
+a command in emi's table is missing from it.
 
 [`ROADMAP.md`](ROADMAP.md) has the whole plan, including what emi has
 deliberately decided not to do. [`HANDOFF.md`](HANDOFF.md) is the briefing a
