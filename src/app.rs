@@ -1996,9 +1996,28 @@ impl App {
     /// inserted through the same path as typing, so it lands as one undoable
     /// step rather than a line at a time.
     pub fn paste(&mut self) -> bool {
-        let Some(text) = clipboard::read() else {
-            self.status_message = Some("no clipboard available".to_string());
-            return false;
+        self.paste_from(clipboard::read())
+    }
+
+    /// Paste `system`, the system clipboard's text if a helper produced any,
+    /// or failing that the text emi's own copies put aside.
+    ///
+    /// The system clipboard comes first here, the other way round from the
+    /// vim keymap's `p`: `Ctrl-V` is the key a CUA user presses after copying
+    /// in another program, and a stale copy from inside emi must not shadow
+    /// that. Emi's own copy is the fallback, so `Ctrl-C` then `Ctrl-V` still
+    /// works on a terminal with no clipboard helper at all, which it used
+    /// not to.
+    pub fn paste_from(&mut self, system: Option<String>) -> bool {
+        let text = match system {
+            Some(text) => text,
+            None => match self.clipboard.clone() {
+                Some(text) if !text.is_empty() => text,
+                _ => {
+                    self.status_message = Some("no clipboard available".to_string());
+                    return false;
+                }
+            },
         };
         let at = self.active_view().cursor;
         self.apply_edit(|buffer, _| edit::insert_text(buffer, at, &text));
@@ -6429,6 +6448,24 @@ mod tests {
         assert!(!quit, "Esc after g cancels the prefix, it does not quit");
         assert!(!app.confirm_quit);
         assert_eq!(app.active_view().scroll, bottom);
+    }
+
+    #[test]
+    fn the_modeless_editor_pastes_its_own_copy_without_a_clipboard_helper() {
+        // `Ctrl-C` then `Ctrl-V` in a pty with no helper said "no clipboard
+        // available", while the vim keymap's `yy` then `p` worked, because
+        // only the vim path fell back to the copy emi holds itself.
+        let path = temp_markdown("modeless-paste", "first\nsecond\n");
+        let mut app = App::open_with(&path, modeless_config()).expect("open");
+        modeless_keys(&mut app, "e");
+        app.copy_selection();
+        app.move_cursor_vertical(1);
+        assert!(app.paste_from(None), "emi's own copy is the fallback");
+        assert_eq!(app.active_buffer().text, "first\nfirst\nsecond\n");
+        // A system clipboard, when there is one, wins over the stale copy.
+        // The cursor sits after the pasted line, at the start of "second".
+        assert!(app.paste_from(Some("sys".to_string())));
+        assert_eq!(app.active_buffer().text, "first\nfirst\nsyssecond\n");
     }
 
     #[test]

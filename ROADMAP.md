@@ -524,6 +524,13 @@ agenda.
   idea, that matched any character with SHIFT and did nothing with it. The
   unit tests feed keys with no modifiers, so they typed capitals fine; the
   pty did not. The arm is gone. The vim insert path never had it.
+- ~~`Ctrl-C` then `Ctrl-V` in the modeless editor needed a clipboard
+  helper.~~ **Fixed 2026-10-11.** The vim keymap's `p` already fell back to
+  the copy emi holds itself; the modeless paste read only the system
+  clipboard and said "no clipboard available" in a pty with no helper. It
+  now tries the system clipboard first, so a copy made in another program
+  is not shadowed by a stale one from inside emi, and falls back to emi's
+  own copy.
 - Links inside embedded content are not collected, so `L` and the broken-link
   diagnostics only see the host document's own links. Deliberate for now: a
   link list that mixes two files' links has no way to say which is which.
