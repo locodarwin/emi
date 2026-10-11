@@ -17,6 +17,7 @@ use crate::core::model::push_span;
 use crate::core::model::{
     CalloutKind, FootnoteEntry, HeadingEntry, ImageEntry, LinkEntry, RenderedDoc, Role, Row, Span,
 };
+use crate::core::syntax;
 
 /// Where an `![[embed]]` directive looks for the document it transcludes.
 ///
@@ -173,17 +174,34 @@ fn count_source_lines(text: &str) -> usize {
 /// The kinds of block we know how to render. Classifying first keeps the
 /// RefCell borrow of a node's data short so iterating its children is clean.
 enum Kind {
-    Heading { level: u8 },
+    Heading {
+        level: u8,
+    },
     Paragraph,
     List,
-    CodeBlock { literal: String, fenced: bool },
+    CodeBlock {
+        literal: String,
+        fenced: bool,
+        /// The fence's info string, which names the language when it names
+        /// anything.
+        info: String,
+    },
     BlockQuote,
-    Callout { kind: CalloutKind, title: String },
+    Callout {
+        kind: CalloutKind,
+        title: String,
+    },
     ThematicBreak,
-    HtmlBlock { literal: String },
+    HtmlBlock {
+        literal: String,
+    },
     Table,
-    FrontMatter { literal: String },
-    FootnoteDefinition { name: String },
+    FrontMatter {
+        literal: String,
+    },
+    FootnoteDefinition {
+        name: String,
+    },
     Other,
 }
 
@@ -195,6 +213,7 @@ fn classify(value: &NodeValue) -> Kind {
         NodeValue::CodeBlock(cb) => Kind::CodeBlock {
             literal: cb.literal.clone(),
             fenced: cb.fenced,
+            info: cb.info.clone(),
         },
         NodeValue::BlockQuote => Kind::BlockQuote,
         NodeValue::Alert(alert) => Kind::Callout {
@@ -269,16 +288,26 @@ fn render_one(child: Node, ctx: &mut Ctx, indent: usize) {
             },
         },
         Kind::List => render_list(child, ctx, indent),
-        Kind::CodeBlock { literal, fenced } => {
+        Kind::CodeBlock {
+            literal,
+            fenced,
+            info,
+        } => {
             ctx.ensure_blank();
             // A fenced block's content starts on the line after the opening
             // fence; an indented block's content starts on its first line.
             let content_start = line + usize::from(fenced);
-            for (i, code_line) in split_code_literal(&literal).iter().enumerate() {
-                ctx.push_row_fixed(
-                    vec![Span::new(Role::CodeBlock, code_line.clone())],
-                    content_start + i,
-                );
+            let code = split_code_literal(&literal);
+            // An indented block has no info string to name a language with,
+            // and a fence naming one emi does not know keeps the plain look
+            // rather than guessing.
+            let painted = syntax::language(&info).map(|lang| syntax::highlight(lang, &code));
+            for (i, code_line) in code.iter().enumerate() {
+                let spans = match &painted {
+                    Some(lines) => lines[i].clone(),
+                    None => vec![Span::new(Role::CodeBlock, code_line.clone())],
+                };
+                ctx.push_row_fixed(spans, content_start + i);
             }
         }
         Kind::BlockQuote => {

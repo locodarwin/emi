@@ -13,3 +13,4 @@ pub mod render_out;
 pub mod replace;
 pub mod search;
 pub mod stats;
+pub mod syntax;

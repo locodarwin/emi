@@ -339,7 +339,9 @@ And two in task 4's committed keybinding code, found the same way:
 5. **DONE** Image placeholders: `M` walks the images, puts each placeholder
    at the top of the pane and names its target. Inline preview stays
    deferred.
-6. Code syntax highlighting: a table-driven lexer for the v1 set, **settled 2026-10-10** - AutoIt (`.au3`), C, C++, C#, Python, Markdown. More languages later. No crate supplies an AutoIt grammar, which costs nothing here because the lexer is hand-written for every language in the set anyway; it does mean emi's AutoIt rules are emi's to keep correct. Markdown-in-markdown highlights a fenced `markdown` block with the parser emi already runs, so the nesting case (a fence inside a fence) needs a fixture of its own.
+6. **DONE** Code syntax highlighting: a table-driven lexer for the v1 set, **settled 2026-10-10** - AutoIt (`.au3`), C, C++, C#, Python, Markdown. More languages later, and each is a table rather than code. Five token roles - keyword, string, comment, number, meta - and everything else in a block keeps `CodeBlock`, so a block that fails to highlight degrades to the plain look rather than to nonsense. A fence naming a language emi does not know keeps that plain look too; guessing would paint Rust's `fn` as an identifier and `'a` as an unterminated character literal.
+   Two things went differently from the plan. Markdown is lexed by its own line lexer and **not** by comrak: what a markdown fence shows is source, and comrak hands back an AST whose inline text is already unescaped and reordered, so painting the source from it would mean mapping every span back to a column it no longer records. A line lexer is exact, and it is the only one of the six that paints with markdown's own roles. Under one rule: an inline construct paints whole, delimiters included, and so does a heading line, while a block gutter - a bullet, a number, a quote bar, a task box - paints only its marker and leaves its text to be lexed.
+   A fence inside the markdown fence is **not** highlighted as whatever it names. Its own fence lines paint as meta and its content stays plain code, because the reader is being shown a markdown document and lexing its example as C would leave no way to see where the example stops and the document resumes.
 7. Export: standalone HTML with embedded styles, and PDF by handing that HTML to a converter, **settled 2026-10-10**. emi writes the HTML to a temp file and runs the first converter it finds on `PATH`, probing `weasyprint`, `typst`, `pandoc`, then `chromium --headless`; `export.pdf_command` in the config file overrides the probe with a template taking `{html}` and `{pdf}`. With nothing installed, emi keeps the HTML it wrote and says which tools it looked for. No new Rust dependency, and the quality of the PDF is the user's choice rather than ours.
 8. **Done when:** each construct has fixtures and golden screens, and exports produce valid files.
 
@@ -366,6 +368,10 @@ And two in task 4's committed keybinding code, found the same way:
   the embedded files from disk each time. Fine for a handful of small notes
   and not fine for a document that pulls in many; it belongs with milestone
   7's large-file work, which needs an incremental render anyway.
+- Rust is not in the v1 highlighting set, which emi's own documentation
+  notices: every code block in `README.md`, in `HANDOFF.md` and in the `code`
+  fixture is Rust, and all of them keep the plain look. It is the obvious
+  first addition whenever the set grows, and it needs nothing but a table.
 - Links inside embedded content are not collected, so `L` and the broken-link
   diagnostics only see the host document's own links. Deliberate for now: a
   link list that mixes two files' links has no way to say which is which.

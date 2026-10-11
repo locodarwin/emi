@@ -66,6 +66,23 @@ pub enum Role {
     /// carried by telling them apart in color, and display math is already
     /// set off by sitting alone on its own rows.
     Math,
+    // The code token roles. Everything a highlighted block holds that is
+    // not one of these - identifiers, operators, punctuation, whitespace -
+    // keeps `CodeBlock`, which is also what an unhighlighted block is
+    // painted with from end to end.
+    /// A keyword in a highlighted code block.
+    CodeKeyword,
+    /// A string or character literal in a highlighted code block.
+    CodeString,
+    /// A comment in a highlighted code block.
+    CodeComment,
+    /// A numeric literal in a highlighted code block.
+    CodeNumber,
+    /// A line, or the head of one, that talks to the toolchain rather than
+    /// the program: a C preprocessor directive, an AutoIt `#include` or
+    /// `@macro`, a Python decorator, a fence inside a highlighted markdown
+    /// block.
+    CodeMeta,
     ListBullet,
     ListNumber,
     Link,

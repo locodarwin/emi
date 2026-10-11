@@ -42,6 +42,7 @@ const FIXTURES: &[&str] = &[
     "callouts",
     "math",
     "footnotes",
+    "syntax",
 ];
 
 /// The tab width the editor goldens render at; matches the config default.
@@ -93,6 +94,14 @@ fn role_code(role: Role) -> char {
         Role::Footnote => 'F',
         Role::FootnoteDef => 'N',
         Role::Math => '$',
+        // The code token roles, each by a character its own syntax uses:
+        // `k` for a keyword, the quote, the comment slash, a digit for a
+        // number, the preprocessor's hash for a directive.
+        Role::CodeKeyword => 'k',
+        Role::CodeString => '"',
+        Role::CodeComment => '/',
+        Role::CodeNumber => '0',
+        Role::CodeMeta => '#',
         Role::ListBullet => 'b',
         Role::ListNumber => 'n',
         Role::Link => 'l',
@@ -286,6 +295,16 @@ fn golden_embeds() {
         });
         emit("embeds", w, h, 0, &screen, &attr);
     }
+}
+
+/// The highlighting fixture holds six languages and does not fit on a
+/// reading screen, so the four sizes above only ever cover the first two.
+/// This one is tall enough to hold the whole file, which is what makes the
+/// nested markdown fence and the unknown-language block part of a golden.
+#[test]
+fn golden_syntax_whole_file() {
+    let md = read_fixture("syntax");
+    check_document("syntax-whole", &md, 80, 72, 0, 0, true, None);
 }
 
 #[test]

@@ -48,6 +48,11 @@ walks the images and names what each placeholder points at; and `![[note]]`
 on a line of its own transcludes that file behind a gutter, with
 `![[note#Heading]]` for one section, a depth cap and a cycle guard.
 
+A fenced block whose info string names AutoIt (`au3`), C, C++, C#, Python or
+Markdown is syntax highlighted by a lexer built from a table per language.
+More languages are a table each. A fence naming anything else keeps the
+plain look rather than being lexed by the nearest guess.
+
 Rendering and the overlays are locked by golden screens in `tests/golden`;
 `make test` (fmt check, clippy with `-D warnings`, tests) is green. The
 decided feature set and the full plan are in [`ROADMAP.md`](ROADMAP.md);

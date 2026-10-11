@@ -202,6 +202,11 @@ const SLOTS: &[Role] = &[
     Role::Footnote,
     Role::FootnoteDef,
     Role::Math,
+    Role::CodeKeyword,
+    Role::CodeString,
+    Role::CodeComment,
+    Role::CodeNumber,
+    Role::CodeMeta,
     Role::ListBullet,
     Role::ListNumber,
     Role::Link,
@@ -250,6 +255,11 @@ fn slot(role: Role) -> Option<usize> {
         Role::Footnote => Role::Footnote,
         Role::FootnoteDef => Role::FootnoteDef,
         Role::Math => Role::Math,
+        Role::CodeKeyword => Role::CodeKeyword,
+        Role::CodeString => Role::CodeString,
+        Role::CodeComment => Role::CodeComment,
+        Role::CodeNumber => Role::CodeNumber,
+        Role::CodeMeta => Role::CodeMeta,
         Role::ListBullet => Role::ListBullet,
         Role::ListNumber => Role::ListNumber,
         Role::Link => Role::Link,
@@ -311,6 +321,11 @@ const MOCHA: &[Spec] = &[
     Spec::fg(0x9399b2),                // Footnote
     Spec::fg(0x9399b2),                // FootnoteDef
     Spec::fg(0x94e2d5),                // Math
+    Spec::fg(0xcba6f7),                // CodeKeyword
+    Spec::fg(0xf9e2af),                // CodeString
+    Spec::fg_italic(0x6c7086),         // CodeComment
+    Spec::fg(0xfab387),                // CodeNumber
+    Spec::fg(0xf5c2e7),                // CodeMeta
     Spec::fg(0x89b4fa),                // ListBullet
     Spec::fg(0x89b4fa),                // ListNumber
     Spec::underlined(0x89dceb),        // Link
@@ -375,6 +390,11 @@ const LATTE: &[Spec] = &[
     Spec::fg(0x7c7f93),                // Footnote
     Spec::fg(0x7c7f93),                // FootnoteDef
     Spec::fg(0x179299),                // Math
+    Spec::fg(0x8839ef),                // CodeKeyword
+    Spec::fg(0xdf8e1d),                // CodeString
+    Spec::fg_italic(0x9ca0b0),         // CodeComment
+    Spec::fg(0xfe640b),                // CodeNumber
+    Spec::fg(0xea76cb),                // CodeMeta
     Spec::fg(0x1e66f5),                // ListBullet
     Spec::fg(0x1e66f5),                // ListNumber
     Spec::underlined(0x179299),        // Link
@@ -428,20 +448,29 @@ const MINIMAL: &[Spec] = &[
     // The five callout kinds cannot differ by colour in a theme that has
     // none. They do not need to: the bar says "callout" and the title row
     // spells out which one, which is the distinction a reader actually reads.
-    Spec::plain(),              // Callout Note
-    Spec::plain(),              // Callout Tip
-    Spec::plain(),              // Callout Important
-    Spec::plain(),              // Callout Warning
-    Spec::plain(),              // Callout Caution
-    Spec::bold(),               // CalloutTitle Note
-    Spec::bold(),               // CalloutTitle Tip
-    Spec::bold(),               // CalloutTitle Important
-    Spec::bold(),               // CalloutTitle Warning
-    Spec::bold(),               // CalloutTitle Caution
-    Spec::plain(),              // Embed
-    Spec::plain(),              // Footnote
-    Spec::plain(),              // FootnoteDef
-    Spec::italic(),             // Math
+    Spec::plain(),  // Callout Note
+    Spec::plain(),  // Callout Tip
+    Spec::plain(),  // Callout Important
+    Spec::plain(),  // Callout Warning
+    Spec::plain(),  // Callout Caution
+    Spec::bold(),   // CalloutTitle Note
+    Spec::bold(),   // CalloutTitle Tip
+    Spec::bold(),   // CalloutTitle Important
+    Spec::bold(),   // CalloutTitle Warning
+    Spec::bold(),   // CalloutTitle Caution
+    Spec::plain(),  // Embed
+    Spec::plain(),  // Footnote
+    Spec::plain(),  // FootnoteDef
+    Spec::italic(), // Math
+    // A theme with no colour cannot carry five token classes, and inventing
+    // a fifth attribute for one would be worse than saying less: bold for
+    // the two that announce structure, italic for the aside, nothing for the
+    // literals, which the surrounding syntax already sets off.
+    Spec::bold(),               // CodeKeyword
+    Spec::plain(),              // CodeString
+    Spec::italic(),             // CodeComment
+    Spec::plain(),              // CodeNumber
+    Spec::bold(),               // CodeMeta
     Spec::plain(),              // ListBullet
     Spec::plain(),              // ListNumber
     Spec::underlined(0xffffff), // Link
@@ -540,7 +569,7 @@ pub fn detect_depth() -> Depth {
 
 #[cfg(test)]
 mod tests {
-    use super::{Depth, MINIMAL, MOCHA, SLOTS, Theme, detect_depth, slot};
+    use super::{Depth, LATTE, MINIMAL, MOCHA, SLOTS, Theme, detect_depth, slot};
     use crate::core::config::ThemeName;
     use crate::core::model::Role;
     use ratatui::style::{Color, Modifier};
@@ -593,6 +622,7 @@ mod tests {
     fn the_palette_tables_are_the_same_size_as_the_slot_list() {
         // A short table would silently leave the tail of the theme default.
         assert_eq!(MOCHA.len(), SLOTS.len());
+        assert_eq!(LATTE.len(), SLOTS.len());
         assert_eq!(MINIMAL.len(), SLOTS.len());
     }
 
