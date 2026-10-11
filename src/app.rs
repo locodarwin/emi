@@ -1070,6 +1070,9 @@ impl App {
         let Some(offset) = row.checked_sub(area.y) else {
             return false;
         };
+        if view.mode.is_edit() {
+            return self.click_in_editor(view_index, area, column, offset);
+        }
         let display_row = view.scroll + offset as usize;
         let Some(line) = view.layout.rows.get(display_row) else {
             return false;
@@ -1103,6 +1106,31 @@ impl App {
             Role::TaskList => self.toggle_task_on_line(line_source),
             _ => false,
         }
+    }
+
+    /// Put the cursor where the editor was clicked.
+    ///
+    /// Source rows are one per line, so the display row is the line. The
+    /// column is translated through `char_at_column`, the inverse of the
+    /// `display_column` the caret is painted with, so clicking either half
+    /// of a wide character or anywhere inside a tab lands on that character.
+    ///
+    /// The window clicked is already focused by the time this runs, which is
+    /// what makes `set_cursor` - which moves the focused view's cursor - the
+    /// right thing to call with a view index in hand.
+    fn click_in_editor(&mut self, view_index: usize, area: Rect, column: u16, offset: u16) -> bool {
+        let view = &self.views[view_index];
+        let line = view.scroll + offset as usize;
+        if line >= edit::line_count(&self.buffers[view.buffer].text) {
+            return false;
+        }
+        // Every editor row is fixed, so the pan always applies.
+        let within = (column.saturating_sub(area.x)) as usize + view.x_scroll;
+        let tab_width = view.tab_width;
+        let text = &self.buffers[view.buffer].text;
+        let col = edit::char_at_column(edit::line_at(text, line), within, tab_width);
+        self.set_cursor(Cursor::new(line, col));
+        true
     }
 
     /// Whether anything is covering the document: an overlay, a panel, a
@@ -5046,6 +5074,42 @@ mod tests {
             app.active_buffer().path
         );
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_click_in_the_editor_puts_the_cursor_where_it_landed() {
+        // The inverse of the arithmetic the caret is painted with, so a
+        // click inside a tab or on either half of a wide character lands on
+        // that character.
+        let source = "first line\n\tindented\n\u{4f60}\u{597d} wide\n";
+        let (mut app, path) = open_one("clickedit", source);
+        app.set_mode(Mode::Insert);
+        let pane = vec![(0, Rect::new(0, 1, 40, 9))];
+        let click = |app: &mut App, column: u16, row: u16| {
+            dispatch_mouse(
+                app,
+                mouse_at(MouseEventKind::Down(MouseButton::Left), column, row),
+                &pane,
+                40,
+            );
+        };
+
+        click(&mut app, 6, 1);
+        assert_eq!(app.active_view().cursor, Cursor::new(0, 6));
+        // Column 2 is inside the tab, which is one character wide to the
+        // buffer and four columns wide on screen.
+        click(&mut app, 2, 2);
+        assert_eq!(app.active_view().cursor, Cursor::new(1, 0));
+        click(&mut app, 4, 2);
+        assert_eq!(app.active_view().cursor, Cursor::new(1, 1));
+        // The right half of the second wide character.
+        click(&mut app, 3, 3);
+        assert_eq!(app.active_view().cursor, Cursor::new(2, 1));
+        // Past the end of a line stops at its end.
+        click(&mut app, 39, 1);
+        assert_eq!(app.active_view().cursor.line, 0);
+        assert!(app.active_view().cursor.col <= 10);
+        let _ = std::fs::remove_file(&path);
     }
 
     #[test]

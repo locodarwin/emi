@@ -619,6 +619,26 @@ fn char_width(ch: char, tab_width: usize) -> usize {
     }
 }
 
+/// The character offset a display column lands on: the inverse of
+/// [`display_column`], for a mouse, which arrives in columns.
+///
+/// A column inside a wide character or a tab belongs to the character that
+/// covers it, so clicking either half of a wide character puts the cursor on
+/// it. A column past the end of the line gives the offset one past its last
+/// character, which is where insert mode wants it and where
+/// `clamp_cursor` will pull it back from in normal mode.
+pub fn char_at_column(line: &str, column: usize, tab_width: usize) -> usize {
+    let mut at = 0usize;
+    for (index, ch) in line.chars().enumerate() {
+        let width = char_width(ch, tab_width);
+        if column < at + width {
+            return index;
+        }
+        at += width;
+    }
+    line.chars().count()
+}
+
 /// The display column of a character offset within one line.
 ///
 /// This is the inverse of nothing in particular: a cursor at character `col`
@@ -722,10 +742,11 @@ fn expand_tabs(line: &str, tab_width: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::{
-        Cursor, History, Range, backspace, delete_char_at, delete_forward, delete_lines,
-        delete_range, display_column, document_end, document_start, insert_text, is_task_line,
-        line_at, line_count, move_left, move_line_end, move_line_start, move_right, move_vertical,
-        selection_columns, source_doc, toggle_task_line, word_last, word_prev, word_start,
+        Cursor, History, Range, backspace, char_at_column, delete_char_at, delete_forward,
+        delete_lines, delete_range, display_column, document_end, document_start, insert_text,
+        is_task_line, line_at, line_count, move_left, move_line_end, move_line_start, move_right,
+        move_vertical, selection_columns, source_doc, toggle_task_line, word_last, word_prev,
+        word_start,
     };
     use crate::core::model::Role;
 
@@ -934,6 +955,26 @@ mod tests {
         assert_eq!(display_column("\t\tx", 2, 4), 8);
         // Past the end of the line clamps to its display width.
         assert_eq!(display_column("\tx", 99, 4), 5);
+    }
+
+    #[test]
+    fn a_column_lands_on_the_character_that_covers_it() {
+        // The inverse of `display_column`, and a round trip for every
+        // character offset in a line that holds both a tab and a wide one.
+        let line = "a\tbc\u{4f60}d";
+        for col in 0..line.chars().count() {
+            let column = display_column(line, col, 4);
+            assert_eq!(char_at_column(line, column, 4), col, "offset {col}");
+        }
+        // Either half of a wide character is that character.
+        let wide_at = display_column(line, 4, 4);
+        assert_eq!(char_at_column(line, wide_at, 4), 4);
+        assert_eq!(char_at_column(line, wide_at + 1, 4), 4);
+        // And any column inside a tab is the tab.
+        assert_eq!(char_at_column(line, 1, 4), 1);
+        assert_eq!(char_at_column(line, 4, 4), 1);
+        // Past the end is one past the last character.
+        assert_eq!(char_at_column(line, 999, 4), line.chars().count());
     }
 
     #[test]
