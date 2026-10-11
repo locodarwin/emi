@@ -419,6 +419,19 @@ mod tests {
     use crate::core::md::render;
     use crate::core::model::{CalloutKind, Role, Span};
 
+    #[test]
+    fn a_layout_at_one_or_no_columns_terminates() {
+        // A pty starts at 0x0 and a split can be squeezed to one column. The
+        // event loop refuses to draw at no columns at all, but the wrapper is
+        // what would spin if it tried: an over-long word is split at the
+        // column, and a column of zero would make no progress.
+        let doc = render("# Title\n\nA paragraph long enough to need wrapping somewhere.\n");
+        for width in [0usize, 1, 2] {
+            let layout = Layout::build(&doc, width, true, false);
+            assert!(!layout.rows.is_empty(), "width {width}");
+        }
+    }
+
     fn text(spans: &[Vec<Span>]) -> Vec<String> {
         spans
             .iter()

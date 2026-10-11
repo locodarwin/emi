@@ -2880,11 +2880,72 @@ fn file_name(path: &Path) -> String {
         .to_string()
 }
 
+/// Read one event with nothing drawn, for a terminal with no screen to draw
+/// on. Returns whether emi should leave.
+///
+/// Only quitting is answered, and only when there is nothing unsaved. Every
+/// other key needs a screen to show its result on, and the layout is not run
+/// at all at this size: a wrapper asked for a zero-column line has nowhere
+/// to put a word.
+///
+/// Quitting with unsaved edits is the one case worth spelling out. The
+/// confirmation that normally names the files cannot be shown, so emi does
+/// not quit: forcing it would throw the work away on a keystroke the user
+/// could not see the consequence of. Resizing the terminal brings the
+/// ordinary prompt back, and the files on disk are untouched meanwhile.
+fn wait_for_quit(app: &mut App) -> io::Result<bool> {
+    let Event::Key(key) = event::read()? else {
+        return Ok(false);
+    };
+    let quitting = matches!(
+        key.code,
+        KeyCode::Char('q') | KeyCode::Char('Q') | KeyCode::Esc
+    );
+    Ok(quitting && !app.any_modified())
+}
+
+/// Give the terminal back: leave the alternate screen and stop raw mode.
+///
+/// Every error is dropped on purpose. This runs on the way out of a panic as
+/// well as a clean exit, and a terminal that will not take one of these is
+/// not going to take a complaint about it either.
+fn restore_terminal() {
+    let _ = execute!(io::stdout(), LeaveAlternateScreen);
+    let _ = disable_raw_mode();
+}
+
+/// Restores the terminal when it goes out of scope, however that happens.
+///
+/// The restore used to be two statements after the event loop, which covered
+/// a clean exit and an `io::Error` and nothing else. A panic unwinds straight
+/// past them, so any bug in the loop handed the user a terminal with no echo,
+/// no line editing and nothing on screen - and the panic message printed into
+/// the alternate screen, which is then thrown away. The only way out was to
+/// type `reset` blind.
+struct TerminalGuard;
+
+impl Drop for TerminalGuard {
+    fn drop(&mut self) {
+        restore_terminal();
+    }
+}
+
 /// Run the full-screen reader, returning only when the user quits.
 pub fn run(app: &mut App) -> io::Result<()> {
     enable_raw_mode()?;
     let mut stdout = io::stdout();
     execute!(stdout, EnterAlternateScreen)?;
+    // Both, and in this order. The hook runs *before* unwinding starts, so it
+    // is what puts the terminal back in time for the default hook to print
+    // the panic where the user can read it; the guard covers every other way
+    // out of this function, including an `io::Error` from the loop. Running
+    // twice is harmless: the second leave and the second disable are no-ops.
+    let previous_hook = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        restore_terminal();
+        previous_hook(info);
+    }));
+    let _guard = TerminalGuard;
 
     let backend = CrosstermBackend::new(stdout);
     let mut terminal = Terminal::new(backend)?;
@@ -2893,13 +2954,7 @@ pub fn run(app: &mut App) -> io::Result<()> {
     // table the screen does. The loop needs it mutably borrowed alongside the
     // app, so it takes its own handle rather than re-detecting the depth.
     let theme = app.theme.clone();
-    let result = run_loop(&mut terminal, app, &theme);
-
-    // Restore the terminal even if something in the loop failed.
-    let mut stdout = io::stdout();
-    let _ = execute!(stdout, LeaveAlternateScreen);
-    let _ = disable_raw_mode();
-    result
+    run_loop(&mut terminal, app, &theme)
 }
 
 /// Height of the tab bar at the top of the screen. Each window draws its own
@@ -2913,6 +2968,19 @@ fn run_loop(
 ) -> io::Result<()> {
     loop {
         let size = terminal.size()?;
+        // A terminal with no columns or no rows has nowhere to paint, and
+        // every rectangle computed below would be a rectangle of nothing:
+        // ratatui panics on the first write outside its buffer, which is
+        // what emi did. It is not a hypothetical size - a pty starts at 0x0
+        // until something sets it, and a multiplexer can report it while
+        // detaching. Wait for the next event, which includes the resize that
+        // gives us a screen back; keys still work, so `q` still leaves.
+        if size.width == 0 || size.height == 0 {
+            if wait_for_quit(app)? {
+                break;
+            }
+            continue;
+        }
         let width = size.width as usize;
         let height = size.height as usize;
         let body_height = height.saturating_sub(TAB_HEIGHT);

@@ -353,7 +353,24 @@ And two in task 4's committed keybinding code, found the same way:
 
 1. Mouse: wheel scroll, click links/checkboxes/tabs, drag split borders, SGR 1006.
 2. Large files: lazy parse or re-lex watermark so a hundred-thousand-row file stays responsive; a damage-pass over premature rendering.
-3. Correctness passes: wide characters and combining marks, CRLF files, non-UTF-8 error path, resizing from tiny sizes, terminal restoration on exit and signals.
+3. Correctness passes: wide characters and combining marks, CRLF files,
+   non-UTF-8 error path, resizing from tiny sizes, terminal restoration on
+   exit and signals. **Mostly done 2026-10-11**, in three commits. What the
+   sweep found: a CJK document showed one character and stopped, a selection
+   over wide or tabbed text sat beside the text it covered, a panic left the
+   terminal in raw mode on the alternate screen, and emi panicked outright on
+   a terminal reporting no columns. What it found already correct: CRLF
+   reading, the non-UTF-8 error path (a message naming the file, exit 1), and
+   every size from 1x1 up.
+   Still open under this task: **signals.** A `kill` leaves the terminal in
+   raw mode, because handling SIGTERM or SIGHUP means a signal handler and
+   std has none - it is `libc` or `signal_hook`, the first dependency emi
+   would take for something other than rendering. Ctrl-C is not affected:
+   raw mode delivers it as a key. And **a ZWJ emoji sequence** still takes
+   one cell per emoji rather than one per cluster, which needs grapheme
+   segmentation rather than character widths; terminals disagree about these
+   so thoroughly that matching any particular one is a choice rather than a
+   fix.
 4. Docs: real `MANUAL.md`, finished `README.md`, `ROADMAP.md` current, `HANDOFF.md` ready for the next builder.
 5. Release profile and a `cargo install` path that works from a clean
    machine. `make install` depends on `build`, so `sudo make install` compiles

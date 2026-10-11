@@ -987,6 +987,21 @@ mod tests {
     }
 
     #[test]
+    fn painting_into_an_area_with_no_columns_or_rows_does_nothing() {
+        // The event loop refuses to draw at this size, because a pty starts
+        // at 0x0 and ratatui panics on the first write outside its buffer.
+        // This is the second line of that defence: the painter itself must
+        // not be the thing that reaches for a cell that is not there.
+        let doc = render("# Title\n\nSome text.\n");
+        let layout = Layout::build(&doc, 10, true, false);
+        for (w, h) in [(0u16, 0u16), (0, 4), (4, 0)] {
+            let area = Rect::new(0, 0, w, h);
+            let mut buf = Buffer::empty(area);
+            paint(&layout, &Theme::default(), area, 0, 0, None, &mut buf, None);
+        }
+    }
+
+    #[test]
     fn a_search_hit_on_wide_text_covers_the_columns_it_occupies() {
         // A hit is measured in characters and painted in columns, and a wide
         // character is one of the first and two of the second. Counting with
