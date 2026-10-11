@@ -311,7 +311,15 @@ And two in task 4's committed keybinding code, found the same way:
 
 ### Milestone 6 - Extended rendering
 
-1. Callouts: `> [!type]` blockquotes render as distinct blocks.
+1. **DONE** Callouts: `> [!type]` blockquotes render as distinct blocks - a
+   tinted bar and a bold title row, the body left as ordinary prose. comrak's
+   `alerts` extension parses them, so the type is case-insensitive and
+   `> [!WARNING] Read this first` overrides the title; a type comrak does not
+   know stays an ordinary blockquote showing the author's text as written.
+   The bar is `▌` rather than an icon, because a glyph that says "warning"
+   lives in the ranges terminals disagree about the width of and
+   wide-character column maths is milestone 7's. Ten palette slots, five
+   kinds by bar and title, in all three themes.
 2. Embeds: `![[note]]` and `![[note#heading]]` transclude inline with a depth cap and a cycle guard.
 3. Footnote navigation: bidirectional jump between reference and definition.
 4. Math: `$...$` and `$$...$$` as styled text.
@@ -340,6 +348,28 @@ And two in task 4's committed keybinding code, found the same way:
   export backend (milestone 6, task 7) and the v1 syntax-highlighting language
   set (milestone 6, task 6 - the proposal is Rust, C/C++, Python,
   TypeScript/JavaScript, JSON, YAML, TOML, shell, Go).
+- **A wrapped row loses its container marker.** A blockquote's `> ` and a
+  callout's `▌` appear on the first display row of a logical row and not on
+  its continuation rows, because `Layout::wrap_row` word-wraps the marker
+  along with the text. It has always done this for blockquotes; milestone 6
+  task 1 made it more visible, since a bar that stops halfway down a callout
+  reads as broken in a way a missing `> ` does not. The fix is to teach the
+  wrapper about container markers so it re-emits them per display row, which
+  is the same machinery a whitespace-preserving wrapper for soft-wrap-in-edit
+  mode needs. Shawn's call whether that lands in milestone 6 or 7: it changes
+  every blockquote snapshot either way.
+- **The overlay goldens prove less than they look like they do.** They paint
+  onto an empty buffer, which is why three overlays shipped writing only their
+  own characters and letting the document show through beside every short
+  line. `golden_overlays_cover_the_document_under_them` paints the document
+  first. Anything new that draws over a pane needs a golden of that second
+  kind, not the first.
+- **The golden harness cannot see app-level mistakes at all.** It calls
+  `paint` with a layout the test chooses, so it proved the renderer correct
+  for five milestones while the program painted raw source in the reader. Live
+  checks over a pty are the only cover for the draw loop, and they need a
+  driver that reconstructs the screen rather than stripping the escapes and
+  printing what is left.
 - Small inconsistency left standing from milestone 5, recorded rather than
   papered over: `--keymap cua` and `--theme catppuccin` are accepted on the
   command line, because the flag goes through `Keymap::parse` and
