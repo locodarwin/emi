@@ -28,7 +28,7 @@ is in scope; a few items carry a rider.
 - **External URLs** - copy the URL to the clipboard only; never launch a browser.
 - **Task lists** - `- [ ]` renders as checkable boxes; Space toggles and writes the source back.
 - **Tables** - aligned GFM pipe-table rendering; horizontal scroll when a table overflows.
-- **Code highlighting** - fenced and indented code, syntax-highlighted; curated language set in v1 (set TBD with Shawn), more later.
+- **Code highlighting** - fenced and indented code, syntax-highlighted; curated language set in v1 (AutoIt, C, C++, C#, Python, Markdown), more later.
 - **Soft wrap** - word-boundary wrap to the pane width, per-view toggle; code and tables scroll horizontally instead.
 - **Themes and config** - two or three built-in themes plus a config file for keybindings and defaults; colors resolve against the terminal palette.
 - **Keybindings** - both vim-modal and modeless (CUA) keymaps, selectable in config; vim is the default.
@@ -39,7 +39,7 @@ is in scope; a few items carry a rider.
 - **Math** - TeX (`$...$`, `$$...$$`) rendered as readable styled text; no external renderer.
 - **Footnotes** - definitions at the document end with bidirectional jump between reference and definition.
 - **Mouse** - wheel scroll, clicking links/checkboxes/tabs, dragging split borders; keyboard remains fully sufficient.
-- **Export** - standalone HTML in v1 and PDF via an external tool.
+- **Export** - standalone HTML in v1, and PDF by handing that HTML to a converter found on `PATH`.
 - **Diagnostics** - structural only: broken internal links, unclosed code fences, invalid tables, with a jumpable problem list. Spellcheck deferred.
 - **Clipboard** - system clipboard in edit mode: paste, copy selection, copy the document.
 - **Callouts** - Obsidian-style `> [!type]` blockquotes render as distinct callout blocks.
@@ -324,8 +324,8 @@ And two in task 4's committed keybinding code, found the same way:
 3. Footnote navigation: bidirectional jump between reference and definition.
 4. Math: `$...$` and `$$...$$` as styled text.
 5. Image placeholders: alt text plus a reveal-path key (inline preview stays deferred).
-6. Code syntax highlighting: a table-driven lexer for a curated set (proposal: Rust, C/C++, Python, TypeScript/JavaScript, JSON, YAML, TOML, shell, Go; confirm with Shawn before locking).
-7. Export: standalone HTML with embedded styles, and PDF via an external tool (backend is an open item).
+6. Code syntax highlighting: a table-driven lexer for the v1 set, **settled 2026-10-10** - AutoIt (`.au3`), C, C++, C#, Python, Markdown. More languages later. No crate supplies an AutoIt grammar, which costs nothing here because the lexer is hand-written for every language in the set anyway; it does mean emi's AutoIt rules are emi's to keep correct. Markdown-in-markdown highlights a fenced `markdown` block with the parser emi already runs, so the nesting case (a fence inside a fence) needs a fixture of its own.
+7. Export: standalone HTML with embedded styles, and PDF by handing that HTML to a converter, **settled 2026-10-10**. emi writes the HTML to a temp file and runs the first converter it finds on `PATH`, probing `weasyprint`, `typst`, `pandoc`, then `chromium --headless`; `export.pdf_command` in the config file overrides the probe with a template taking `{html}` and `{pdf}`. With nothing installed, emi keeps the HTML it wrote and says which tools it looked for. No new Rust dependency, and the quality of the PDF is the user's choice rather than ours.
 8. **Done when:** each construct has fixtures and golden screens, and exports produce valid files.
 
 ### Milestone 7 - Polish, mouse, hardening, docs
@@ -344,10 +344,9 @@ And two in task 4's committed keybinding code, found the same way:
   `$XDG_CONFIG_HOME/emi/config.toml` falling back to `~/.config/emi/`, session
   file beside it as `session.toml`. See Milestone 5 for the reasoning and the
   precedence order.
-- Still needing human confirmation at the milestone that uses them: the PDF
-  export backend (milestone 6, task 7) and the v1 syntax-highlighting language
-  set (milestone 6, task 6 - the proposal is Rust, C/C++, Python,
-  TypeScript/JavaScript, JSON, YAML, TOML, shell, Go).
+- ~~Still needing human confirmation: the PDF export backend and the v1
+  syntax-highlighting language set.~~ **Both settled 2026-10-10,** see
+  milestone 6 tasks 6 and 7. Nothing in the plan now waits on a decision.
 - ~~A wrapped row loses its container marker.~~ **Fixed 2026-10-10.**
   `split_prefix` already repeated a leading whitespace indent on every wrapped
   line; it now counts a blockquote's `> ` and a callout's `▌` as part of that
