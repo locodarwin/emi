@@ -2914,6 +2914,49 @@ fn restore_terminal() {
     let _ = disable_raw_mode();
 }
 
+/// Give the terminal back when the process is killed rather than quitting.
+///
+/// A signal does not unwind, so neither the drop guard nor the panic hook
+/// below sees it: `kill` left emi's terminal in raw mode on the alternate
+/// screen, with no echo and nothing on it. `Ctrl-C` is not one of these -
+/// raw mode turns off `ISIG`, so the terminal delivers it as a key - but
+/// SIGHUP arrives when a terminal window closes and SIGTERM is what every
+/// process manager sends.
+///
+/// The restoring happens on a thread, not in the handler. A handler may only
+/// call async-signal-safe functions, and putting the terminal back means
+/// writing an escape sequence (which allocates) and a `tcsetattr` behind
+/// crossterm's own mutex (which can deadlock against the main thread holding
+/// it). signal_hook's iterator keeps all of that off the handler, which does
+/// nothing but write a byte to a pipe.
+///
+/// It costs no new crates: crossterm already depends on this version of
+/// signal-hook for its own event reading, so the dependency tree is the one
+/// emi already had.
+#[cfg(unix)]
+fn watch_for_signals() -> io::Result<()> {
+    use signal_hook::consts::{SIGHUP, SIGINT, SIGQUIT, SIGTERM};
+    use signal_hook::iterator::Signals;
+
+    let mut signals = Signals::new([SIGHUP, SIGINT, SIGQUIT, SIGTERM])?;
+    std::thread::spawn(move || {
+        if let Some(signal) = signals.forever().next() {
+            restore_terminal();
+            // 128 plus the signal number is what a shell reports for a
+            // process killed by one, and what a script reading `$?` expects.
+            // Unsaved edits are lost, which is what being killed means;
+            // writing files on the way out would be a surprise of its own.
+            std::process::exit(128 + signal);
+        }
+    });
+    Ok(())
+}
+
+#[cfg(not(unix))]
+fn watch_for_signals() -> io::Result<()> {
+    Ok(())
+}
+
 /// Restores the terminal when it goes out of scope, however that happens.
 ///
 /// The restore used to be two statements after the event loop, which covered
@@ -2946,6 +2989,9 @@ pub fn run(app: &mut App) -> io::Result<()> {
         previous_hook(info);
     }));
     let _guard = TerminalGuard;
+    // A failure here is not a reason to refuse to open a file: emi runs
+    // without the signal watch, it just cannot tidy up after a kill.
+    let _ = watch_for_signals();
 
     let backend = CrosstermBackend::new(stdout);
     let mut terminal = Terminal::new(backend)?;

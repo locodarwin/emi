@@ -364,11 +364,15 @@ And two in task 4's committed keybinding code, found the same way:
    a terminal reporting no columns. What it found already correct: CRLF
    reading, the non-UTF-8 error path (a message naming the file, exit 1), and
    every size from 1x1 up.
-   Still open under this task: **signals.** A `kill` leaves the terminal in
-   raw mode, because handling SIGTERM or SIGHUP means a signal handler and
-   std has none - it is `libc` or `signal_hook`, the first dependency emi
-   would take for something other than rendering. Ctrl-C is not affected:
-   raw mode delivers it as a key. And **a ZWJ emoji sequence** still takes
+   **Signals settled 2026-10-11:** `signal-hook`, which costs no new crates
+   because crossterm already depends on the same version for its own event
+   reading. SIGHUP, SIGINT, SIGQUIT and SIGTERM restore the terminal and exit
+   with the conventional 128 plus the signal number. The restoring happens on
+   a thread rather than in the handler, where writing an escape sequence
+   allocates and `tcsetattr` would take a mutex the main thread may be
+   holding. Ctrl-C was never affected: raw mode turns off `ISIG`, so the
+   terminal delivers it as a key.
+   Still open under this task: **a ZWJ emoji sequence** still takes
    one cell per emoji rather than one per cluster, which needs grapheme
    segmentation rather than character widths; terminals disagree about these
    so thoroughly that matching any particular one is a choice rather than a
