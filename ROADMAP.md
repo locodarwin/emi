@@ -287,6 +287,13 @@ reached, or was reached wrongly, from the path a user takes:
   window's content rows as the screen height, which scaled every stored
   fraction by however far that one pane fell short of the screen.
 
+A fourth, found by reading CI instead of the local suite: **`Theme::default()`
+called `detect_depth()`**, so task 2's own test resolved RGB colours on a
+terminal reporting truecolor and indexed ones on a terminal reporting eight,
+and `make test` was green locally while CI had been red since task 2 landed.
+`Default` is the dark theme at `Depth::TrueColor` now; detection stays at
+startup, where it was already explicit and once.
+
 And two in task 4's committed keybinding code, found the same way:
 
 - **An uppercase key could not be bound.** `Key::parse` lowercased the whole

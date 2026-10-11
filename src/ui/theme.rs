@@ -450,8 +450,17 @@ impl Theme {
 }
 
 impl Default for Theme {
+    /// The dark theme at full colour depth.
+    ///
+    /// Deliberately **not** `detect_depth()`. A `Default` that reads the
+    /// environment gives a different theme on a terminal that reports eight
+    /// colours than on one that reports sixteen million, which made every
+    /// test and every golden screen built on it depend on the terminal the
+    /// suite happened to run in: green on a developer's machine and red in
+    /// CI, which is where it was caught. Detection belongs at startup, where
+    /// `App` already calls it explicitly and once.
     fn default() -> Self {
-        Theme::new(ThemeName::Default, detect_depth())
+        Theme::new(ThemeName::Default, Depth::TrueColor)
     }
 }
 
@@ -470,6 +479,19 @@ mod tests {
     use crate::core::config::ThemeName;
     use crate::core::model::Role;
     use ratatui::style::{Color, Modifier};
+
+    #[test]
+    fn the_default_theme_does_not_depend_on_the_terminal() {
+        // `Theme::default()` once called `detect_depth()`, so the same test
+        // resolved RGB colours on a truecolor terminal and indexed ones under
+        // `TERM=dumb`. Four CI runs failed on exactly that while the suite was
+        // green locally. Detection stays at startup, where `App` does it.
+        assert_eq!(Theme::default().depth(), Depth::TrueColor);
+        assert_eq!(
+            Theme::default().style(Role::Match),
+            Theme::new(ThemeName::Default, Depth::TrueColor).style(Role::Match)
+        );
+    }
 
     #[test]
     fn every_role_resolves_in_every_theme() {
