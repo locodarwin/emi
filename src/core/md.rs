@@ -395,7 +395,7 @@ fn render_list(node: Node, ctx: &mut Ctx, indent: usize) {
             ctx.ensure_blank();
         }
         let marker = item_marker(&item, ordered, start + i);
-        render_item(item, ctx, indent, marker);
+        render_item(item, ctx, indent, marker, tight);
     }
 }
 
@@ -586,14 +586,27 @@ fn render_footnote(node: Node, ctx: &mut Ctx, name: &str, line: usize) {
     let row = ctx.rows.len();
     ctx.footnote_mut(name, number).definition_row = Some(row);
     let marker = Span::new(Role::FootnoteDef, format!("{} ", footnote_marker(number)));
-    render_item(node, ctx, 0, marker);
+    // A footnote's paragraphs are paragraphs: spaced, as a loose item's are.
+    render_item(node, ctx, 0, marker, false);
 }
 
-fn render_item(item: Node, ctx: &mut Ctx, indent: usize, marker: Span) {
+fn render_item(item: Node, ctx: &mut Ctx, indent: usize, marker: Span, tight: bool) {
     let marker_width = marker.text.chars().count();
+    // The marker row follows whatever came before it with no spacer of its
+    // own: the list already put one there if the list is loose. So spacing
+    // is off for the item's first block. In a tight list it stays off for
+    // every block, which is what tight means. In a loose list the item's
+    // later blocks are paragraphs in their own right and get the spacer a
+    // paragraph gets - they used to run straight on from the first, because
+    // spacing was off for the whole item whatever the list was.
     ctx.spacing_off += 1;
+    let mut spacing_held = true;
     let mut first_row_done = false;
     for child in item.children() {
+        if first_row_done && !tight && spacing_held {
+            ctx.spacing_off -= 1;
+            spacing_held = false;
+        }
         let is_paragraph = {
             let data = child.data();
             matches!(data.value, NodeValue::Paragraph)
@@ -612,7 +625,9 @@ fn render_item(item: Node, ctx: &mut Ctx, indent: usize, marker: Span) {
         }
         first_row_done = true;
     }
-    ctx.spacing_off -= 1;
+    if spacing_held {
+        ctx.spacing_off -= 1;
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -1517,6 +1532,41 @@ mod tests {
     }
 
     #[test]
+    fn a_loose_item_spaces_its_paragraphs_and_a_tight_one_does_not() {
+        // The list loop spaced the items of a loose list; the paragraphs
+        // inside one item ran together regardless, because spacing was off
+        // for the whole item whatever the list was.
+        let loose = super::render("- first\n\n  second paragraph\n\n- next item\n");
+        let texts: Vec<String> = loose
+            .rows
+            .iter()
+            .map(|row| {
+                row.spans
+                    .iter()
+                    .map(|s| s.text.as_str())
+                    .collect::<String>()
+            })
+            .collect();
+        let first = texts.iter().position(|t| t.contains("first")).unwrap();
+        let second = texts
+            .iter()
+            .position(|t| t.contains("second paragraph"))
+            .unwrap();
+        assert_eq!(second, first + 2, "one spacer between them: {texts:?}");
+        assert!(loose.rows[first + 1].blank);
+
+        // A tight item holding a nested list stays tight.
+        let tight = super::render("- first\n  - nested\n- next\n");
+        assert!(
+            !tight
+                .rows
+                .iter()
+                .any(|row| row.blank && row.source_line < 3),
+            "no spacer inside a tight list"
+        );
+    }
+
+    #[test]
     fn an_embed_transcludes_the_other_file_behind_a_gutter() {
         let doc = render_embedded(&[
             ("host.md", "Before.\n\n![[note]]\n\nAfter.\n"),
@@ -1736,10 +1786,13 @@ mod tests {
 
     #[test]
     fn a_later_paragraph_in_a_list_item_hangs_too() {
+        // A blank line between the blocks makes the list loose, so the two
+        // paragraphs get a spacer as well as the hanging indent this is
+        // about.
         let doc = render("- first paragraph\n\n  second paragraph\n");
         assert_eq!(
             plain_rows(&doc),
-            vec!["\u{2022} first paragraph", "  second paragraph"]
+            vec!["\u{2022} first paragraph", "", "  second paragraph"]
         );
     }
 

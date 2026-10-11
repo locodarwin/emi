@@ -417,8 +417,8 @@ names the file.
 
 | Key | Default | Does |
 | --- | --- | --- |
-| `keymap` | `"vim"` | or `"modeless"` |
-| `theme` | `"default"` | or `"light"`, or `"minimal"` (weight and style, no color) |
+| `keymap` | `"vim"` | or `"modeless"` (`"cua"` is the same) |
+| `theme` | `"default"` | or `"light"`, or `"minimal"` (weight and style, no color); `"catppuccin"` is `"default"` |
 | `wrap` | `true` | whether a new view soft-wraps |
 | `mouse` | `true` | whether emi handles the mouse |
 | `tab_width` | `4` | columns a tab is drawn across, in the editor and in code blocks |

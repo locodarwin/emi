@@ -39,10 +39,8 @@ Precedence, for the two settings that have more than one source:
 A flag has to win or it is not a flag. An unrecognized `EMI_KEYMAP` is an
 error for the same reason an unknown config key is.
 
-The file takes only the names above. `--keymap cua` and `--theme catppuccin`
-are accepted on the command line as aliases for `modeless` and `default`, but
-the file is not: `keymap = "cua"` is rejected as an unknown variant. That is an
-inconsistency, recorded in ROADMAP's open items rather than papered over.
+`cua` is another word for `modeless` and `catppuccin` for `default`, on the
+command line and in the file alike.
 
 ## Export
 

@@ -67,7 +67,9 @@ pub fn lookup(
 pub enum Keymap {
     #[default]
     Vim,
-    /// Modeless: the CUA-style keys, arrows and a dedicated toggle.
+    /// Modeless: the CUA-style keys, arrows and a dedicated toggle. `cua`
+    /// is the same word, in the file as on the command line.
+    #[serde(alias = "cua")]
     Modeless,
 }
 
@@ -96,7 +98,9 @@ impl Keymap {
 #[serde(rename_all = "lowercase")]
 pub enum ThemeName {
     /// The look emi has always shipped: a dark theme in the Catppuccin family.
+    /// `catppuccin` names it too, in the file as on the command line.
     #[default]
+    #[serde(alias = "catppuccin")]
     Default,
     Light,
     Minimal,
@@ -629,6 +633,17 @@ mod tests {
             expand_home(Path::new("~/notes"), None),
             PathBuf::from("~/notes")
         );
+    }
+
+    #[test]
+    fn the_file_takes_the_aliases_the_command_line_takes() {
+        // `--keymap cua` and `--theme catppuccin` have worked since milestone
+        // 5, and the same words in the file were rejected as unknown
+        // variants. One spelling that works in one place and not the other
+        // is a trap, and the fix is an alias rather than a second parser.
+        let config = parse_ok("keymap = \"cua\"\ntheme = \"catppuccin\"\n");
+        assert_eq!(config.keymap, Keymap::Modeless);
+        assert_eq!(config.theme, ThemeName::Default);
     }
 
     fn parse_ok(text: &str) -> Config {

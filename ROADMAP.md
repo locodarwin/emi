@@ -507,10 +507,12 @@ agenda.
 - Links inside embedded content are not collected, so `L` and the broken-link
   diagnostics only see the host document's own links. Deliberate for now: a
   link list that mixes two files' links has no way to say which is which.
-- The paragraphs inside one list item run together with no spacer, even in a
-  loose list, because `render_item` turns spacing off for the whole item.
-  Deliberate for a tight list and wrong for a loose one, but it is the
-  spacing model that needs the distinction, not a patch at the call site.
+- ~~The paragraphs inside one list item run together with no spacer, even in
+  a loose list.~~ **Fixed 2026-10-11.** `render_item` now knows whether its
+  list is tight: spacing is off for the item's first block either way, and
+  in a loose list comes back on for the blocks after it, which are
+  paragraphs in their own right. The list loop was already spacing the items
+  themselves.
 - ~~A wrapped row loses its container marker.~~ **Fixed 2026-10-10.**
   `split_prefix` already repeated a leading whitespace indent on every wrapped
   line; it now counts a blockquote's `> ` and a callout's `▌` as part of that
@@ -550,12 +552,10 @@ agenda.
   checks over a pty are the only cover for the draw loop, and they need a
   driver that reconstructs the screen rather than stripping the escapes and
   printing what is left.
-- Small inconsistency left standing from milestone 5, recorded rather than
-  papered over: `--keymap cua` and `--theme catppuccin` are accepted on the
-  command line, because the flag goes through `Keymap::parse` and
-  `ThemeName::parse`, but the same spellings in the config file are rejected as
-  unknown variants, because the file goes through serde's derived
-  `Deserialize`. Either the aliases belong in both or in neither; a hand-written
-  `Deserialize` that calls `parse` is the fix if they stay.
+- ~~`--keymap cua` and `--theme catppuccin` were accepted on the command line
+  and rejected in the config file.~~ **Fixed 2026-10-11** with a serde alias
+  on each variant, so the file takes the same words the flag does. One
+  spelling that works in one place and not the other was a trap, and the fix
+  was two attributes rather than a second parser.
 - Risk callout, flagged not buried: tabs and splits plus two keymaps is an ambitious first build; if the pair proves heavy, splits can follow tabs in a later milestone without changing the rest.
 - Remote: `git@github.com:locodarwin/emi.git` (HTTPS in use), **private**, created 2026-10-10 at the end of Milestone 3. `main` tracks `origin/main`; CI (`.github/workflows/test.yml`) runs make build + make test on push.
