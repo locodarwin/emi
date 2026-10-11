@@ -20,6 +20,26 @@ pub struct Diagnostic {
     pub message: String,
 }
 
+/// Every problem in one buffer, in the order a reader meets them: the
+/// structural scan over the source plus the links that resolve to nothing.
+///
+/// The two were combined by each caller, in the same two lines, and the
+/// result was every structural problem followed by every broken link
+/// whatever their line numbers. An overlay listing problems is read top to
+/// bottom against a document read top to bottom, so it is sorted by line
+/// here, once.
+pub fn for_buffer(
+    text: &str,
+    current_file: &std::path::Path,
+    root: &std::path::Path,
+    links: &[crate::core::model::LinkEntry],
+) -> Vec<Diagnostic> {
+    let mut out = scan(text);
+    out.extend(broken_links(current_file, root, links));
+    out.sort_by_key(|diagnostic| diagnostic.line);
+    out
+}
+
 /// Scan `text` for structural problems.
 pub fn scan(text: &str) -> Vec<Diagnostic> {
     let lines: Vec<&str> = text.lines().collect();
@@ -33,6 +53,7 @@ pub fn scan(text: &str) -> Vec<Diagnostic> {
         });
     }
     scan_tables(&lines, &fenced, &mut out);
+    out.sort_by_key(|diagnostic| diagnostic.line);
     out
 }
 

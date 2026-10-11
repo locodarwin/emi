@@ -1672,9 +1672,8 @@ impl App {
     fn rebuild_diagnostics(&mut self) {
         let root = self.root.clone();
         for buffer in &mut self.buffers {
-            let mut diagnostics = diag::scan(&buffer.text);
-            diagnostics.extend(diag::broken_links(&buffer.path, &root, &buffer.doc.links));
-            buffer.diagnostics = diagnostics;
+            buffer.diagnostics =
+                diag::for_buffer(&buffer.text, &buffer.path, &root, &buffer.doc.links);
         }
     }
 
@@ -2525,9 +2524,7 @@ impl App {
         {
             let buffer = &mut self.buffers[buffer_index];
             buffer.doc = md::render_in(&buffer.text, Some(buffer.embeds()));
-            let mut diagnostics = diag::scan(&buffer.text);
-            diagnostics.extend(diag::broken_links(&path, &root, &buffer.doc.links));
-            buffer.diagnostics = diagnostics;
+            buffer.diagnostics = diag::for_buffer(&buffer.text, &path, &root, &buffer.doc.links);
         }
         let source = self.buffers[buffer_index].text.clone();
         for view in self

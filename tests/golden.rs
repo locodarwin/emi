@@ -427,7 +427,9 @@ fn golden_overlays_cover_the_document_under_them() {
     });
     emit("overlay.stats-over-document", w, h, 0, &screen, &attr);
 
-    let problems = "Before.\n\n```rust\nfn main() {}\n\n| a | b |\n|---|---|\n| x | y | extra |\n";
+    // Two problems, so the overlay has two rows to cover the document with.
+    // The table has to sit outside the fence to be a table at all.
+    let problems = "| a | b |\n|---|---|\n| x | y | extra |\n\n```rust\nfn main() {}\n";
     let with_problems = format!("{problems}\n{LONG_DOCUMENT}");
     let pdoc = render(&with_problems);
     let players = Layout::build(&pdoc, w as usize, true, false);
@@ -511,7 +513,11 @@ fn golden_reading_stats_overlay() {
 
 #[test]
 fn golden_diagnostics_overlay() {
-    let md = "Before.\n\n```rust\nfn main() {}\n\n| a | b |\n|---|---|\n| x | y | extra |\n";
+    // Two real problems, in document order: a table whose body row has a
+    // cell too many, and a fence that never closes. The table used to sit
+    // *inside* the unclosed fence, where it is a picture of a table and no
+    // longer reported at all.
+    let md = "| a | b |\n|---|---|\n| x | y | extra |\n\n```rust\nfn main() {}\n";
     let diagnostics = diag::scan(md);
     let theme = Theme::default();
     let (w, h) = (60u16, 6u16);

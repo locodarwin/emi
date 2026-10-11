@@ -91,6 +91,11 @@ pub fn resolve(current_file: &Path, root: &Path, target: &str) -> Resolution {
 
     if looks_like_path {
         let candidate = current_dir.join(path_part);
+        // A file that is there is the answer, whatever its extension. Only
+        // when nothing is there does emi guess at `.md`.
+        if candidate.is_file() {
+            return Resolution::Existing(candidate);
+        }
         let candidate = if candidate.extension().is_some() {
             candidate
         } else {
@@ -103,6 +108,17 @@ pub fn resolve(current_file: &Path, root: &Path, target: &str) -> Resolution {
             // next to the current file.
             Resolution::Missing(candidate)
         };
+    }
+
+    // The exact name next to this file, if that is a file: `[LICENSE](LICENSE)`
+    // and `[Cargo.toml](Cargo.toml)` are the links a project's README is made
+    // of, and emi called both of them broken and offered to create
+    // `LICENSE.md` beside the `LICENSE` that was already there. A directory
+    // of the same name is not an answer, because emi cannot open one as a
+    // buffer.
+    let literal = current_dir.join(path_part);
+    if literal.is_file() {
+        return Resolution::Existing(literal);
     }
 
     // A bare name: sibling `.md` first, then a tree-wide stem match.
@@ -142,6 +158,35 @@ mod tests {
             }
         }
         root
+    }
+
+    #[test]
+    fn a_file_that_exists_resolves_whatever_its_extension() {
+        // The links a project's README is made of. emi called both of these
+        // broken and offered to create `LICENSE.md` beside the `LICENSE`
+        // that was already there.
+        let root = temp_tree(&["LICENSE", "Cargo.toml", "docs/Makefile", "notes.md"]);
+        let here = root.join("notes.md");
+        for target in ["LICENSE", "Cargo.toml", "docs/Makefile"] {
+            assert_eq!(
+                resolve(&here, &root, target),
+                Resolution::Existing(root.join(target)),
+                "{target}"
+            );
+        }
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_directory_of_the_right_name_is_not_a_file_to_open() {
+        // emi cannot open a directory as a buffer, so a bare name still
+        // means the markdown file, not the folder beside it.
+        let root = temp_tree(&["notes/", "notes.md", "here.md"]);
+        assert_eq!(
+            resolve(&root.join("here.md"), &root, "notes"),
+            Resolution::Existing(root.join("notes.md"))
+        );
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]
