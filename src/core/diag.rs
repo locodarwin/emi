@@ -24,43 +24,59 @@ pub struct Diagnostic {
 pub fn scan(text: &str) -> Vec<Diagnostic> {
     let lines: Vec<&str> = text.lines().collect();
     let mut out = Vec::new();
-    scan_fences(&lines, &mut out);
-    scan_tables(&lines, &mut out);
-    out
-}
-
-/// Report a code fence that opens but never closes by end of file.
-fn scan_fences(lines: &[&str], out: &mut Vec<Diagnostic>) {
-    let mut open: Option<(char, usize, usize)> = None; // (marker, len, line)
-    for (i, line) in lines.iter().enumerate() {
-        let trimmed = line.trim_start();
-        let marker = trimmed.chars().next();
-        let Some(marker) = marker else {
-            continue;
-        };
-        if (marker == '`' || marker == '~') && trimmed.len() >= 3 {
-            let len = trimmed.chars().take_while(|c| *c == marker).count();
-            if len < 3 {
-                continue;
-            }
-            if let Some((open_marker, open_len, _line)) = open {
-                // A fence of the same marker that is long enough closes an
-                // opening fence; anything else is content inside it.
-                if open_marker == marker && len >= open_len {
-                    open = None;
-                }
-            } else {
-                open = Some((marker, len, i + 1));
-            }
-        }
-    }
-    if let Some((marker, _, line)) = open {
+    let (fenced, unclosed) = fenced_regions(&lines);
+    if let Some((marker, line)) = unclosed {
         out.push(Diagnostic {
             line,
             severity: Severity::Warning,
             message: format!("unclosed code fence (`{marker}` never closes)"),
         });
     }
+    scan_tables(&lines, &fenced, &mut out);
+    out
+}
+
+/// Walk the fences once, answering both questions anyone has about them:
+/// which lines sit inside a fenced block, fence lines included, and the line
+/// of a fence that never closes.
+///
+/// Both callers need the same rule, and the table scan needs it because a
+/// document about markdown is full of tables that are examples rather than
+/// tables. emi's own README reported twenty-five problems in a code block
+/// drawing a picture of emi.
+fn fenced_regions(lines: &[&str]) -> (Vec<bool>, Option<(char, usize)>) {
+    let mut inside = vec![false; lines.len()];
+    let mut open: Option<(char, usize, usize)> = None; // (marker, len, line)
+    for (i, line) in lines.iter().enumerate() {
+        let trimmed = line.trim_start();
+        let Some(marker) = trimmed.chars().next() else {
+            continue;
+        };
+        let fence = (marker == '`' || marker == '~') && {
+            let len = trimmed.chars().take_while(|c| *c == marker).count();
+            len >= 3
+        };
+        if !fence {
+            inside[i] = open.is_some();
+            continue;
+        }
+        let len = trimmed.chars().take_while(|c| *c == marker).count();
+        match open {
+            // A fence of the same marker that is long enough closes an
+            // opening fence; anything else is content inside it.
+            Some((open_marker, open_len, _)) if open_marker == marker && len >= open_len => {
+                inside[i] = true;
+                open = None;
+            }
+            Some(_) => inside[i] = true,
+            None => {
+                inside[i] = true;
+                open = Some((marker, len, i + 1));
+            }
+        }
+    }
+    let unclosed = open.map(|(marker, _, line)| (marker, line));
+    (inside, unclosed)
 }
 
 /// Report table body rows whose cell count disagrees with the delimiter row.
@@ -68,9 +84,9 @@ fn scan_fences(lines: &[&str], out: &mut Vec<Diagnostic>) {
 /// This is a light heuristic: a delimiter row (only `-`/`:`/space cells) that
 /// follows a `|`-delimited header starts a table region; each following
 /// `|`-delimited row must have the same number of cells.
-fn scan_tables(lines: &[&str], out: &mut Vec<Diagnostic>) {
+fn scan_tables(lines: &[&str], fenced: &[bool], out: &mut Vec<Diagnostic>) {
     for (i, line) in lines.iter().enumerate() {
-        if !is_delimiter_row(line) {
+        if fenced[i] || !is_delimiter_row(line) {
             continue;
         }
         if i == 0 || !looks_like_table_row(lines[i - 1]) || is_delimiter_row(lines[i - 1]) {
@@ -78,7 +94,7 @@ fn scan_tables(lines: &[&str], out: &mut Vec<Diagnostic>) {
         }
         let columns = cell_count(line);
         let mut j = i + 1;
-        while j < lines.len() && looks_like_table_row(lines[j]) {
+        while j < lines.len() && !fenced[j] && looks_like_table_row(lines[j]) {
             if !is_delimiter_row(lines[j]) {
                 let cells = cell_count(lines[j]);
                 if cells != columns {
@@ -102,15 +118,29 @@ fn looks_like_table_row(line: &str) -> bool {
     trimmed.starts_with('|') && trimmed.matches('|').count() >= 2
 }
 
-/// A delimiter row's cells are only dashes, colons, or empty.
+/// A delimiter row's every cell is dashes, with optional colons. An empty
+/// cell is not one: a row of `|` and spaces is a blank line in a drawing, and
+/// treating it as a delimiter row started a table region wherever one
+/// appeared and reported every row after it as malformed.
 fn is_delimiter_row(line: &str) -> bool {
     if !looks_like_table_row(line) {
         return false;
     }
-    line.trim_start()
-        .split('|')
-        .map(str::trim)
-        .all(|cell| cell.is_empty() || is_delimiter_cell(cell))
+    let cells = cells(line);
+    !cells.is_empty() && cells.iter().all(|cell| is_delimiter_cell(cell))
+}
+
+/// A row's cells, without the empties that sit outside its outer pipes.
+/// Both `| a | b |` and `| a | b` hold two.
+fn cells(line: &str) -> Vec<&str> {
+    let mut parts: Vec<&str> = line.trim().split('|').map(str::trim).collect();
+    if parts.first().is_some_and(|cell| cell.is_empty()) {
+        parts.remove(0);
+    }
+    if parts.last().is_some_and(|cell| cell.is_empty()) {
+        parts.pop();
+    }
+    parts
 }
 
 fn is_delimiter_cell(cell: &str) -> bool {
@@ -120,7 +150,7 @@ fn is_delimiter_cell(cell: &str) -> bool {
 
 /// The number of cells in a `|`-delimited row.
 fn cell_count(line: &str) -> usize {
-    line.trim_start().matches('|').count() - 1
+    cells(line).len()
 }
 
 /// Report internal links whose target resolves to a file that does not exist.
@@ -195,6 +225,35 @@ mod tests {
     fn pipes_outside_tables_are_ignored() {
         let text = "a | b is prose\n\n| a | b |\n|---|---|\n| x | y |\n";
         assert!(scan(text).is_empty());
+    }
+
+    #[test]
+    fn a_table_inside_a_code_fence_is_an_example_and_not_a_table() {
+        // A document about markdown is full of tables that are pictures of
+        // tables. emi's own README drew its screen in a code block and was
+        // told it had twenty-five problems.
+        let text = "```text\n| a | b | c | d |\n| --- | --- |\n| 1 | 2 | 3 | 4 |\n```\n";
+        assert!(messages(text).is_empty(), "{:?}", messages(text));
+    }
+
+    #[test]
+    fn a_row_of_pipes_and_spaces_does_not_start_a_table() {
+        // The blank line of a drawn frame. Read as a delimiter row it made
+        // every row after it a malformed table row, several times over.
+        let text = "| head | row |\n|      |     |\n| a | b | c |\n";
+        assert!(messages(text).is_empty(), "{:?}", messages(text));
+    }
+
+    #[test]
+    fn a_table_without_trailing_pipes_counts_its_cells_correctly() {
+        // `| a | b` is two cells, and counting the pipes minus one said one.
+        let text = "| a | b\n| --- | ---\n| 1 | 2\n";
+        assert!(messages(text).is_empty(), "{:?}", messages(text));
+        let bad = "| a | b\n| --- | ---\n| 1 | 2 | 3\n";
+        assert_eq!(
+            messages(bad),
+            vec![(3, "table row has 3 cells, delimiter row has 2".to_string())]
+        );
     }
 
     #[test]

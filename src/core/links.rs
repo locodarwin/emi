@@ -77,8 +77,13 @@ pub fn resolve(current_file: &Path, root: &Path, target: &str) -> Resolution {
         return Resolution::Anchor;
     }
 
+    // `Path::new("notes.md").parent()` is `Some("")` rather than `None`, so
+    // the fallback to the tree root needs asking for: without it a file
+    // opened by a bare name resolves its links against whatever directory
+    // emi happens to have been started in.
     let current_dir = current_file
         .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
         .map(Path::to_path_buf)
         .unwrap_or_else(|| root.to_path_buf());
 

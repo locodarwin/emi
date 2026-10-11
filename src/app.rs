@@ -1260,10 +1260,15 @@ impl App {
     // -- file browser -------------------------------------------------------
 
     pub fn open_browser(&mut self) {
+        // `Path::new("README.md").parent()` is `Some("")`, not `None`, so a
+        // file opened by a bare name gave the browser an empty directory to
+        // list and it painted nothing at all. The tree root is what a file
+        // with no directory of its own belongs to.
         let dir = self
             .active_buffer()
             .path
             .parent()
+            .filter(|parent| !parent.as_os_str().is_empty())
             .map(Path::to_path_buf)
             .unwrap_or_else(|| self.root.clone());
         self.browser = Some(FileBrowserState {
@@ -4708,6 +4713,29 @@ mod tests {
         let path = temp_markdown(tag, body);
         let app = App::open(&path).expect("open app");
         (app, path)
+    }
+
+    #[test]
+    fn the_browser_lists_a_directory_for_a_file_opened_by_a_bare_name() {
+        // `Path::new("README.md").parent()` is `Some("")`, so the browser
+        // was handed an empty directory and painted an empty screen. cargo
+        // runs a test with the package root as its working directory, which
+        // makes this exactly the `emi README.md` case.
+        let mut app = App::open(Path::new("README.md")).expect("open app");
+        app.open_browser();
+        let browser = app.browser.as_ref().expect("the browser is open");
+        assert!(
+            !browser.dir.as_os_str().is_empty(),
+            "an empty directory lists nothing"
+        );
+        assert!(
+            browser
+                .entries
+                .iter()
+                .any(|entry| entry.name == "README.md"),
+            "the file emi has open should be in its own directory: {:?}",
+            browser.entries.iter().map(|e| &e.name).collect::<Vec<_>>()
+        );
     }
 
     #[test]

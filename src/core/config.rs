@@ -539,7 +539,39 @@ pub fn load_from(path: &Path) -> Result<Config, ConfigError> {
             });
         }
     };
-    parse(&text, path)
+    let mut config = parse(&text, path)?;
+    // A config file is exactly where someone writes a tilde, and nothing
+    // else expands one: a shell does it before a program ever sees the
+    // word, and there is no shell here.
+    config.root = config.root.map(|root| {
+        expand_home(
+            &root,
+            std::env::var_os("HOME").map(PathBuf::from).as_deref(),
+        )
+    });
+    Ok(config)
+}
+
+/// A leading `~` replaced with the home directory.
+///
+/// Only a leading one, and only when it is the whole first component: `~` and
+/// `~/notes` expand, `~other/notes` is another user's home directory and not
+/// something emi can resolve, and a `~` anywhere else in a path is an
+/// ordinary character. With no home directory to use, the path is left as it
+/// was written, which at least makes the mistake visible.
+pub fn expand_home(path: &Path, home: Option<&Path>) -> PathBuf {
+    let Some(home) = home else {
+        return path.to_path_buf();
+    };
+    let text = path.to_string_lossy();
+    match text.strip_prefix('~') {
+        Some("") => home.to_path_buf(),
+        Some(rest) => match rest.strip_prefix('/') {
+            Some(tail) => home.join(tail),
+            None => path.to_path_buf(),
+        },
+        None => path.to_path_buf(),
+    }
 }
 
 /// Parse config text, reporting failures against `path` so the message names
@@ -563,10 +595,31 @@ pub fn parse(text: &str, path: &Path) -> Result<Config, ConfigError> {
 #[cfg(test)]
 mod tests {
     use super::{
-        Bindings, Config, ConfigError, Keymap, ThemeName, config_path_from, load_from, parse,
-        resolve_keymap, unknown_command,
+        Bindings, Config, ConfigError, Keymap, ThemeName, config_path_from, expand_home, load_from,
+        parse, resolve_keymap, unknown_command,
     };
     use std::path::{Path, PathBuf};
+
+    #[test]
+    fn a_leading_tilde_in_a_path_is_the_home_directory() {
+        let home = PathBuf::from("/home/someone");
+        let expand = |text: &str| expand_home(Path::new(text), Some(home.as_path()));
+        assert_eq!(expand("~/notes"), PathBuf::from("/home/someone/notes"));
+        assert_eq!(expand("~"), home);
+        // Another user's home is not emi's to resolve, and a tilde that is
+        // not the first component is an ordinary character in a file name.
+        assert_eq!(expand("~other/notes"), PathBuf::from("~other/notes"));
+        assert_eq!(expand("/srv/~/notes"), PathBuf::from("/srv/~/notes"));
+        assert_eq!(expand("notes/~x"), PathBuf::from("notes/~x"));
+        // An absolute path is already what it says.
+        assert_eq!(expand("/var/notes"), PathBuf::from("/var/notes"));
+        // With no home directory the path is left as written, so the mistake
+        // is visible rather than turned into something else.
+        assert_eq!(
+            expand_home(Path::new("~/notes"), None),
+            PathBuf::from("~/notes")
+        );
+    }
 
     fn parse_ok(text: &str) -> Config {
         parse(text, Path::new("config.toml")).expect("should parse")
