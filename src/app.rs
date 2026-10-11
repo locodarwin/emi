@@ -516,6 +516,22 @@ impl View {
     pub fn layout_width(&self) -> usize {
         self.layout_width
     }
+
+    /// The layout this view paints: the rendered document while reading, the
+    /// raw source while editing.
+    ///
+    /// A method rather than a condition inside the draw closure because the
+    /// closure is not reachable from a test, and the condition there was
+    /// wrong for a whole milestone: `mode != Mode::Normal` is true in
+    /// `Reading` too, so the reader painted source and the editor painted the
+    /// render. `pane_layout_is_the_render_while_reading` covers it now.
+    pub fn pane_layout(&self) -> &Layout {
+        if self.mode.is_edit() {
+            &self.source_layout
+        } else {
+            &self.layout
+        }
+    }
 }
 
 /// The screen a session's window fractions are scaled against, and the width
@@ -2916,12 +2932,8 @@ fn run_loop(
                 let content_area = Rect::new(area.x, area.y, area.width, content_h);
                 // In the editor the pane shows the raw source instead of the
                 // rendered document; both are ordinary layouts.
-                let editing = view.mode != Mode::Normal;
-                let layout = if editing {
-                    &view.source_layout
-                } else {
-                    &view.layout
-                };
+                let editing = view.mode.is_edit();
+                let layout = view.pane_layout();
                 paint(
                     layout,
                     theme,
@@ -5488,6 +5500,58 @@ mod tests {
         let present = temp_markdown("sess-fallback", "# Fallback\n");
         let mut app = App::open(&present).expect("open");
         assert_eq!(app.restore_session(session).len(), 1);
+    }
+
+    /// The text of a layout's rows, for telling the render from the source.
+    fn layout_text(layout: &crate::core::layout::Layout) -> Vec<String> {
+        layout
+            .rows
+            .iter()
+            .map(|row| {
+                row.spans
+                    .iter()
+                    .map(|span| span.text.as_str())
+                    .collect::<String>()
+            })
+            .collect()
+    }
+
+    #[test]
+    fn pane_layout_is_the_render_while_reading_and_the_source_while_editing() {
+        // The whole reader shipped for five milestones painting raw source,
+        // because the draw loop asked `mode != Mode::Normal` instead of
+        // `mode.is_edit()`. The golden screens could not catch it: they call
+        // `paint` with a layout they chose themselves, so they only ever
+        // proved the renderer right, never that the app shows it.
+        let path = temp_markdown("pane-layout", "# Title\n\nSome **bold** prose.\n");
+        let mut app = App::open(&path).expect("open");
+
+        let reading = layout_text(app.active_view().pane_layout());
+        assert!(
+            reading.contains(&"Title".to_string()),
+            "reading shows the render: {reading:?}"
+        );
+        assert!(
+            !reading.iter().any(|row| row.contains('#')),
+            "reading must not show markup: {reading:?}"
+        );
+
+        for mode in [Mode::Normal, Mode::Insert, Mode::Visual] {
+            app.set_mode(mode);
+            let editing = layout_text(app.active_view().pane_layout());
+            assert!(
+                editing.contains(&"# Title".to_string()),
+                "{mode:?} shows the source verbatim: {editing:?}"
+            );
+            assert!(
+                editing.contains(&"Some **bold** prose.".to_string()),
+                "{mode:?} keeps the markup: {editing:?}"
+            );
+        }
+
+        // And back again, so leaving the editor restores the rendered view.
+        app.set_mode(Mode::Reading);
+        assert!(layout_text(app.active_view().pane_layout()).contains(&"Title".to_string()));
     }
 
     #[test]
