@@ -232,9 +232,10 @@ shows up as a diff too. Regenerate them with `EMI_UPDATE_GOLDEN=1 cargo test
 
 ## About
 
-Named after a human, and a sibling to [olly] and molly. The rendering takes
+Named after a human, and a sibling to [olly] and [molly]. The rendering takes
 its lead from [Ekphos](https://github.com/hanebox/ekphos).
 
 MIT licensed. See [LICENSE](LICENSE).
 
 [olly]: https://github.com/locodarwin/olly
+[molly]: https://github.com/locodarwin/molly
