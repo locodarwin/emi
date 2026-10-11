@@ -213,8 +213,14 @@ fn fill(words: &[(Role, String)], available: usize) -> Vec<Vec<(Role, String)>> 
             lines.push(std::mem::take(&mut line));
             line_w = 0;
         }
+        // `join` is recomputed rather than reused: the line may have been
+        // flushed above, in which case this word is now the first on it and
+        // costs no separator. Asking `!line.is_empty()` after the push was
+        // the old reading, and it is always true, so every line's width came
+        // out one column over and every pane wrapped one column narrow.
+        let join = usize::from(!line.is_empty());
         line.push((*role, word.clone()));
-        line_w += usize::from(!line.is_empty()) + word_w;
+        line_w += join + word_w;
     }
     if !line.is_empty() {
         lines.push(line);
@@ -379,6 +385,15 @@ mod tests {
     }
 
     // -- container markers across a wrap -------------------------------------
+
+    #[test]
+    fn a_line_that_exactly_fills_the_pane_is_not_broken_early() {
+        // "aaa bbb" is seven columns at a width of seven. Charging the first
+        // word for a separator it does not have put "bbb" on its own row and
+        // cost every pane a column.
+        let spans = vec![Span::new(Role::Plain, "aaa bbb ccc")];
+        assert_eq!(text(&wrap_row(&spans, 7)), vec!["aaa bbb", "ccc"]);
+    }
 
     #[test]
     fn a_wrapped_blockquote_keeps_its_marker_on_every_row() {

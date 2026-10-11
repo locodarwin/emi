@@ -356,11 +356,10 @@ And two in task 4's committed keybinding code, found the same way:
 - **Two things the wrap fix walked past, both pre-existing.** Neither is urgent
   and both change rendering everywhere, so they are recorded rather than
   bundled into a fix that was meant to be reviewable:
-  - `fill` overstates a line's width by one column. It adds a separator to
-    `line_w` for the *first* word on a line as well as the later ones, so
-    every pane wraps as if it were one column narrower than it is. Harmless in
-    that it never overflows, and a one-expression fix, but it moves the wrap
-    point in every soft-wrapped snapshot.
+  - ~~`fill` overstates a line's width by one column.~~ **Fixed 2026-10-10.**
+    It read `!line.is_empty()` after pushing the word, where that is always
+    true, so the first word on a line was charged for a separator it does not
+    have. Every pane now wraps at its real width; five snapshots moved.
   - **Unwrapped prose cannot be panned.** `h`/`l` move `x_scroll`, but `paint`
     honours it only for `fixed` rows, so turning wrap off (`z`) on a long
     paragraph leaves the tail of every line unreachable. Pan was specified for
