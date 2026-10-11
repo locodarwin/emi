@@ -174,26 +174,106 @@ fn split_prefix(spans: &[Span]) -> (Vec<Span>, Vec<Span>) {
     (spans[..split_at].to_vec(), spans[split_at..].to_vec())
 }
 
-/// Split the content into (role, word) pairs, one per whitespace-delimited
-/// word. Each word lives inside a single span, so it carries one role.
-fn tokenize(spans: &[Span]) -> Vec<(Role, String)> {
-    let mut words = Vec::new();
-    for span in spans {
-        for word in span.text.split_whitespace() {
-            words.push((span.role, word.to_string()));
+/// One wrappable unit: a maximal run of non-whitespace, plus the role of the
+/// whitespace that separated it from the word before it.
+///
+/// A word is not a span and a span is not a word. `` `cargo test` `` is one
+/// span holding two words; `` `code`, `` is two spans holding one. Treating
+/// each span's words as separate units put a space wherever two spans met,
+/// so wrapped prose read `inline code , a link , and more.` - punctuation
+/// detached from the word it belongs to. Whitespace is the only place a line
+/// may break, so the run is the unit, and the pieces inside it keep their
+/// own roles.
+#[derive(Clone)]
+struct Word {
+    gap: Role,
+    pieces: Vec<(Role, String)>,
+}
+
+impl Word {
+    fn width(&self) -> usize {
+        self.pieces
+            .iter()
+            .map(|(_, text)| UnicodeWidthStr::width(text.as_str()))
+            .sum()
+    }
+
+    fn push(&mut self, role: Role, text: &str) {
+        if let Some((last_role, last_text)) = self.pieces.last_mut()
+            && *last_role == role
+        {
+            last_text.push_str(text);
+            return;
         }
+        self.pieces.push((role, text.to_string()));
+    }
+}
+
+/// Split the content into words, carrying the role of each separator.
+fn tokenize(spans: &[Span]) -> Vec<Word> {
+    let mut words: Vec<Word> = Vec::new();
+    let mut current = Word {
+        gap: Role::Plain,
+        pieces: Vec::new(),
+    };
+    // A gap belongs to the word that follows it. The first word on a line
+    // drops its own, which is what makes a wrap a wrap.
+    let mut pending: Option<Role> = None;
+    for span in spans {
+        for run in runs(&span.text) {
+            if run.starts_with(char::is_whitespace) {
+                if !current.pieces.is_empty() {
+                    words.push(std::mem::replace(
+                        &mut current,
+                        Word {
+                            gap: Role::Plain,
+                            pieces: Vec::new(),
+                        },
+                    ));
+                }
+                pending = Some(span.role);
+                continue;
+            }
+            if current.pieces.is_empty()
+                && let Some(role) = pending.take()
+            {
+                current.gap = role;
+            }
+            current.push(span.role, run);
+        }
+    }
+    if !current.pieces.is_empty() {
+        words.push(current);
     }
     words
 }
 
+/// A span's text as alternating runs of whitespace and non-whitespace, in
+/// order. `split_whitespace` would do for the words alone, but it also throws
+/// away where the separators were, which is the thing the caller needs.
+fn runs(text: &str) -> Vec<&str> {
+    let mut out = Vec::new();
+    let mut rest = text;
+    while !rest.is_empty() {
+        let space = rest.starts_with(char::is_whitespace);
+        let end = rest
+            .char_indices()
+            .find(|(_, ch)| ch.is_whitespace() != space)
+            .map_or(rest.len(), |(i, _)| i);
+        out.push(&rest[..end]);
+        rest = &rest[end..];
+    }
+    out
+}
+
 /// Greedy word fill at `available` columns (after the indent). Words wider
 /// than the line are hard-split.
-fn fill(words: &[(Role, String)], available: usize) -> Vec<Vec<(Role, String)>> {
-    let mut lines: Vec<Vec<(Role, String)>> = Vec::new();
-    let mut line: Vec<(Role, String)> = Vec::new();
+fn fill(words: &[Word], available: usize) -> Vec<Vec<Word>> {
+    let mut lines: Vec<Vec<Word>> = Vec::new();
+    let mut line: Vec<Word> = Vec::new();
     let mut line_w = 0usize;
-    for (role, word) in words {
-        let word_w = UnicodeWidthStr::width(word.as_str());
+    for word in words {
+        let word_w = word.width();
         if word_w == 0 {
             continue;
         }
@@ -201,9 +281,8 @@ fn fill(words: &[(Role, String)], available: usize) -> Vec<Vec<(Role, String)>> 
             if !line.is_empty() {
                 lines.push(std::mem::take(&mut line));
             }
-            for piece in split_word(word, available) {
-                line.push((*role, piece));
-                lines.push(std::mem::take(&mut line));
+            for fragment in split_word(word, available) {
+                lines.push(vec![fragment]);
             }
             line_w = 0;
             continue;
@@ -219,7 +298,7 @@ fn fill(words: &[(Role, String)], available: usize) -> Vec<Vec<(Role, String)>> 
         // the old reading, and it is always true, so every line's width came
         // out one column over and every pane wrapped one column narrow.
         let join = usize::from(!line.is_empty());
-        line.push((*role, word.clone()));
+        line.push(word.clone());
         line_w += join + word_w;
     }
     if !line.is_empty() {
@@ -228,39 +307,59 @@ fn fill(words: &[(Role, String)], available: usize) -> Vec<Vec<(Role, String)>> 
     lines
 }
 
-/// Split one over-long word into pieces that each fit `width`, by character
-/// width.
-fn split_word(word: &str, width: usize) -> Vec<String> {
-    let mut pieces = Vec::new();
-    let mut cur = String::new();
+/// Split one over-long word into fragments that each fit `width`, by
+/// character width. A word can straddle roles, so the cut falls at the same
+/// column in the pieces as in the text.
+///
+/// Every fragment keeps the original word's gap. Only the first of them can
+/// land anywhere but the start of a line, and a line's first word never
+/// reproduces its gap, so the rest never show it.
+fn split_word(word: &Word, width: usize) -> Vec<Word> {
+    let mut out: Vec<Word> = Vec::new();
+    let mut current = Word {
+        gap: word.gap,
+        pieces: Vec::new(),
+    };
     let mut cur_w = 0usize;
-    for ch in word.chars() {
-        let ch_w = UnicodeWidthChar::width(ch).unwrap_or(0);
-        if cur_w + ch_w > width && !cur.is_empty() {
-            pieces.push(std::mem::take(&mut cur));
-            cur_w = 0;
+    for (role, text) in &word.pieces {
+        for ch in text.chars() {
+            let ch_w = UnicodeWidthChar::width(ch).unwrap_or(0);
+            if cur_w + ch_w > width && !current.pieces.is_empty() {
+                out.push(std::mem::replace(
+                    &mut current,
+                    Word {
+                        gap: word.gap,
+                        pieces: Vec::new(),
+                    },
+                ));
+                cur_w = 0;
+            }
+            current.push(*role, ch.encode_utf8(&mut [0u8; 4]));
+            cur_w += ch_w;
         }
-        cur.push(ch);
-        cur_w += ch_w;
     }
-    if !cur.is_empty() {
-        pieces.push(cur);
+    if !current.pieces.is_empty() {
+        out.push(current);
     }
-    pieces
+    out
 }
 
-/// Rebuild spans for one wrapped line: indent, then words joined by a single
-/// space each.
-fn render_line(prefix: &[Span], words: &[(Role, String)]) -> Vec<Span> {
+/// Rebuild spans for one wrapped line: the repeated prefix, then the words
+/// joined by one space each. The space carries the role of the whitespace it
+/// stands for, so a multi-word run of inline code or math stays styled across
+/// the gap instead of breaking into separately coloured words.
+fn render_line(prefix: &[Span], words: &[Word]) -> Vec<Span> {
     let mut spans: Vec<Span> = Vec::new();
     for span in prefix {
         spans.push(span.clone());
     }
-    for (i, (role, word)) in words.iter().enumerate() {
+    for (i, word) in words.iter().enumerate() {
         if i > 0 {
-            push_span(&mut spans, Role::Plain, " ");
+            push_span(&mut spans, word.gap, " ");
         }
-        push_span(&mut spans, *role, word);
+        for (role, text) in &word.pieces {
+            push_span(&mut spans, *role, text);
+        }
     }
     spans
 }
@@ -385,6 +484,79 @@ mod tests {
     }
 
     // -- container markers across a wrap -------------------------------------
+
+    #[test]
+    fn punctuation_stays_against_the_word_it_follows() {
+        // The row is `inline code, a link, and more.` as three spans. The
+        // comma after a span used to be a word of its own, so wrapping
+        // inserted a separator that the document never had.
+        let spans = vec![
+            Span::new(Role::InlineCode, "inline code"),
+            Span::new(Role::Plain, ", a "),
+            Span::new(Role::Link, "link"),
+            Span::new(Role::Plain, ", and more."),
+        ];
+        assert_eq!(
+            text(&wrap_row(&spans, 24)),
+            vec!["inline code, a link, and", "more."]
+        );
+    }
+
+    #[test]
+    fn a_separator_inside_a_span_keeps_that_span_s_role() {
+        // The space in `inline code` belongs to the code, not to the prose
+        // around it, so a styled run stays one run across the gap.
+        let spans = vec![
+            Span::new(Role::InlineCode, "inline code"),
+            Span::new(Role::Plain, " and more words to force a wrap"),
+        ];
+        let wrapped = wrap_row(&spans, 20);
+        assert_eq!(wrapped[0][0].role, Role::InlineCode);
+        assert_eq!(wrapped[0][0].text, "inline code");
+    }
+
+    #[test]
+    fn a_word_that_straddles_two_roles_is_one_word() {
+        // `**bold**tail` has no break opportunity in it. Treating each
+        // span's words separately split it in two and joined them with a
+        // space that is not in the source.
+        let spans = vec![
+            Span::new(Role::Strong, "bold"),
+            Span::new(Role::Plain, "tail and then enough words to wrap"),
+        ];
+        let wrapped = wrap_row(&spans, 14);
+        assert_eq!(text(&wrapped)[0], "boldtail and");
+        assert_eq!(wrapped[0][0].role, Role::Strong);
+        assert_eq!(wrapped[0][1].role, Role::Plain);
+    }
+
+    #[test]
+    fn an_over_long_word_splits_at_the_column_across_its_roles() {
+        let spans = vec![
+            Span::new(Role::Strong, "aaaa"),
+            Span::new(Role::Plain, "bbbb"),
+        ];
+        let wrapped = wrap_row(&spans, 3);
+        assert_eq!(text(&wrapped), vec!["aaa", "abb", "bb"]);
+        // The cut falls at the column, so the fragment holding the boundary
+        // carries both roles.
+        assert_eq!(wrapped[1][0].role, Role::Strong);
+        assert_eq!(wrapped[1][1].role, Role::Plain);
+    }
+
+    #[test]
+    fn a_wrapped_paragraph_invents_no_separator() {
+        // End to end, against what the renderer actually produces.
+        let doc = render("A line with `inline code`, a [link](x), and more.\n");
+        let layout = Layout::build(&doc, 24, true, false);
+        let joined: String = layout
+            .rows
+            .iter()
+            .map(Layout::row_text)
+            .collect::<Vec<_>>()
+            .join(" ");
+        assert_eq!(joined, "A line with inline code, a link, and more.");
+    }
 
     #[test]
     fn a_line_that_exactly_fills_the_pane_is_not_broken_early() {

@@ -1,8 +1,8 @@
 SIZE=24x10
 SCREEN:
 Plain paragraph with    
-strong , emphasis , and 
-both .                  
+strong, emphasis, and   
+both.                   
                         
 A second paragraph with 
 underscore emphasis and 
@@ -12,7 +12,7 @@ double strong.
                         
 ATTRS:
 ........................
-ssssss...eeeeeeee.......
+ssssss..eeeeeeee........
 ssss....................
 ........................
 ........................

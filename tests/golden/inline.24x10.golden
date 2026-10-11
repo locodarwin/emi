@@ -1,23 +1,23 @@
 SIZE=24x10
 SCREEN:
-A line with inline code 
-, a link , and more.    
+A line with inline code,
+a link, and more.       
                         
 strikethrough text now  
 renders struck through. 
                         
 An image: [image: cute  
-cat] .                  
+cat].                   
                         
 ────────────────────────
 ATTRS:
-............cccccc.cccc.
-....llll................
+............ccccccccccc.
+..llll..................
 ........................
 xxxxxxxxxxxxx...........
 ........................
 ........................
-..........iiiiiii.iiii..
+..........iiiiiiiiiiii..
 iiii....................
 ........................
 ------------------------
