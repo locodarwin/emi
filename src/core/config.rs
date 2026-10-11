@@ -146,6 +146,9 @@ pub struct Config {
     /// Keybinding overrides. Milestone 5 task 4.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub keys: Option<Bindings>,
+    /// Export settings. Milestone 6 task 7.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub export: Option<Export>,
 }
 
 impl Default for Config {
@@ -158,8 +161,26 @@ impl Default for Config {
             tab_width: 4,
             root: None,
             keys: None,
+            export: None,
         }
     }
+}
+
+/// What the export commands do, for the parts that are a matter of taste or
+/// of what the machine has installed.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Export {
+    /// A command template that replaces emi's converter probe entirely:
+    /// the first word is the program and the rest are its arguments, with
+    /// `{html}` and `{pdf}` standing in for the two paths. Split on
+    /// whitespace and nothing else, so a path with a space in it belongs in
+    /// a placeholder rather than in the template.
+    ///
+    /// Set when the probe picks a tool you did not want, or when the one you
+    /// want needs arguments - a base URL, a page size, a sandbox flag.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pdf_command: Option<String>,
 }
 
 /// Resolve the keymap from every source that can set it, in precedence order:

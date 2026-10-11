@@ -18,7 +18,7 @@ use crate::core::stats::ReadingStats;
 
 pub mod theme;
 
-pub use theme::{Theme, detect_depth};
+pub use theme::{Theme, css as export_css, detect_depth};
 
 /// Paint the visible slice of `layout` into `buf` within `area`.
 ///

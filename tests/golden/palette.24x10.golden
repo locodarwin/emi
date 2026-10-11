@@ -8,8 +8,8 @@ type a command…
 :copy-plain       Copy t
 :copy-ansi        Copy t
 :copy-source      Copy t
-:next-view        Focus 
-:previous-view    Focus 
+:export-html      Write 
+:export-pdf       Write 
 ATTRS:
 PPPPPPPPPPPPPPP.........
 QQQQQQQQQQQQQQQQQQQQQQQQ

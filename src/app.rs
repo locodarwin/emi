@@ -24,6 +24,7 @@ use crate::core::config;
 use crate::core::config::{Config, Keymap, Session, SessionView, SessionWindow, ThemeName};
 use crate::core::diag::{self, Diagnostic};
 use crate::core::edit::{self, Cursor, History};
+use crate::core::export;
 use crate::core::files::{self, Entry};
 use crate::core::layout::Layout;
 use crate::core::links::{self, Resolution};
@@ -34,7 +35,7 @@ use crate::core::replace::{self, Occurrence};
 use crate::core::search::{self, SearchMatch};
 use crate::core::stats::{self, ReadingStats};
 use crate::ui::{
-    EditStatus, Theme, ansi_document, detect_depth, paint, paint_browser, paint_cursor,
+    self, EditStatus, Theme, ansi_document, detect_depth, paint, paint_browser, paint_cursor,
     paint_diagnostics, paint_list_overlay, paint_outline, paint_picker, paint_prompt,
     paint_selection, paint_stats, paint_status, paint_status_edit, paint_tabs,
 };
@@ -1855,6 +1856,116 @@ impl App {
         self.copy_text(&text, "rendered, ANSI");
     }
 
+    /// Write the active document as a standalone HTML file beside itself:
+    /// `notes.md` exports to `notes.html`.
+    ///
+    /// The target is overwritten without asking, which is the convention
+    /// every other markdown-to-HTML tool follows and the only one that makes
+    /// re-exporting after an edit bearable. The status line names the file
+    /// so what was written is never a guess.
+    pub fn export_html(&mut self) -> bool {
+        let path = self.export_target("html");
+        let html = self.document_html();
+        if let Err(err) = std::fs::write(&path, html) {
+            self.status_message = Some(format!("cannot write {}: {err}", path.display()));
+            return false;
+        }
+        self.status_message = Some(format!("wrote {}", file_name(&path)));
+        true
+    }
+
+    /// Write the active document as a PDF, by handing its HTML to whatever
+    /// converter the machine has.
+    ///
+    /// The HTML goes to a temp file, because it is scaffolding when this
+    /// works. When it does not, it is the work itself, and emi keeps it
+    /// beside the document and says so: an export that leaves nothing behind
+    /// because no converter was installed would have thrown away the part it
+    /// could do.
+    pub fn export_pdf(&mut self) -> bool {
+        let pdf_path = absolute(&self.export_target("pdf"));
+        let html = self.document_html();
+        let (temp_path, temp) = match temp_html(&pdf_path) {
+            Ok(made) => made,
+            Err(err) => {
+                self.status_message = Some(format!("cannot write a temporary file: {err}"));
+                return false;
+            }
+        };
+        if let Err(err) = std::io::Write::write_all(&mut { temp }, html.as_bytes()) {
+            self.status_message = Some(format!("cannot write {}: {err}", temp_path.display()));
+            let _ = std::fs::remove_file(&temp_path);
+            return false;
+        }
+
+        let configured = self
+            .config
+            .export
+            .as_ref()
+            .and_then(|export| export.pdf_command.as_deref());
+        let outcome = export::pdf(&temp_path, &pdf_path, configured);
+        let kept = match outcome {
+            export::Pdf::Made(_) => None,
+            // Keep what emi managed to make, under the name the HTML export
+            // would have used.
+            _ => {
+                let beside = self.export_target("html");
+                std::fs::copy(&temp_path, &beside).ok().map(|_| beside)
+            }
+        };
+        let _ = std::fs::remove_file(&temp_path);
+
+        let kept_note = match &kept {
+            Some(path) => format!("; kept {}", file_name(path)),
+            None => String::new(),
+        };
+        let made = matches!(outcome, export::Pdf::Made(_));
+        self.status_message = Some(match outcome {
+            export::Pdf::Made(program) => {
+                format!("wrote {} with {program}", file_name(&pdf_path))
+            }
+            export::Pdf::NoConverter => {
+                format!("no {} on PATH{kept_note}", export::looked_for())
+            }
+            export::Pdf::Failed { program, detail } => {
+                format!("{program} failed: {detail}{kept_note}")
+            }
+        });
+        made
+    }
+
+    /// The active document as a standalone HTML page.
+    fn document_html(&self) -> String {
+        let buffer = self.active_buffer();
+        let css = ui::export_css(self.config.theme);
+        export::html(
+            &buffer.text,
+            &self.document_title(),
+            &css,
+            Some(buffer.embeds()),
+        )
+    }
+
+    /// What to call the exported document: its first heading, or the file's
+    /// own name when it has none. A browser tab and a PDF's properties both
+    /// show this, and "notes" says more there than nothing does.
+    fn document_title(&self) -> String {
+        let buffer = self.active_buffer();
+        match buffer.doc.headings.first() {
+            Some(heading) => heading.text.clone(),
+            None => buffer
+                .path
+                .file_stem()
+                .map(|stem| stem.to_string_lossy().to_string())
+                .unwrap_or_else(|| "emi".to_string()),
+        }
+    }
+
+    /// The active file's path with its extension replaced.
+    fn export_target(&self, extension: &str) -> PathBuf {
+        self.active_buffer().path.with_extension(extension)
+    }
+
     /// Copy the buffer's raw source.
     pub fn copy_source(&mut self) {
         let text = self.active_buffer().text.clone();
@@ -2731,6 +2842,34 @@ impl App {
         let _ = stdout.flush();
         self.status_message = Some(format!("Copied: {text}"));
     }
+}
+
+/// An absolute path, for handing to another program: a converter runs
+/// wherever emi was started, and a browser reads its argument as a URL.
+fn absolute(path: &Path) -> PathBuf {
+    std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf())
+}
+
+/// A temp file for the HTML an export converts from, created fresh or not at
+/// all. `create_new` rather than `create`: a predictable name in a shared
+/// directory is a symlink waiting to be followed, and failing is the right
+/// answer to finding one already there.
+fn temp_html(pdf_path: &Path) -> std::io::Result<(PathBuf, std::fs::File)> {
+    let stem = pdf_path
+        .file_stem()
+        .map(|stem| stem.to_string_lossy().to_string())
+        .unwrap_or_else(|| "document".to_string());
+    let dir = std::env::temp_dir();
+    let pid = std::process::id();
+    let mut last = None;
+    for attempt in 0..16 {
+        let path = dir.join(format!("emi-export-{stem}-{pid}-{attempt}.html"));
+        match std::fs::File::create_new(&path) {
+            Ok(file) => return Ok((path, file)),
+            Err(err) => last = Some(err),
+        }
+    }
+    Err(last.unwrap_or_else(|| std::io::Error::other("no temporary file available")))
 }
 
 fn file_name(path: &Path) -> String {
@@ -4447,6 +4586,69 @@ mod tests {
         let path = temp_markdown(tag, body);
         let app = App::open(&path).expect("open app");
         (app, path)
+    }
+
+    #[test]
+    fn exporting_html_writes_beside_the_document() {
+        let (mut app, path) = open_one("export", "# A Title\n\nA paragraph.\n");
+        assert_eq!(
+            Command::ExportHtml.run(&mut app),
+            crate::command::Outcome::Done
+        );
+        let html_path = path.with_extension("html");
+        let html = std::fs::read_to_string(&html_path).expect("exported file");
+        assert!(html.starts_with("<!DOCTYPE html>"));
+        assert!(html.contains("<h1>A Title</h1>"), "got {html}");
+        // The heading names the page, because a browser tab and a PDF's
+        // properties both show it.
+        assert!(html.contains("<title>A Title</title>"), "got {html}");
+        // The status line says what was written, by name.
+        let said = app.status_message.clone().unwrap_or_default();
+        assert!(said.starts_with("wrote "), "got {said}");
+        assert!(said.ends_with(".html"), "got {said}");
+        let _ = std::fs::remove_file(&html_path);
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn a_document_with_no_heading_is_named_after_its_file() {
+        let (app, path) = open_one("untitled", "Just a paragraph.\n");
+        let stem = path.file_stem().unwrap().to_string_lossy().to_string();
+        assert_eq!(app.document_title(), stem);
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn exporting_a_pdf_with_no_converter_keeps_the_html_it_made() {
+        // The HTML is scaffolding when the conversion works and the whole of
+        // the work when it does not. `pdf_command` points at a program that
+        // cannot exist, which is the same dead end as an empty PATH.
+        let mut config = Config::default();
+        config.export = Some(config::Export {
+            pdf_command: Some("emi-no-such-converter {html} {pdf}".to_string()),
+        });
+        let path = temp_markdown("pdf", "# Paper\n\nBody.\n");
+        let mut app = App::open_with(&path, config).expect("open app");
+        assert!(!app.export_pdf(), "there was no converter to make one");
+        let said = app.status_message.clone().unwrap_or_default();
+        assert!(said.contains("not found on PATH"), "got {said}");
+        assert!(said.contains("kept "), "got {said}");
+        let kept = path.with_extension("html");
+        assert!(kept.exists(), "the HTML is still there");
+        // And nothing is left in the temp directory under emi's name.
+        let leftovers = std::fs::read_dir(std::env::temp_dir())
+            .expect("temp dir")
+            .filter_map(Result::ok)
+            .filter(|entry| {
+                entry
+                    .file_name()
+                    .to_string_lossy()
+                    .starts_with("emi-export-")
+            })
+            .count();
+        assert_eq!(leftovers, 0, "a temporary file was left behind");
+        let _ = std::fs::remove_file(&kept);
+        let _ = std::fs::remove_file(&path);
     }
 
     /// Feed a key sequence to the vim keymap.

@@ -8,10 +8,10 @@ type a command…
 :copy-plain       Copy the rendered view
 :copy-ansi        Copy the rendered view
 :copy-source      Copy the raw source   
+:export-html      Write this file as sta
+:export-pdf       Write this file as a P
 :next-view        Focus the next view   
 :previous-view    Focus the previous vie
-:split-below      Split the window below
-:split-right      Split the window to th
 ATTRS:
 PPPPPPPPPPPPPPP.........................
 QQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQ

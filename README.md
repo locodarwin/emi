@@ -53,6 +53,12 @@ Markdown is syntax highlighted by a lexer built from a table per language.
 More languages are a table each. A fence naming anything else keeps the
 plain look rather than being lexed by the nearest guess.
 
+`:export-html` writes the document as one standalone HTML file, styles
+included and nothing to fetch. `:export-pdf` hands that HTML to the first
+converter it finds on `PATH` - weasyprint, a headless chromium, wkhtmltopdf
+or pandoc - and keeps the HTML if there is none. `export.pdf_command` in the
+config file replaces the probe.
+
 Rendering and the overlays are locked by golden screens in `tests/golden`;
 `make test` (fmt check, clippy with `-D warnings`, tests) is green. The
 decided feature set and the full plan are in [`ROADMAP.md`](ROADMAP.md);

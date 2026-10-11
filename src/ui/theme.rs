@@ -21,6 +21,7 @@ use ratatui::style::{Color, Modifier, Style};
 
 use crate::core::color::{self, Depth};
 use crate::core::config::ThemeName;
+use crate::core::export;
 use crate::core::model::{CalloutKind, Role};
 
 /// One role's colour and attributes, before the terminal's depth is applied.
@@ -567,10 +568,178 @@ pub fn detect_depth() -> Depth {
     Depth::from_count(crossterm::style::available_color_count())
 }
 
+/// The stylesheet an exported HTML file carries, built from this theme.
+///
+/// Takes a name rather than a built [`Theme`] so it can resolve its own at
+/// full colour depth: the reader's theme may have been reduced to sixteen
+/// colours for the terminal it is painting, and a page in a browser has no
+/// such limit. The same reason the reader builds its theme once at startup
+/// is the reason this one does not reuse it.
+///
+/// Colour and attributes both come from the palette, so the three themes
+/// export as themselves - `minimal` exports black on white with bold and
+/// italic and no colour at all, which is what it is.
+pub fn css(name: ThemeName) -> String {
+    let theme = Theme::new(name, Depth::TrueColor);
+    let (page, code_bg) = page_colours(name);
+    let scheme = match name {
+        ThemeName::Default => "dark",
+        ThemeName::Light | ThemeName::Minimal => "light",
+    };
+    let mut out = String::new();
+
+    out.push_str(&format!(":root {{ color-scheme: {scheme}; }}\n"));
+    out.push_str(&format!(
+        "body {{ margin: 0; background: {page}; {}\
+         font-family: -apple-system, \"Segoe UI\", Roboto, \"Helvetica Neue\", Arial, sans-serif; \
+         font-size: 16px; line-height: 1.6; }}\n",
+        decl(&theme, Role::Plain)
+    ));
+    out.push_str("main { max-width: 46em; margin: 0 auto; padding: 2.5rem 1.5rem 4rem; }\n");
+    for level in 1..=6u8 {
+        out.push_str(&format!(
+            "h{level} {{ {}line-height: 1.25; }}\n",
+            decl(&theme, Role::Heading(level))
+        ));
+    }
+    out.push_str(&format!("a {{ {}}}\n", decl(&theme, Role::Link)));
+    out.push_str(&format!("em {{ {}}}\n", decl(&theme, Role::Emphasis)));
+    out.push_str(&format!("strong {{ {}}}\n", decl(&theme, Role::Strong)));
+    out.push_str(&format!("del {{ {}}}\n", decl(&theme, Role::Strikethrough)));
+    out.push_str(
+        "code, pre, kbd { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, \
+         \"Liberation Mono\", monospace; font-size: 0.9em; }\n",
+    );
+    out.push_str(&format!("code {{ {}}}\n", decl(&theme, Role::InlineCode)));
+    out.push_str(&format!(
+        "pre {{ {}background: {code_bg}; padding: 0.75rem 1rem; border-radius: 4px; \
+         overflow-x: auto; }}\n",
+        decl(&theme, Role::CodeBlock)
+    ));
+    out.push_str("pre code { color: inherit; background: none; font-size: 1em; }\n");
+    out.push_str(&format!(
+        "blockquote {{ {}margin: 1rem 0; padding: 0 1rem; border-left: 3px solid currentColor; }}\n",
+        decl(&theme, Role::BlockQuote)
+    ));
+    out.push_str(&format!(
+        "li::marker {{ {}}}\n",
+        decl(&theme, Role::ListBullet)
+    ));
+    out.push_str(&format!(
+        "ol li::marker {{ {}}}\n",
+        decl(&theme, Role::ListNumber)
+    ));
+    out.push_str("ul.contains-task-list { list-style: none; padding-left: 1rem; }\n");
+    out.push_str("table { border-collapse: collapse; margin: 1rem 0; }\n");
+    out.push_str(&format!(
+        "th, td {{ border: 1px solid {}; padding: 0.3rem 0.7rem; }}\n",
+        hex(&theme, Role::Table).unwrap_or_else(|| "currentColor".to_string())
+    ));
+    out.push_str(&format!("th {{ {}}}\n", decl(&theme, Role::TableHeader)));
+    out.push_str(&format!(
+        "hr {{ border: 0; border-top: 1px solid {}; margin: 2rem 0; }}\n",
+        hex(&theme, Role::ThematicBreak).unwrap_or_else(|| "currentColor".to_string())
+    ));
+    out.push_str(&format!(
+        "[data-math-style] {{ {}}}\n",
+        decl(&theme, Role::Math)
+    ));
+    out.push_str(&format!(
+        "section.footnotes {{ {}font-size: 0.9em; border-top: 1px solid currentColor; \
+         margin-top: 2.5rem; padding-top: 0.5rem; }}\n",
+        decl(&theme, Role::Footnote)
+    ));
+    out.push_str("img { max-width: 100%; }\n");
+
+    // Callouts: comrak writes `markdown-alert markdown-alert-<kind>` with a
+    // `markdown-alert-title` paragraph inside, which is the convention
+    // GitHub set and every other renderer of these follows.
+    out.push_str(
+        ".markdown-alert { margin: 1rem 0; padding: 0.3rem 1rem; \
+         border-left: 4px solid currentColor; }\n",
+    );
+    for (kind, class) in [
+        (CalloutKind::Note, "note"),
+        (CalloutKind::Tip, "tip"),
+        (CalloutKind::Important, "important"),
+        (CalloutKind::Warning, "warning"),
+        (CalloutKind::Caution, "caution"),
+    ] {
+        // The bar and nothing else. Setting the kind's colour outright
+        // would tint the callout's prose with it, which is not what the
+        // reader does: there the bar is a column of its own.
+        out.push_str(&format!(
+            ".markdown-alert-{class} {{ border-left-color: {}; }}\n",
+            hex(&theme, Role::Callout(kind)).unwrap_or_else(|| "currentColor".to_string())
+        ));
+        out.push_str(&format!(
+            ".markdown-alert-{class} .markdown-alert-title {{ {}margin: 0.4rem 0; }}\n",
+            decl(&theme, Role::CalloutTitle(kind))
+        ));
+    }
+
+    // The code token classes, from the one table the highlighter writes.
+    for (role, class) in export::TOKEN_CLASSES {
+        out.push_str(&format!(".{class} {{ {}}}\n", decl(&theme, *role)));
+    }
+
+    // A page meant for paper does not want a reading column inside a margin
+    // inside a page margin.
+    out.push_str("@media print { main { max-width: none; padding: 0; } }\n");
+    out
+}
+
+/// The two colours an exported page needs that a terminal palette has no
+/// reason to carry: the page itself, and the panel a code block sits on. A
+/// terminal supplies its own background; a file has to bring one.
+fn page_colours(name: ThemeName) -> (&'static str, &'static str) {
+    match name {
+        // Catppuccin's own base and mantle, for each of the two it comes from.
+        ThemeName::Default => ("#1e1e2e", "#181825"),
+        ThemeName::Light => ("#eff1f5", "#e6e9ef"),
+        // No colour anywhere else in this theme, and none here beyond the
+        // paper and a shade to tell a block from the prose around it.
+        ThemeName::Minimal => ("#ffffff", "#f2f2f2"),
+    }
+}
+
+/// One role as CSS declarations: the colour if the theme gives one, and
+/// whatever attributes it carries. Ends with a space, or is empty.
+fn decl(theme: &Theme, role: Role) -> String {
+    let style = theme.style(role);
+    let mut out = String::new();
+    if let Some(colour) = hex(theme, role) {
+        out.push_str(&format!("color: {colour}; "));
+    }
+    if style.add_modifier.contains(Modifier::BOLD) {
+        out.push_str("font-weight: 700; ");
+    }
+    if style.add_modifier.contains(Modifier::ITALIC) {
+        out.push_str("font-style: italic; ");
+    }
+    if style.add_modifier.contains(Modifier::UNDERLINED) {
+        out.push_str("text-decoration: underline; ");
+    }
+    if style.add_modifier.contains(Modifier::CROSSED_OUT) {
+        out.push_str("text-decoration: line-through; ");
+    }
+    out
+}
+
+/// A role's foreground as `#rrggbb`, or `None` where the theme gives none -
+/// `minimal` gives none at all, and the page then inherits.
+fn hex(theme: &Theme, role: Role) -> Option<String> {
+    match theme.style(role).fg {
+        Some(Color::Rgb(r, g, b)) => Some(format!("#{r:02x}{g:02x}{b:02x}")),
+        _ => None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{Depth, LATTE, MINIMAL, MOCHA, SLOTS, Theme, detect_depth, slot};
+    use super::{Depth, LATTE, MINIMAL, MOCHA, SLOTS, Theme, css, detect_depth, slot};
     use crate::core::config::ThemeName;
+    use crate::core::export;
     use crate::core::model::Role;
     use ratatui::style::{Color, Modifier};
 
@@ -755,6 +924,93 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn every_theme_exports_a_stylesheet_that_covers_the_page() {
+        for name in ThemeName::all() {
+            let sheet = css(name);
+            // A page has to bring its own background: there is no terminal
+            // behind it to supply one.
+            assert!(
+                sheet.contains("body { margin: 0; background: #"),
+                "{name:?}"
+            );
+            for selector in [
+                "h1 {",
+                "h6 {",
+                "a {",
+                "em {",
+                "strong {",
+                "del {",
+                "code {",
+                "pre {",
+                "blockquote {",
+                "th, td {",
+                "hr {",
+                "[data-math-style] {",
+                "section.footnotes {",
+                ".markdown-alert {",
+                ".markdown-alert-caution {",
+                "@media print",
+            ] {
+                assert!(sheet.contains(selector), "{name:?} is missing {selector}");
+            }
+            // Every class the highlighter can write has a rule, or a token
+            // would export as a span with no styling at all.
+            for (_, class) in export::TOKEN_CLASSES {
+                assert!(
+                    sheet.contains(&format!(".{class} {{")),
+                    "{name:?} missing .{class}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn the_exported_stylesheet_is_the_palette_it_came_from() {
+        let dark = css(ThemeName::Default);
+        assert!(dark.contains("color-scheme: dark"));
+        // Mocha's blue heading, as hex, the same value the terminal gets.
+        assert!(dark.contains("h1 { color: #89b4fa;"), "got {dark}");
+        let light = css(ThemeName::Light);
+        assert!(light.contains("color-scheme: light"));
+        assert!(light.contains("h1 { color: #1e66f5;"), "got {light}");
+    }
+
+    #[test]
+    fn the_minimal_theme_exports_without_colour() {
+        // It has none to export. What it does have is weight and style, and
+        // a page needs the two colours no palette carries.
+        let sheet = css(ThemeName::Minimal);
+        assert!(sheet.contains("background: #ffffff"));
+        assert!(
+            sheet.contains("h1 { color: #ffffff"),
+            "the one colour it names"
+        );
+        assert!(sheet.contains(".t-k { font-weight: 700; }"), "got {sheet}");
+        assert!(
+            sheet.contains(".t-c { font-style: italic; }"),
+            "got {sheet}"
+        );
+        // No token class invents a colour.
+        assert!(!sheet.contains(".t-s { color"), "got {sheet}");
+    }
+
+    #[test]
+    fn a_callout_colours_its_bar_and_not_its_prose() {
+        // The reader draws the bar in a column of its own, so the body text
+        // keeps the page's colour. Setting the kind's colour outright would
+        // tint every word in the callout.
+        let sheet = css(ThemeName::Default);
+        assert!(
+            sheet.contains(".markdown-alert-warning { border-left-color: #f9e2af; }"),
+            "got {sheet}"
+        );
+        assert!(
+            sheet.contains(".markdown-alert-warning .markdown-alert-title { color: #f9e2af;"),
+            "got {sheet}"
+        );
     }
 
     #[test]

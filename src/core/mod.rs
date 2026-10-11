@@ -3,6 +3,7 @@ pub mod color;
 pub mod config;
 pub mod diag;
 pub mod edit;
+pub mod export;
 pub mod files;
 pub mod keys;
 pub mod layout;

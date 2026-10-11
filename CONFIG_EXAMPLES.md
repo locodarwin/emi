@@ -37,6 +37,31 @@ are accepted on the command line as aliases for `modeless` and `default`, but
 the file is not: `keymap = "cua"` is rejected as an unknown variant. That is an
 inconsistency, recorded in ROADMAP's open items rather than papered over.
 
+## Export
+
+```toml
+[export]
+pdf_command = "weasyprint --base-url . {html} {pdf}"
+```
+
+`:export-html` writes `notes.html` beside `notes.md`, styles included, and
+overwrites it without asking. `:export-pdf` writes that HTML to a temp file
+and hands it to the first converter it finds on `PATH`, trying `weasyprint`,
+then a headless `chromium` (under any of its packaged names), then
+`wkhtmltopdf`, then `pandoc`. With none of them installed emi keeps the HTML
+it made, as `notes.html`, and says which four it looked for.
+
+`pdf_command` replaces that probe entirely. The first word is the program and
+the rest are its arguments; `{html}` and `{pdf}` stand in for the two paths
+and may sit inside a longer argument, as `--print-to-pdf={pdf}` does. The
+template is split on whitespace and nothing else, so a path with a space in
+it belongs in a placeholder rather than written out. A `pdf_command` that is
+not installed is an error rather than a reason to fall back: setting it was
+the act of choosing.
+
+The exported page carries the theme you are reading in, so a dark theme
+exports a dark page. `theme = "light"` is the one to export from for paper.
+
 ## Keybindings
 
 Two tables, by mode. `[keys.normal]` is consulted while reading the rendered

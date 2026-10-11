@@ -39,7 +39,7 @@ pub struct Embeds {
 /// A cap as well as the cycle guard, because a chain that never repeats a
 /// file can still be arbitrarily long, and a document that pulls in four
 /// levels of other documents has stopped being the document you opened.
-const MAX_EMBED_DEPTH: usize = 4;
+pub(crate) const MAX_EMBED_DEPTH: usize = 4;
 
 /// Parse and render a markdown document, with no embed resolution.
 pub fn render(text: &str) -> RenderedDoc {
@@ -83,7 +83,7 @@ pub fn render_in(text: &str, embeds: Option<Embeds>) -> RenderedDoc {
 /// extensions we render (tables, task lists, strikethrough, autolinks,
 /// alerts), a leading `---` YAML frontmatter block, and Obsidian-style
 /// `[[wikilinks]]` (`[[target|display]]`).
-fn options() -> Options<'static> {
+pub(crate) fn options() -> Options<'static> {
     let mut options = Options::default();
     options.extension.strikethrough = true;
     options.extension.table = true;
@@ -432,7 +432,16 @@ fn embed_key(path: &Path) -> PathBuf {
 /// the middle of a sentence is not a thing a document can mean. `![[a|b]]`
 /// keeps `a`; the alias sizes an image in Obsidian and says nothing here.
 fn embed_target(node: Node) -> Option<String> {
-    let text = node.collect_text();
+    embed_directive(&node.collect_text())
+}
+
+/// The target an `![[embed]]` directive names, given the whole of the text
+/// that is meant to be the directive and nothing else.
+///
+/// Shared with the exporter, which matches the same syntax against a source
+/// line rather than against a paragraph's text. One syntax, one matcher: a
+/// second spelling of this would be a second dialect.
+pub(crate) fn embed_directive(text: &str) -> Option<String> {
     let inner = text.trim().strip_prefix("![[")?.strip_suffix("]]")?;
     let target = inner.split('|').next().unwrap_or("").trim();
     if target.is_empty() {

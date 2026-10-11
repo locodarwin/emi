@@ -43,6 +43,8 @@ pub enum Command {
     CopyPlain,
     CopyAnsi,
     CopySource,
+    ExportHtml,
+    ExportPdf,
     // -- windows and views --
     NextView,
     PreviousView,
@@ -151,6 +153,18 @@ pub const TABLE: &[Spec] = &[
         command: Command::CopySource,
         name: "copy-source",
         description: "Copy the raw source",
+        keys: "",
+    },
+    Spec {
+        command: Command::ExportHtml,
+        name: "export-html",
+        description: "Write this file as standalone HTML",
+        keys: "",
+    },
+    Spec {
+        command: Command::ExportPdf,
+        name: "export-pdf",
+        description: "Write this file as a PDF, through a converter",
         keys: "",
     },
     Spec {
@@ -479,6 +493,8 @@ impl Command {
             "copy plain" => Some(Command::CopyPlain),
             "copy ansi" => Some(Command::CopyAnsi),
             "copy source" => Some(Command::CopySource),
+            "export html" => Some(Command::ExportHtml),
+            "export pdf" => Some(Command::ExportPdf),
             _ => None,
         }
     }
@@ -508,6 +524,14 @@ impl Command {
             }
             Command::CopySource => {
                 app.copy_source();
+                Outcome::Done
+            }
+            Command::ExportHtml => {
+                app.export_html();
+                Outcome::Done
+            }
+            Command::ExportPdf => {
+                app.export_pdf();
                 Outcome::Done
             }
             Command::NextView => {
@@ -748,6 +772,8 @@ mod tests {
         Command::CopyPlain,
         Command::CopyAnsi,
         Command::CopySource,
+        Command::ExportHtml,
+        Command::ExportPdf,
         Command::NextView,
         Command::PreviousView,
         Command::SplitBelow,
@@ -819,6 +845,8 @@ mod tests {
         assert_eq!(Command::parse("copy plain"), Some(Command::CopyPlain));
         assert_eq!(Command::parse("copy ansi"), Some(Command::CopyAnsi));
         assert_eq!(Command::parse("copy source"), Some(Command::CopySource));
+        assert_eq!(Command::parse("export html"), Some(Command::ExportHtml));
+        assert_eq!(Command::parse("export pdf"), Some(Command::ExportPdf));
         // Surrounding whitespace is the user's, not ours.
         assert_eq!(Command::parse("  save  "), Some(Command::Save));
     }
