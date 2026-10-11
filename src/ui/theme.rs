@@ -21,7 +21,7 @@ use ratatui::style::{Color, Modifier, Style};
 
 use crate::core::color::{self, Depth};
 use crate::core::config::ThemeName;
-use crate::core::model::Role;
+use crate::core::model::{CalloutKind, Role};
 
 /// One role's colour and attributes, before the terminal's depth is applied.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -188,6 +188,16 @@ const SLOTS: &[Role] = &[
     Role::InlineCode,
     Role::CodeBlock,
     Role::BlockQuote,
+    Role::Callout(CalloutKind::Note),
+    Role::Callout(CalloutKind::Tip),
+    Role::Callout(CalloutKind::Important),
+    Role::Callout(CalloutKind::Warning),
+    Role::Callout(CalloutKind::Caution),
+    Role::CalloutTitle(CalloutKind::Note),
+    Role::CalloutTitle(CalloutKind::Tip),
+    Role::CalloutTitle(CalloutKind::Important),
+    Role::CalloutTitle(CalloutKind::Warning),
+    Role::CalloutTitle(CalloutKind::Caution),
     Role::ListBullet,
     Role::ListNumber,
     Role::Link,
@@ -230,6 +240,8 @@ fn slot(role: Role) -> Option<usize> {
         Role::InlineCode => Role::InlineCode,
         Role::CodeBlock => Role::CodeBlock,
         Role::BlockQuote => Role::BlockQuote,
+        Role::Callout(kind) => Role::Callout(kind),
+        Role::CalloutTitle(kind) => Role::CalloutTitle(kind),
         Role::ListBullet => Role::ListBullet,
         Role::ListNumber => Role::ListNumber,
         Role::Link => Role::Link,
@@ -277,6 +289,16 @@ const MOCHA: &[Spec] = &[
     Spec::fg(0xa6e3a1),                // InlineCode
     Spec::fg(0xa6e3a1),                // CodeBlock
     Spec::fg(0x6c7086),                // BlockQuote
+    Spec::fg(0x89b4fa),                // Callout Note
+    Spec::fg(0xa6e3a1),                // Callout Tip
+    Spec::fg(0xcba6f7),                // Callout Important
+    Spec::fg(0xf9e2af),                // Callout Warning
+    Spec::fg(0xf38ba8),                // Callout Caution
+    Spec::fg_bold(0x89b4fa),           // CalloutTitle Note
+    Spec::fg_bold(0xa6e3a1),           // CalloutTitle Tip
+    Spec::fg_bold(0xcba6f7),           // CalloutTitle Important
+    Spec::fg_bold(0xf9e2af),           // CalloutTitle Warning
+    Spec::fg_bold(0xf38ba8),           // CalloutTitle Caution
     Spec::fg(0x89b4fa),                // ListBullet
     Spec::fg(0x89b4fa),                // ListNumber
     Spec::underlined(0x89dceb),        // Link
@@ -327,6 +349,16 @@ const LATTE: &[Spec] = &[
     Spec::fg(0x40a02b),                // InlineCode
     Spec::fg(0x40a02b),                // CodeBlock
     Spec::fg(0x8c8fa1),                // BlockQuote
+    Spec::fg(0x1e66f5),                // Callout Note
+    Spec::fg(0x40a02b),                // Callout Tip
+    Spec::fg(0x8839ef),                // Callout Important
+    Spec::fg(0xdf8e1d),                // Callout Warning
+    Spec::fg(0xd20f39),                // Callout Caution
+    Spec::fg_bold(0x1e66f5),           // CalloutTitle Note
+    Spec::fg_bold(0x40a02b),           // CalloutTitle Tip
+    Spec::fg_bold(0x8839ef),           // CalloutTitle Important
+    Spec::fg_bold(0xdf8e1d),           // CalloutTitle Warning
+    Spec::fg_bold(0xd20f39),           // CalloutTitle Caution
     Spec::fg(0x1e66f5),                // ListBullet
     Spec::fg(0x1e66f5),                // ListNumber
     Spec::underlined(0x179299),        // Link
@@ -365,18 +397,31 @@ const LATTE: &[Spec] = &[
 /// still need *some* way to stand out, and reverse video does that in any
 /// scheme.
 const MINIMAL: &[Spec] = &[
-    Spec::plain(),              // Plain
-    Spec::fg_bold(0xffffff),    // Heading 1
-    Spec::bold(),               // Heading 2
-    Spec::bold(),               // Heading 3
-    Spec::bold(),               // Heading 4
-    Spec::bold(),               // Heading 5
-    Spec::bold(),               // Heading 6
-    Spec::italic(),             // Emphasis
-    Spec::bold(),               // Strong
-    Spec::plain(),              // InlineCode
-    Spec::plain(),              // CodeBlock
-    Spec::italic(),             // BlockQuote
+    Spec::plain(),           // Plain
+    Spec::fg_bold(0xffffff), // Heading 1
+    Spec::bold(),            // Heading 2
+    Spec::bold(),            // Heading 3
+    Spec::bold(),            // Heading 4
+    Spec::bold(),            // Heading 5
+    Spec::bold(),            // Heading 6
+    Spec::italic(),          // Emphasis
+    Spec::bold(),            // Strong
+    Spec::plain(),           // InlineCode
+    Spec::plain(),           // CodeBlock
+    Spec::italic(),          // BlockQuote
+    // The five callout kinds cannot differ by colour in a theme that has
+    // none. They do not need to: the bar says "callout" and the title row
+    // spells out which one, which is the distinction a reader actually reads.
+    Spec::plain(),              // Callout Note
+    Spec::plain(),              // Callout Tip
+    Spec::plain(),              // Callout Important
+    Spec::plain(),              // Callout Warning
+    Spec::plain(),              // Callout Caution
+    Spec::bold(),               // CalloutTitle Note
+    Spec::bold(),               // CalloutTitle Tip
+    Spec::bold(),               // CalloutTitle Important
+    Spec::bold(),               // CalloutTitle Warning
+    Spec::bold(),               // CalloutTitle Caution
     Spec::plain(),              // ListBullet
     Spec::plain(),              // ListNumber
     Spec::underlined(0xffffff), // Link

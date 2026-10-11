@@ -39,6 +39,7 @@ const FIXTURES: &[&str] = &[
     "gfm",
     "table",
     "frontmatter",
+    "callouts",
 ];
 
 /// The tab width the editor goldens render at; matches the config default.
@@ -79,6 +80,12 @@ fn role_code(role: Role) -> char {
         Role::InlineCode => 'c',
         Role::CodeBlock => 'C',
         Role::BlockQuote => 'q',
+        // Callouts share a code per purpose rather than per kind: the screen
+        // block records which kind it is in the title text, and five more
+        // letters each would make the attribute map harder to read than the
+        // thing it documents.
+        Role::Callout(_) => 'u',
+        Role::CalloutTitle(_) => 'U',
         Role::ListBullet => 'b',
         Role::ListNumber => 'n',
         Role::Link => 'l',

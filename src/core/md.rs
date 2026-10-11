@@ -6,12 +6,12 @@
 //! index and the stored source lines. Nothing here touches a terminal; the UI
 //! layer resolves roles to styles and applies soft wrapping on top.
 
-use comrak::nodes::{ListType, NodeValue, TableAlignment};
+use comrak::nodes::{AlertType, ListType, NodeValue, TableAlignment};
 use comrak::{Arena, Node, Options, parse_document};
 use unicode_width::UnicodeWidthStr;
 
 use crate::core::model::push_span;
-use crate::core::model::{HeadingEntry, LinkEntry, RenderedDoc, Role, Row, Span};
+use crate::core::model::{CalloutKind, HeadingEntry, LinkEntry, RenderedDoc, Role, Row, Span};
 
 /// Parse and render a markdown document.
 pub fn render(text: &str) -> RenderedDoc {
@@ -37,18 +37,42 @@ pub fn render(text: &str) -> RenderedDoc {
 }
 
 /// comrak options for emi's reading dialect: CommonMark plus the GFM
-/// extensions we render (tables, task lists, strikethrough, autolinks), a
-/// leading `---` YAML frontmatter block, and Obsidian-style `[[wikilinks]]`
-/// (`[[target|display]]`).
+/// extensions we render (tables, task lists, strikethrough, autolinks,
+/// alerts), a leading `---` YAML frontmatter block, and Obsidian-style
+/// `[[wikilinks]]` (`[[target|display]]`).
 fn options() -> Options<'static> {
     let mut options = Options::default();
     options.extension.strikethrough = true;
     options.extension.table = true;
     options.extension.tasklist = true;
     options.extension.autolink = true;
+    // Milestone 6 task 1. Without this a `> [!NOTE]` is an ordinary
+    // blockquote whose first line reads literally `[!NOTE]`, which is what
+    // emi showed through milestone 5. `multiline_block_quotes` stays off, so
+    // `NodeAlert::multiline` is never set.
+    options.extension.alerts = true;
     options.extension.front_matter_delimiter = Some("---".to_string());
     options.extension.wikilinks_title_after_pipe = true;
     options
+}
+
+/// The bar drawn down the left of a callout, in place of a blockquote's `> `.
+///
+/// A solid half-block rather than a glyph for the kind: `▌` is one cell wide
+/// in every font that has it at all, while the icons that would say "warning"
+/// are in the ranges terminals disagree about the width of, and wide-character
+/// column maths is a known-weak area until milestone 7 gets to it. The kind is
+/// said in words on the title row, where a reader can actually read it.
+const CALLOUT_BAR: &str = "▌ ";
+
+fn callout_kind(alert: AlertType) -> CalloutKind {
+    match alert {
+        AlertType::Note => CalloutKind::Note,
+        AlertType::Tip => CalloutKind::Tip,
+        AlertType::Important => CalloutKind::Important,
+        AlertType::Warning => CalloutKind::Warning,
+        AlertType::Caution => CalloutKind::Caution,
+    }
 }
 
 /// Walk the whole tree collecting links in document order. CommonMark links,
@@ -95,6 +119,7 @@ enum Kind {
     List,
     CodeBlock { literal: String, fenced: bool },
     BlockQuote,
+    Callout { kind: CalloutKind, title: String },
     ThematicBreak,
     HtmlBlock { literal: String },
     Table,
@@ -112,6 +137,15 @@ fn classify(value: &NodeValue) -> Kind {
             fenced: cb.fenced,
         },
         NodeValue::BlockQuote => Kind::BlockQuote,
+        NodeValue::Alert(alert) => Kind::Callout {
+            kind: callout_kind(alert.alert_type),
+            // `> [!NOTE] Read this first` overrides the title; without an
+            // override the kind's own name is the title.
+            title: alert
+                .title
+                .clone()
+                .unwrap_or_else(|| callout_kind(alert.alert_type).title().to_string()),
+        },
         NodeValue::ThematicBreak => Kind::ThematicBreak,
         NodeValue::HtmlBlock(hb) => Kind::HtmlBlock {
             literal: hb.literal.clone(),
@@ -170,6 +204,23 @@ fn render_one(child: Node, ctx: &mut Ctx, indent: usize) {
             ctx.ensure_blank();
             ctx.prelude.push(Span::new(Role::BlockQuote, "> "));
             render_blocks(child, ctx, indent);
+            ctx.prelude.pop();
+        }
+        Kind::Callout { kind, title } => {
+            ctx.ensure_blank();
+            ctx.prelude
+                .push(Span::new(Role::Callout(kind), CALLOUT_BAR));
+            // The title row carries the bar like every other row in the
+            // block, because `push_row` prepends the prelude. It is pushed
+            // before the children so a callout always announces itself, even
+            // when it holds nothing else.
+            ctx.push_row(vec![Span::new(Role::CalloutTitle(kind), title)], line);
+            ctx.suppress_one_blank = true;
+            render_blocks(child, ctx, indent);
+            // Cleared rather than left to the next block: a callout with no
+            // body never consumes it, and it would then eat the spacer that
+            // separates the callout from whatever follows.
+            ctx.suppress_one_blank = false;
             ctx.prelude.pop();
         }
         Kind::ThematicBreak => {
@@ -551,6 +602,10 @@ struct Ctx {
     spacing_off: u32,
     /// Set once a leading frontmatter block has been rendered.
     has_frontmatter: bool,
+    /// Set after a row the next block must sit directly under: a callout's
+    /// title. The next `ensure_blank` consumes it and does nothing, so the
+    /// title and the first line of the body read as one block.
+    suppress_one_blank: bool,
 }
 
 impl Ctx {
@@ -578,9 +633,9 @@ impl Ctx {
     }
 
     /// A row is blank for spacing purposes when it has no content beyond the
-    /// blockquote markers we prepend.
+    /// container markers we prepend - a blockquote's `> `, a callout's bar.
     fn spans_are_blank(&self, spans: &[Span]) -> bool {
-        spans.iter().all(|span| span.role == Role::BlockQuote)
+        spans.iter().all(|span| span.role.is_block_marker())
     }
 
     fn is_last_blank(&self) -> bool {
@@ -588,6 +643,12 @@ impl Ctx {
     }
 
     fn ensure_blank(&mut self) {
+        // Exactly one call is swallowed, by whichever block comes next. Using
+        // `spacing_off` here instead would also suppress the spacers *inside*
+        // that block, which a loose list inside a callout still wants.
+        if std::mem::take(&mut self.suppress_one_blank) {
+            return;
+        }
         if self.spacing_off == 0 && !self.rows.is_empty() && !self.is_last_blank() {
             let line = self.rows.last().map_or(1, |row| row.source_line);
             self.rows.push(Row {
@@ -641,7 +702,7 @@ fn frontmatter_lines(literal: &str) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::render;
-    use crate::core::model::Role;
+    use crate::core::model::{CalloutKind, Role};
 
     fn plain_rows(doc: &crate::core::model::RenderedDoc) -> Vec<String> {
         doc.rows
@@ -908,5 +969,134 @@ mod tests {
         assert_eq!(doc.links.len(), 1);
         assert_eq!(doc.links[0].text, "Just A Note");
         assert_eq!(doc.links[0].target, "Just A Note");
+    }
+
+    // -- callouts (milestone 6 task 1) ---------------------------------------
+
+    /// Every role on a row, in order, for asserting the shape of a block.
+    fn roles(doc: &crate::core::model::RenderedDoc, row: usize) -> Vec<Role> {
+        doc.rows[row].spans.iter().map(|span| span.role).collect()
+    }
+
+    #[test]
+    fn a_callout_renders_a_titled_block_with_a_bar() {
+        let doc = render("> [!NOTE]\n> Something of note.\n");
+        assert_eq!(plain_rows(&doc), vec!["▌ Note", "▌ Something of note."]);
+        assert_eq!(
+            roles(&doc, 0),
+            vec![
+                Role::Callout(CalloutKind::Note),
+                Role::CalloutTitle(CalloutKind::Note)
+            ]
+        );
+        // The body keeps the bar and is otherwise ordinary prose; tinting it
+        // as well would make a callout unreadable rather than noticeable.
+        assert_eq!(
+            roles(&doc, 1),
+            vec![Role::Callout(CalloutKind::Note), Role::Plain]
+        );
+    }
+
+    #[test]
+    fn every_alert_type_maps_to_its_kind() {
+        for (written, kind, title) in [
+            ("NOTE", CalloutKind::Note, "Note"),
+            ("TIP", CalloutKind::Tip, "Tip"),
+            ("IMPORTANT", CalloutKind::Important, "Important"),
+            ("WARNING", CalloutKind::Warning, "Warning"),
+            ("CAUTION", CalloutKind::Caution, "Caution"),
+        ] {
+            let doc = render(&format!("> [!{written}]\n> body\n"));
+            assert_eq!(
+                roles(&doc, 0),
+                vec![Role::Callout(kind), Role::CalloutTitle(kind)],
+                "{written}"
+            );
+            assert_eq!(doc.rows[0].spans[1].text, title, "{written}");
+        }
+    }
+
+    #[test]
+    fn the_type_is_case_insensitive() {
+        let doc = render("> [!note]\n> lower.\n");
+        assert_eq!(roles(&doc, 0)[1], Role::CalloutTitle(CalloutKind::Note));
+    }
+
+    #[test]
+    fn a_callout_can_override_its_title() {
+        let doc = render("> [!warning] Read this first\n> body\n");
+        assert_eq!(doc.rows[0].spans[1].text, "Read this first");
+        // Still a warning, whatever it is called.
+        assert_eq!(
+            doc.rows[0].spans[1].role,
+            Role::CalloutTitle(CalloutKind::Warning)
+        );
+    }
+
+    #[test]
+    fn an_unknown_type_stays_an_ordinary_blockquote() {
+        // `[!NOPE]` is not an alert, so the text is the author's and is shown
+        // as written rather than swallowed as a marker for nothing.
+        let doc = render("> [!NOPE]\n> body\n");
+        assert_eq!(plain_rows(&doc), vec!["> [!NOPE]", "> body"]);
+        assert_eq!(roles(&doc, 0), vec![Role::BlockQuote, Role::Plain]);
+    }
+
+    #[test]
+    fn the_title_and_the_body_are_not_separated_by_a_spacer() {
+        // They are one block to a reader. The row after the title is the body.
+        let doc = render("> [!TIP]\n> advice\n");
+        assert!(!doc.rows[1].blank, "{:?}", plain_rows(&doc));
+    }
+
+    #[test]
+    fn a_callout_with_no_body_still_announces_itself() {
+        let doc = render("> [!TIP]\n\nAfter.\n");
+        // And it does not swallow the spacer before whatever follows: the
+        // suppressed blank belongs to the body that never came.
+        assert_eq!(plain_rows(&doc), vec!["▌ Tip", "", "After."]);
+    }
+
+    #[test]
+    fn a_loose_list_inside_a_callout_keeps_its_own_spacing() {
+        // The title suppresses exactly one spacer, not every spacer inside
+        // the block.
+        let doc = render("> [!IMPORTANT]\n> - one\n>\n> - two\n");
+        assert_eq!(
+            plain_rows(&doc),
+            vec!["▌ Important", "▌ • one", "▌ ", "▌ • two"]
+        );
+    }
+
+    #[test]
+    fn a_callout_inside_a_blockquote_carries_both_markers() {
+        let doc = render("> outer\n>\n> > [!CAUTION]\n> > careful\n");
+        assert_eq!(
+            roles(&doc, 2),
+            vec![
+                Role::BlockQuote,
+                Role::Callout(CalloutKind::Caution),
+                Role::CalloutTitle(CalloutKind::Caution)
+            ]
+        );
+    }
+
+    #[test]
+    fn a_callouts_spacer_rows_count_as_blank() {
+        // A row holding only the bar is a spacer. Were it counted as content,
+        // `ensure_blank` would stack spacers inside every callout.
+        let doc = render("> [!NOTE]\n> one\n>\n> two\n");
+        let spacer = &doc.rows[2];
+        assert!(spacer.blank, "{:?}", plain_rows(&doc));
+        assert_eq!(spacer.spans.len(), 1);
+        assert!(spacer.spans[0].role.is_block_marker());
+    }
+
+    #[test]
+    fn a_callout_body_keeps_its_own_source_lines() {
+        // Search, diagnostics and the cursor all map through these.
+        let doc = render("intro\n\n> [!NOTE]\n> noted\n");
+        assert_eq!(doc.rows[2].source_line, 3, "the title row");
+        assert_eq!(doc.rows[3].source_line, 4, "the body row");
     }
 }

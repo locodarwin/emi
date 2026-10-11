@@ -1,3 +1,41 @@
+/// Which kind of callout a `> [!type]` block is.
+///
+/// The five GitHub alert types, which is what comrak parses and what every
+/// editor that writes them emits. A sixth would need comrak to know it first,
+/// so this list is not emi's to extend.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CalloutKind {
+    Note,
+    Tip,
+    Important,
+    Warning,
+    Caution,
+}
+
+impl CalloutKind {
+    /// The title shown when the callout does not override it.
+    pub fn title(self) -> &'static str {
+        match self {
+            CalloutKind::Note => "Note",
+            CalloutKind::Tip => "Tip",
+            CalloutKind::Important => "Important",
+            CalloutKind::Warning => "Warning",
+            CalloutKind::Caution => "Caution",
+        }
+    }
+
+    /// Every kind, for the theme tables and the tests over them.
+    pub fn all() -> [CalloutKind; 5] {
+        [
+            CalloutKind::Note,
+            CalloutKind::Tip,
+            CalloutKind::Important,
+            CalloutKind::Warning,
+            CalloutKind::Caution,
+        ]
+    }
+}
+
 /// A semantic role for a run of rendered text. Core never names a color; the
 /// UI resolves each role to a concrete style through a theme.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -9,6 +47,10 @@ pub enum Role {
     InlineCode,
     CodeBlock,
     BlockQuote,
+    /// The tinted bar down the left of a callout block.
+    Callout(CalloutKind),
+    /// A callout's title row.
+    CalloutTitle(CalloutKind),
     ListBullet,
     ListNumber,
     Link,
@@ -54,6 +96,16 @@ pub enum Role {
     Cursor,
     /// The span a visual-mode selection covers.
     Selection,
+}
+
+impl Role {
+    /// Whether this role is a container marker emi prepends to every row of a
+    /// block - a blockquote's `> `, a callout's bar - rather than content the
+    /// document supplied. A row carrying nothing but markers is a spacer, and
+    /// blank-row detection asks this rather than naming the roles itself.
+    pub fn is_block_marker(self) -> bool {
+        matches!(self, Role::BlockQuote | Role::Callout(_))
+    }
 }
 
 /// One styled run of text in a rendered row.
