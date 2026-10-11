@@ -511,6 +511,13 @@ agenda.
   `x`, `b` or `o`, and in `0–1` that byte is the middle of an en dash. Found
   by the new corpus test on three copies of one file; every other one of
   5040 markdown files on the machine survived every stage.
+- ~~The reader did not bind `G` or `gg`.~~ **Fixed 2026-10-11.** This file,
+  `keys.rs` and the README all said the reader bound `G`, and it did not:
+  the key lived only in the editor's normal mode, so `G` on a long file in
+  the reader did nothing. The vim reader now has `G` for the end and `gg`
+  for the top, like less and vim; a `g` followed by any other key, Esc
+  included, cancels and swallows it. No counts, because the digits select
+  views. Found by driving the binary in a pty with a 2236-line changelog.
 - Links inside embedded content are not collected, so `L` and the broken-link
   diagnostics only see the host document's own links. Deliberate for now: a
   link list that mixes two files' links has no way to say which is which.

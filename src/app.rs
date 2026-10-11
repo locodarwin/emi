@@ -3975,10 +3975,26 @@ fn dispatch_reading_vim(
     modifiers: KeyModifiers,
     height: usize,
 ) -> bool {
+    // A `g` is waiting for its second key. `gg` goes to the top; any other
+    // key, Esc included, only cancels it, so `gx` does nothing rather than
+    // half of something. The reader has no counts to carry (the digits select
+    // views), so `G` is the end and nothing else.
+    if app.active_view().pending.prefix == Some('g') {
+        app.clear_pending();
+        if key == KeyCode::Char('g') && !modifiers.contains(KeyModifiers::CONTROL) {
+            app.scroll_to_top();
+        }
+        return false;
+    }
     if !modifiers.contains(KeyModifiers::CONTROL)
         && let KeyCode::Char(ch) = key
     {
         match ch {
+            'g' => app.active_view_mut().pending.prefix = Some('g'),
+            'G' => {
+                let max = app.max_scroll(height);
+                app.active_view_mut().scroll = max;
+            }
             'i' => app.set_mode(Mode::Insert),
             ':' => app.command = Some(Command::Save),
             'a' => {
@@ -3998,7 +4014,10 @@ fn dispatch_reading_vim(
             'V' => app.start_visual(true),
             _ => {}
         }
-        if matches!(ch, 'i' | 'a' | 'I' | 'A' | 'O' | 'v' | 'V' | ':') {
+        if matches!(
+            ch,
+            'g' | 'G' | 'i' | 'a' | 'I' | 'A' | 'O' | 'v' | 'V' | ':'
+        ) {
             return false;
         }
     }
@@ -6380,6 +6399,37 @@ mod tests {
         dispatch(&mut app, KeyCode::Enter, KeyModifiers::NONE, 20);
         assert!(app.palette.is_none());
         assert!(app.confirm_quit, "quitting with edits must still ask");
+    }
+
+    #[test]
+    fn the_reader_has_gg_and_g_like_less_and_vim() {
+        // Three places in the repo said the reader bound `G`, and it did not:
+        // the key existed only in the editor's normal mode. Found by driving
+        // the binary in a pty, where `G` on a long file left it at line 1.
+        let text: String = (1..=80).map(|n| format!("line {n}\n\n")).collect();
+        let mut app = open_vim("reader-gg-G", &text);
+        let height = 20;
+        vim_keys(&mut app, "G");
+        let bottom = app.max_scroll(height);
+        assert!(bottom > 0, "the fixture must be taller than the screen");
+        assert_eq!(app.active_view().scroll, bottom, "G goes to the end");
+        // A `g` followed by anything but `g` cancels and swallows the key.
+        vim_keys(&mut app, "gx");
+        assert_eq!(app.active_view().scroll, bottom, "gx does nothing");
+        assert!(
+            app.active_view().pending.is_empty(),
+            "the prefix is cleared"
+        );
+        vim_keys(&mut app, "gg");
+        assert_eq!(app.active_view().scroll, 0, "gg goes to the top");
+        // `g` then Esc cancels the prefix without quitting.
+        vim_keys(&mut app, "G");
+        let quit = dispatch(&mut app, KeyCode::Char('g'), KeyModifiers::NONE, height);
+        assert!(!quit);
+        let quit = dispatch(&mut app, KeyCode::Esc, KeyModifiers::NONE, height);
+        assert!(!quit, "Esc after g cancels the prefix, it does not quit");
+        assert!(!app.confirm_quit);
+        assert_eq!(app.active_view().scroll, bottom);
     }
 
     #[test]

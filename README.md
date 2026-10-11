@@ -100,7 +100,7 @@ would rather look than remember. [`MANUAL.md`](MANUAL.md) has all of it.
 
 | Key | Does |
 | --- | --- |
-| `j` `k`, arrows, `PgUp` `PgDn`, `Home` `End` | scroll |
+| `j` `k`, arrows, `PgUp` `PgDn`, `Home` `End`, `gg` `G` | scroll |
 | `h` `l` | pan code and tables sideways |
 | `z` | soft wrap on or off |
 | `o` | outline panel |

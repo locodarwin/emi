@@ -71,7 +71,7 @@ Reading is the default mode: the rendered document, with no cursor.
 | --- | --- |
 | `j`, `k`, `↓`, `↑` | scroll one line |
 | `PgDn`, `PgUp` | scroll one page |
-| `Home`, `End` | top and bottom of the document |
+| `Home`, `End` | top and bottom of the document (`gg` and `G` too, in the vim keymap) |
 | `h`, `l` | pan code and tables sideways (see below) |
 | `z` | soft wrap on or off, for this window |
 | `f` | collapse or expand the frontmatter block |
@@ -335,7 +335,7 @@ to a key in the config file.
 | `:equalize` | `Ctrl-W =` | make every window the same size |
 | `:scroll-down`, `:scroll-up` | `j`, `k` | scroll one line |
 | `:page-down`, `:page-up` | `PgDn`, `PgUp` | scroll one page |
-| `:top`, `:bottom` | `Home`, `End` | go to the top, the end |
+| `:top`, `:bottom` | `Home`, `End` (vim: `gg`, `G`) | go to the top, the end |
 | `:toggle-wrap` | `z` | soft wrap on or off for this view |
 | `:toggle-frontmatter` | `f` | collapse or expand the frontmatter |
 | `:outline` | `o` | the heading outline |
