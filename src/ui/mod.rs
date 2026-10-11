@@ -213,6 +213,24 @@ pub fn paint_tabs(
     }
 }
 
+/// Blank `rows` rows from the top of `area`, symbols as well as styles.
+///
+/// Every overlay is painted over a document pane that was already painted in
+/// the same frame, so writing only the overlay's own characters leaves the
+/// document showing through to the right of each short line - `Characters:
+/// 522XXXXXXXX line 1` and the like. `set_style` alone does not help: it
+/// recolours the stale symbol instead of removing it. `reset` clears both,
+/// which is what [`paint_list_overlay`] has always done and what the rest of
+/// the overlays did not.
+fn clear_overlay_rows(buf: &mut Buffer, area: Rect, rows: u16) {
+    let rows = rows.min(area.height);
+    for y in area.y..area.y + rows {
+        for x in area.x..area.x + area.width {
+            buf[(x, y)].reset();
+        }
+    }
+}
+
 /// Paint a title row plus a centered, clipped list of rows over a window
 /// area. Each row carries its own role; the selected row uses `active_role`.
 /// Shared by the file browser and the fuzzy picker overlays.
@@ -701,6 +719,8 @@ pub fn paint_prompt(
     }
     let style = theme.style(Role::Prompt);
     let width = area.width as usize;
+    // The prompt sits on a row the document pane already filled.
+    clear_overlay_rows(buf, area, 1);
     for x in 0..width {
         buf[(area.x + x as u16, area.y)].set_style(style);
     }
@@ -755,6 +775,11 @@ pub fn paint_diagnostics(
         .min(diagnostics.len().saturating_sub(avail));
     let width = area.width as usize;
     let title_style = theme.style(Role::StatusLine);
+    // The title, the gap row under it and the item rows, but no further: the
+    // document below the list is meant to show through.
+    let drawn = lines.len().saturating_sub(start).min(avail);
+    let occupied = if drawn == 0 { 1 } else { 2 + drawn };
+    clear_overlay_rows(buf, area, occupied as u16);
     buf.set_stringn(
         area.x,
         area.y,
@@ -808,6 +833,9 @@ fn paint_overlay_lines(
         return;
     }
     let width = area.width as usize;
+    // Only the rows the overlay actually writes: it is a panel anchored at
+    // the top of the pane, and the document below it is meant to show.
+    clear_overlay_rows(buf, area, lines.len() as u16);
     for (i, line) in lines.iter().enumerate().take(area.height as usize) {
         let is_title = i == 0;
         let role = if is_title {

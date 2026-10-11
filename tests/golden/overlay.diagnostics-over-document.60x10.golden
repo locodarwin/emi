@@ -1,0 +1,23 @@
+SIZE=60x10
+SCREEN:
+Problems (2)                                                
+                                                            
+L3: unclosed code fence (``` never closes)                  
+L8: table row has 3 cells, delimiter row has 2              
+| a | b |                                                   
+|---|---|                                                   
+| x | y | extra |                                           
+                                                            
+# Heading                                                   
+                                                            
+ATTRS:
+SSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSS
+............................................................
+OOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOO
+dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd
+CCCCCCCCC...................................................
+CCCCCCCCC...................................................
+CCCCCCCCCCCCCCCCC...........................................
+............................................................
+CCCCCCCCC...................................................
+............................................................

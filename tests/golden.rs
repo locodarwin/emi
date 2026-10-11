@@ -337,6 +337,68 @@ fn golden_in_file_search_highlight() {
     );
 }
 
+/// Lines long enough that anything left unpainted behind an overlay shows.
+const LONG_DOCUMENT: &str = "# Heading\n\nXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX one\n\nXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX two\n\nXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX three\n\nXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX four\n";
+
+/// Every overlay, painted the way the event loop paints it: over a document
+/// pane that has already been drawn in the same frame.
+///
+/// The overlay goldens before these drew onto an empty buffer, so an overlay
+/// that wrote only its own characters looked correct in the test and showed
+/// the document through every short line in the running program.
+#[test]
+fn golden_overlays_cover_the_document_under_them() {
+    let doc = render(LONG_DOCUMENT);
+    let theme = Theme::default();
+    let (w, h) = (60u16, 10u16);
+    let layout = Layout::build(&doc, w as usize, true, false);
+    let area = Rect::new(0, 0, w, h);
+
+    let (screen, attr) = capture_with(w, h, |buf, roles| {
+        paint(&layout, &theme, area, 0, 0, None, buf, Some(roles));
+        paint_stats(
+            &theme,
+            area,
+            &stats::compute(LONG_DOCUMENT),
+            "long.md",
+            buf,
+            Some(roles),
+        );
+    });
+    emit("overlay.stats-over-document", w, h, 0, &screen, &attr);
+
+    let problems = "Before.\n\n```rust\nfn main() {}\n\n| a | b |\n|---|---|\n| x | y | extra |\n";
+    let with_problems = format!("{problems}\n{LONG_DOCUMENT}");
+    let pdoc = render(&with_problems);
+    let players = Layout::build(&pdoc, w as usize, true, false);
+    let (screen, attr) = capture_with(w, h, |buf, roles| {
+        paint(&players, &theme, area, 0, 0, None, buf, Some(roles));
+        paint_diagnostics(
+            &theme,
+            area,
+            &diag::scan(&with_problems),
+            0,
+            buf,
+            Some(roles),
+        );
+    });
+    emit("overlay.diagnostics-over-document", w, h, 0, &screen, &attr);
+
+    // The search bar takes the pane's last content row, which the document
+    // has already filled.
+    let (screen, attr) = capture_with(w, h, |buf, roles| {
+        paint(&layout, &theme, area, 0, 0, None, buf, Some(roles));
+        paint_prompt(
+            &theme,
+            Rect::new(0, h - 1, w, 1),
+            "one  (1/1)",
+            buf,
+            Some(roles),
+        );
+    });
+    emit("overlay.prompt-over-document", w, h, 0, &screen, &attr);
+}
+
 #[test]
 fn golden_outline_panel() {
     let md = read_fixture("headings");
