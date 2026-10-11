@@ -624,6 +624,31 @@ fn char_width(ch: char, tab_width: usize) -> usize {
 /// This is the inverse of nothing in particular: a cursor at character `col`
 /// is drawn at this column, which is how the caret lands on the right cell
 /// when the line in front of it contains tabs.
+/// The screen columns a characterwise selection covers: the column its first
+/// character starts at, and the column past its last one.
+///
+/// The two cursors arrive in whatever order they were made in, and in
+/// character offsets. Neither is a column once a line holds a tab or a wide
+/// character, and vim's selection includes the character under its far end,
+/// which may be two columns of it. Doing that arithmetic in one place is the
+/// point: the editor paints the selection and the golden screens paint it
+/// again, and the two have to agree.
+pub fn selection_columns(
+    text: &str,
+    start: Cursor,
+    end: Cursor,
+    tab_width: usize,
+) -> ((usize, usize), (usize, usize)) {
+    let (first, far) = if (start.line, start.col) <= (end.line, end.col) {
+        (start, end)
+    } else {
+        (end, start)
+    };
+    let from = display_column(line_at(text, first.line), first.col, tab_width);
+    let to = display_column(line_at(text, far.line), far.col + 1, tab_width);
+    ((first.line, from), (far.line, to))
+}
+
 pub fn display_column(line: &str, col: usize, tab_width: usize) -> usize {
     line.chars()
         .take(col)
@@ -700,7 +725,7 @@ mod tests {
         Cursor, History, Range, backspace, delete_char_at, delete_forward, delete_lines,
         delete_range, display_column, document_end, document_start, insert_text, is_task_line,
         line_at, line_count, move_left, move_line_end, move_line_start, move_right, move_vertical,
-        source_doc, toggle_task_line, word_last, word_prev, word_start,
+        selection_columns, source_doc, toggle_task_line, word_last, word_prev, word_start,
     };
     use crate::core::model::Role;
 
@@ -909,6 +934,41 @@ mod tests {
         assert_eq!(display_column("\t\tx", 2, 4), 8);
         // Past the end of the line clamps to its display width.
         assert_eq!(display_column("\tx", 99, 4), 5);
+    }
+
+    #[test]
+    fn a_selection_is_measured_in_columns_and_past_its_last_character() {
+        let text = "ab\tcd\n你好世界\n";
+        // Plain: from the first character to past the last one.
+        assert_eq!(
+            selection_columns(text, Cursor::new(0, 0), Cursor::new(0, 1), 4),
+            ((0, 0), (0, 2))
+        );
+        // A tab before the far end is worth its width.
+        assert_eq!(
+            selection_columns(text, Cursor::new(0, 0), Cursor::new(0, 3), 4),
+            ((0, 0), (0, 7))
+        );
+        // A wide character at the far end is covered whole, not half.
+        assert_eq!(
+            selection_columns(text, Cursor::new(1, 0), Cursor::new(1, 1), 4),
+            ((1, 0), (1, 4))
+        );
+        // And one before the near end pushes it along.
+        assert_eq!(
+            selection_columns(text, Cursor::new(1, 2), Cursor::new(1, 2), 4),
+            ((1, 4), (1, 6))
+        );
+    }
+
+    #[test]
+    fn a_backwards_selection_is_the_same_selection() {
+        // The anchor and the cursor arrive in whatever order they were made.
+        let text = "hello\n";
+        assert_eq!(
+            selection_columns(text, Cursor::new(0, 3), Cursor::new(0, 1), 4),
+            selection_columns(text, Cursor::new(0, 1), Cursor::new(0, 3), 4)
+        );
     }
 
     #[test]

@@ -3193,11 +3193,18 @@ fn run_loop(
                     let column = edit::display_column(line_text, view.cursor.col, view.tab_width);
                     let col = column.saturating_sub(view.x_scroll);
                     if let Some((start, end)) = &selections[view_index] {
+                        // Character offsets are not columns once a line
+                        // holds a tab or a wide character, so the selection
+                        // is translated the way the caret above is. It was
+                        // landing beside the text it covered rather than on
+                        // it.
+                        let (from, to) =
+                            edit::selection_columns(&buffer.text, *start, *end, view.tab_width);
                         paint_selection(
                             theme,
                             content_area,
-                            (start.line, start.col),
-                            (end.line, end.col),
+                            from,
+                            to,
                             view.scroll,
                             view.x_scroll,
                             frame.buffer_mut(),

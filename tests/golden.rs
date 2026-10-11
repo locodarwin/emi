@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 use emi::core::color::Depth;
 use emi::core::config::ThemeName;
 use emi::core::diag;
-use emi::core::edit::source_doc;
+use emi::core::edit::{Cursor, display_column, line_at, selection_columns, source_doc};
 use emi::core::layout::Layout;
 use emi::core::md::{Embeds, render, render_in};
 use emi::core::model::Role;
@@ -600,7 +600,7 @@ fn capture_editor(
             &theme,
             content,
             line.saturating_sub(scroll),
-            col.saturating_sub(x_scroll),
+            display_column(line_at(source, line), col, DEFAULT_TAB_WIDTH).saturating_sub(x_scroll),
             buf,
             Some(roles),
         );
@@ -744,6 +744,15 @@ fn capture_editor_with_selection(
         x_scroll,
     };
     let (start, end) = selection.expect("selection present");
+    // Translated the way the editor translates them, by the same function:
+    // a character offset is not a column, and a harness doing its own
+    // arithmetic here would test the arithmetic instead of the paint.
+    let (start, end) = selection_columns(
+        source,
+        Cursor::new(start.0, start.1),
+        Cursor::new(end.0, end.1),
+        DEFAULT_TAB_WIDTH,
+    );
     capture_with(w, h, |buf, roles| {
         paint(
             &layout,
@@ -769,7 +778,7 @@ fn capture_editor_with_selection(
             &theme,
             content,
             line.saturating_sub(scroll),
-            col.saturating_sub(x_scroll),
+            display_column(line_at(source, line), col, DEFAULT_TAB_WIDTH).saturating_sub(x_scroll),
             buf,
             Some(roles),
         );
@@ -834,6 +843,25 @@ fn golden_editor_visual_selection() {
         12,
         (1, 5),
         ((0, 6), (1, 5)),
+        0,
+        0,
+        "NORMAL",
+    );
+}
+
+/// A selection over text whose characters are not one column each. The
+/// editor translates both ends through `selection_columns`; before it did,
+/// the highlight sat beside the characters it covered.
+#[test]
+fn golden_editor_visual_selection_over_wide_text() {
+    let source = "a\t日本語 and more\nplain second line\n";
+    check_editor_selection(
+        "edit.visual.wide",
+        source,
+        40,
+        8,
+        (0, 6),
+        ((0, 2), (0, 5)),
         0,
         0,
         "NORMAL",

@@ -558,10 +558,15 @@ pub fn paint_cursor(
 
 /// Paint a visual-mode selection over the source rows.
 ///
-/// `start` and `end` are `(line, column)` pairs in source coordinates; the
-/// selection is inclusive of `end`, which is how a characterwise selection
-/// behaves in vim. Rows are scrolled and panned like the rest of the editor,
-/// so the highlight lines up with the text it covers.
+/// `start` and `end` are `(line, column)` pairs where the column is a screen
+/// column and `end`'s is exclusive. Both translations are the caller's: it
+/// has the line's text and the tab width, and a character offset is not a
+/// column once a line holds a tab or a wide character. vim's characterwise
+/// selection is inclusive of its last character, so the caller turns that
+/// into the column past it.
+///
+/// Rows are scrolled and panned like the rest of the editor, so the
+/// highlight lines up with the text it covers.
 #[allow(clippy::too_many_arguments)]
 pub fn paint_selection(
     theme: &Theme,
@@ -590,7 +595,7 @@ pub fn paint_selection(
         // rows between them are covered whole.
         let from = if line == first.0 { first.1 } else { 0 };
         let to = if line == last.0 {
-            last.1 + 1
+            last.1
         } else {
             area.width as usize
         };
