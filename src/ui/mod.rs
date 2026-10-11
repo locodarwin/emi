@@ -10,6 +10,7 @@ use std::path::Path;
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier, Style};
+use unicode_width::UnicodeWidthChar;
 
 use crate::core::diag::Diagnostic;
 use crate::core::layout::Layout;
@@ -76,50 +77,110 @@ fn draw_row(
         .filter(|query| !query.is_empty())
         .map(|query| find_match_ranges(&Layout::row_text(row), query))
         .unwrap_or_default();
-    // `x` is the column in the row's own text; `col` is the column on the
-    // screen. They differ by the pan, and conflating them was the whole of
-    // the bug this names: a panned row dropped its first `x_scroll` columns
-    // and left everything else where it was, so panning erased the head of
-    // a line without ever reaching its tail.
+    // Three counters, and conflating any two of them has been a bug here:
+    //
+    // - `x` is the column in the row's own text.
+    // - `col` is the column on the screen. It differs from `x` by the pan,
+    //   and reading them as one made a panned row erase its head without
+    //   ever reaching its tail.
+    // - `gci` is the character index, which is what a search hit is measured
+    //   in. A wide character is two columns and one character.
     let mut x = 0usize;
     let mut gci = 0usize;
+    // The last cell a glyph was written to, for a combining mark to join.
+    let mut last: Option<(u16, u16)> = None;
+    let origin = if row.fixed { x_scroll } else { 0 };
+    let y = area.y + y as u16;
+
     'spans: for span in &row.spans {
         let style = theme.style(span.role);
         for ch in span.text.chars() {
-            if row.fixed && x < x_scroll {
-                x += 1;
+            let Some(w) = UnicodeWidthChar::width(ch) else {
+                // A control character has no width and no cell. The case that
+                // reaches here is a tab inside a fenced code block: written
+                // into a cell it makes the terminal jump to its next tab stop
+                // and shifts the rest of the row, and `Layout` has already
+                // counted it as nothing, so drawing it would put the painter
+                // and the wrap width at odds. See ROADMAP's open items.
+                gci += 1;
+                continue;
+            };
+            if w == 0 {
+                // A combining mark is part of the character before it, not a
+                // cell of its own: `e` then U+0301 is one `é` in one cell.
+                // With no cell to join, there is no base to combine with and
+                // nothing a terminal could draw.
+                if let Some(at) = last {
+                    let cell = &mut buf[at];
+                    let mut symbol = cell.symbol().to_string();
+                    symbol.push(ch);
+                    cell.set_symbol(&symbol);
+                }
                 gci += 1;
                 continue;
             }
-            let col = match row.fixed {
-                true => x - x_scroll,
-                false => x,
-            };
-            if col >= width {
-                break 'spans;
+
+            let start = x;
+            let here = gci;
+            x += w;
+            gci += 1;
+
+            if start + w <= origin {
+                // Wholly behind the pan.
+                continue;
             }
-            let matched = hits.iter().any(|(start, end)| gci >= *start && gci < *end);
+
+            let matched = hits.iter().any(|(from, to)| here >= *from && here < *to);
             let style = if matched {
                 theme.style(Role::Match)
             } else {
                 style
             };
-            let bx = area.x + col as u16;
-            let by = area.y + y as u16;
-            let cell = &mut buf[(bx, by)];
+
+            if start < origin {
+                // The pan cut this character in half. A terminal cannot draw
+                // half a glyph, so its on-screen columns are blanked rather
+                // than filled with something that is not what is there.
+                let visible = (start + w - origin).min(width);
+                for step in 0..visible {
+                    buf[(area.x + step as u16, y)]
+                        .set_symbol(" ")
+                        .set_style(style);
+                }
+                mark_row(&mut roles, y as usize, area.x as usize, visible, span.role);
+                continue;
+            }
+
+            let col = start - origin;
+            // A wide glyph that would hang over the right edge is not drawn
+            // at all: half of one is not a character, and the cell it would
+            // spill into belongs to the pane next door.
+            if col + w > width {
+                break 'spans;
+            }
+
+            let at = (area.x + col as u16, y);
+            let cell = &mut buf[at];
             cell.set_symbol(&ch.to_string());
             cell.set_style(style);
-            if let Some(roles) = roles.as_mut() {
-                let col = area.x as usize + col;
-                let row_index = area.y as usize + y;
-                if let Some(cells) = roles.get_mut(row_index)
-                    && let Some(slot) = cells.get_mut(col)
-                {
-                    *slot = if matched { Role::Match } else { span.role };
-                }
+            // The columns a wide glyph covers have to be empty, or ratatui
+            // emits them as writes of their own and the terminal, which has
+            // already advanced two columns for the glyph, puts them somewhere
+            // nobody asked for. This is what made a CJK line show one
+            // character and stop.
+            for step in 1..w {
+                buf[(area.x + (col + step) as u16, y)]
+                    .set_symbol("")
+                    .set_style(style);
             }
-            x += 1;
-            gci += 1;
+            mark_row(
+                &mut roles,
+                y as usize,
+                area.x as usize + col,
+                w,
+                if matched { Role::Match } else { span.role },
+            );
+            last = Some(at);
         }
     }
 }
@@ -869,9 +930,149 @@ fn paint_overlay_lines(
 
 #[cfg(test)]
 mod tests {
-    use super::{Theme, find_match_ranges};
+    use super::{Theme, find_match_ranges, paint};
+    use crate::core::layout::Layout;
+    use crate::core::md::render;
     use crate::core::model::Role;
+    use ratatui::buffer::Buffer;
+    use ratatui::layout::Rect;
     use ratatui::style::{Color, Modifier};
+
+    /// Paint a document and read the cells back, one string per cell so a
+    /// continuation cell is visible as the empty string it has to be.
+    fn cells(md: &str, w: u16, h: u16, x_scroll: usize) -> Vec<Vec<String>> {
+        let doc = render(md);
+        let layout = Layout::build(&doc, w as usize, true, false);
+        let area = Rect::new(0, 0, w, h);
+        let mut buf = Buffer::empty(area);
+        paint(
+            &layout,
+            &Theme::default(),
+            area,
+            0,
+            x_scroll,
+            None,
+            &mut buf,
+            None,
+        );
+        (0..h)
+            .map(|y| (0..w).map(|x| buf[(x, y)].symbol().to_string()).collect())
+            .collect()
+    }
+
+    /// The role each column was painted with, which is what the golden
+    /// screens record and what a search hit has to line up with.
+    fn roles_of(md: &str, w: u16, h: u16, query: &str) -> Vec<Vec<Role>> {
+        let doc = render(md);
+        let layout = Layout::build(&doc, w as usize, true, false);
+        let area = Rect::new(0, 0, w, h);
+        let mut buf = Buffer::empty(area);
+        let mut roles = vec![vec![Role::Plain; w as usize]; h as usize];
+        paint(
+            &layout,
+            &Theme::default(),
+            area,
+            0,
+            0,
+            Some(query),
+            &mut buf,
+            Some(&mut roles),
+        );
+        roles
+    }
+
+    #[test]
+    fn a_search_hit_on_wide_text_covers_the_columns_it_occupies() {
+        // A hit is measured in characters and painted in columns, and a wide
+        // character is one of the first and two of the second. Counting with
+        // either number alone puts the highlight in the wrong place.
+        let roles = roles_of("あ日本語あ\n", 16, 2, "日本");
+        assert_eq!(
+            roles[0][..10],
+            [
+                Role::Plain,
+                Role::Plain,
+                Role::Match,
+                Role::Match,
+                Role::Match,
+                Role::Match,
+                Role::Plain,
+                Role::Plain,
+                Role::Plain,
+                Role::Plain
+            ],
+            "two characters, four columns, starting after one wide character"
+        );
+    }
+
+    #[test]
+    fn a_wide_glyph_leaves_the_column_it_covers_empty() {
+        // ratatui's diff skips the cell after a wide symbol, and the terminal
+        // has already advanced two columns for the glyph. Packing two wide
+        // characters into two adjacent cells is what made a CJK line show
+        // its first character and stop.
+        let rows = cells("日本語\n", 12, 2, 0);
+        assert_eq!(rows[0][0], "日");
+        assert_eq!(rows[0][1], "", "the column the glyph covers");
+        assert_eq!(rows[0][2], "本");
+        assert_eq!(rows[0][3], "");
+        assert_eq!(rows[0][4], "語");
+        assert_eq!(rows[0][5], "");
+        // And nothing past the text.
+        assert_eq!(rows[0][6], " ");
+    }
+
+    #[test]
+    fn a_combining_mark_joins_the_cell_before_it() {
+        // `e` then U+0301 is one character on screen and has to be one cell:
+        // given a cell of its own the mark combines with whatever the
+        // terminal drew there last.
+        let rows = cells("Cafe\u{301}!\n", 12, 2, 0);
+        assert_eq!(rows[0][0], "C");
+        assert_eq!(rows[0][3], "e\u{301}");
+        assert_eq!(rows[0][4], "!", "the next character keeps its own cell");
+    }
+
+    #[test]
+    fn a_lone_combining_mark_has_no_cell_to_join() {
+        // Nothing a terminal could draw, and a cell of its own would attach
+        // it to the character before it on screen, which is not in this row.
+        let rows = cells("\u{301}x\n", 8, 2, 0);
+        assert_eq!(rows[0][0], "x");
+    }
+
+    #[test]
+    fn a_wide_glyph_does_not_hang_over_the_right_edge() {
+        // Half a glyph is not a character, and the cell it would spill into
+        // belongs to the pane next door.
+        let rows = cells("a日本\n", 4, 2, 0);
+        assert_eq!(rows[0][0], "a");
+        assert_eq!(rows[0][1], "日");
+        assert_eq!(rows[0][2], "");
+        // Column 3 is the last one and the next glyph needs two.
+        assert_eq!(rows[0][3], " ");
+    }
+
+    #[test]
+    fn panning_onto_the_middle_of_a_wide_glyph_blanks_it() {
+        // A code row panned by one column starts inside the first glyph. A
+        // terminal cannot draw half of one, so the column it leaves visible
+        // is blank rather than filled with a character that is not there.
+        let rows = cells("```\n日本語\n```\n", 8, 3, 1);
+        assert_eq!(rows[0][0], " ", "the right half of 日");
+        assert_eq!(rows[0][1], "本");
+        assert_eq!(rows[0][2], "");
+        assert_eq!(rows[0][3], "語");
+    }
+
+    #[test]
+    fn a_tab_in_a_code_block_is_not_written_into_a_cell() {
+        // `Layout` counts a tab as no columns, so a cell holding one would
+        // put the painter and the wrap width at odds - and the terminal
+        // would jump to its next tab stop and shift the rest of the row.
+        let rows = cells("```\n\tx\n```\n", 8, 3, 0);
+        assert_eq!(rows[0][0], "x");
+    }
 
     #[test]
     fn match_ranges_are_case_insensitive_and_non_overlapping() {

@@ -43,6 +43,7 @@ const FIXTURES: &[&str] = &[
     "math",
     "footnotes",
     "syntax",
+    "wide",
 ];
 
 /// The tab width the editor goldens render at; matches the config default.
