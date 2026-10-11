@@ -136,6 +136,15 @@ pub struct Config {
     pub theme: ThemeName,
     /// Whether a newly opened view soft-wraps. `z` still toggles per view.
     pub wrap: bool,
+    /// Whether emi asks the terminal for mouse events: the wheel scrolls,
+    /// a click moves the focus, follows a link or ticks a checkbox.
+    ///
+    /// On by default, and worth knowing why it has a switch at all: while
+    /// emi is holding the mouse, the terminal's own click-and-drag text
+    /// selection is emi's instead. Most terminals still give it back on
+    /// Shift-drag, and `:copy` and `y` do not need the mouse, but anyone who
+    /// selects with the mouse by habit can have it back with `mouse = false`.
+    pub mouse: bool,
     /// Columns a tab character occupies in the editor. A tab in the source is
     /// one character to the buffer and to every cursor position; this is how
     /// many cells it is drawn across.
@@ -158,6 +167,7 @@ impl Default for Config {
             theme: ThemeName::Default,
             // Milestone 2 settled wrap on by default.
             wrap: true,
+            mouse: true,
             tab_width: 4,
             root: None,
             keys: None,

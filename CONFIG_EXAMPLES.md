@@ -15,12 +15,19 @@ looks exactly like having set the value.
 keymap    = "vim"      # vim (default) or modeless
 theme     = "default"  # default, light or minimal
 wrap      = true       # whether a newly opened view soft-wraps; `z` still toggles one
+mouse     = true       # wheel scrolls, click focuses a window or picks a tab
 tab_width = 4          # cells a tab character is drawn across in the editor
 root      = "/home/shawn/notes"   # where the browser and picker start
 ```
 
 Every key is optional. `root` defaults to the directory of the first file
 opened; the rest default to the values above.
+
+`mouse = false` is worth knowing about: while emi is holding the mouse, the
+terminal's own click-and-drag text selection goes to emi instead. Most
+terminals still give it back on Shift-drag, and `:copy plain|ansi|source` and
+the editor's `y` never needed the mouse, but anyone who selects text with the
+mouse out of habit can have it back.
 
 Precedence, for the two settings that have more than one source:
 

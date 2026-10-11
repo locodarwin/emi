@@ -115,6 +115,10 @@ would rather look than remember.
 | `i` | edit the source |
 | `q` or `Esc` | quit |
 
+The mouse works too: the wheel scrolls whatever the pointer is over, a click
+focuses a window, and a click on the tab bar picks that tab. `mouse = false`
+in the config gives the terminal its own text selection back.
+
 ## Tabs, splits and files
 
 | Key | Does |
@@ -181,6 +185,7 @@ is optional.
 keymap    = "vim"                # or "modeless"
 theme     = "default"            # or "light", or "minimal" (weight, no colour)
 wrap      = true                 # soft wrap new views; `z` still toggles one
+mouse     = true                 # wheel scrolls; click focuses a window
 tab_width = 4
 root      = "/home/you/notes"    # where the picker and browser start
 

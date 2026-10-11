@@ -249,38 +249,73 @@ pub fn paint_tabs(
         Role::Tab,
     );
 
-    let mut x = 0usize;
-    for (i, name) in names.iter().enumerate() {
-        if x >= width {
-            break;
-        }
-        let is_active = i == active;
-        let role = if is_active {
+    for (index, start, len) in tab_spans(names, width) {
+        let role = if index == active {
             Role::TabActive
         } else {
             Role::Tab
         };
-        let style = theme.style(role);
-        let label = format!(" {name} ");
-        let label_len = label.chars().count();
-        let take = label_len.min(width - x);
-        let clipped: String = label.chars().take(take).collect();
-        buf.set_stringn(area.x + x as u16, area.y, &clipped, take, style);
-        mark_row(&mut roles, area.y as usize, area.x as usize + x, take, role);
-        x += take;
+        let label = format!(" {} ", names[index]);
+        let clipped: String = label.chars().take(len).collect();
+        buf.set_stringn(
+            area.x + start as u16,
+            area.y,
+            &clipped,
+            len,
+            theme.style(role),
+        );
+        mark_row(
+            &mut roles,
+            area.y as usize,
+            area.x as usize + start,
+            len,
+            role,
+        );
         // Separator between tabs.
-        if x < width && i + 1 < names.len() {
-            buf.set_stringn(area.x + x as u16, area.y, "│", 1, bar_style);
+        let after = start + len;
+        if after < width && index + 1 < names.len() {
+            buf.set_stringn(area.x + after as u16, area.y, "\u{2502}", 1, bar_style);
             mark_row(
                 &mut roles,
                 area.y as usize,
-                area.x as usize + x,
+                area.x as usize + after,
                 1,
                 Role::Tab,
             );
-            x += 1;
         }
     }
+}
+
+/// Where each tab sits on the bar: `(index, start column, width)`, clipped to
+/// the bar and skipping any tab that does not fit at all.
+///
+/// The painter and the mouse read this, so a click lands on the tab the user
+/// can see rather than on one computed a second way.
+fn tab_spans(names: &[String], width: usize) -> Vec<(usize, usize, usize)> {
+    let mut out = Vec::new();
+    let mut x = 0usize;
+    for (index, name) in names.iter().enumerate() {
+        if x >= width {
+            break;
+        }
+        let label_len = format!(" {name} ").chars().count();
+        let len = label_len.min(width - x);
+        out.push((index, x, len));
+        x += len;
+        if x < width && index + 1 < names.len() {
+            x += 1; // the separator
+        }
+    }
+    out
+}
+
+/// The tab a column on the tab bar belongs to, if any. A click on a
+/// separator belongs to no tab.
+pub fn tab_at(names: &[String], width: usize, column: usize) -> Option<usize> {
+    tab_spans(names, width)
+        .into_iter()
+        .find(|(_, start, len)| column >= *start && column < start + len)
+        .map(|(index, _, _)| index)
 }
 
 /// Blank `rows` rows from the top of `area`, symbols as well as styles.
@@ -935,7 +970,7 @@ fn paint_overlay_lines(
 
 #[cfg(test)]
 mod tests {
-    use super::{Theme, find_match_ranges, paint};
+    use super::{Theme, find_match_ranges, paint, tab_at};
     use crate::core::layout::Layout;
     use crate::core::md::render;
     use crate::core::model::Role;
@@ -984,6 +1019,28 @@ mod tests {
             Some(&mut roles),
         );
         roles
+    }
+
+    #[test]
+    fn a_click_on_the_tab_bar_lands_on_the_tab_under_it() {
+        let names = vec!["a.md".to_string(), "bb.md".to_string()];
+        // ` a.md ` is columns 0 to 5, the separator is 6, ` bb.md ` is 7 to 13.
+        assert_eq!(tab_at(&names, 40, 0), Some(0));
+        assert_eq!(tab_at(&names, 40, 5), Some(0));
+        assert_eq!(tab_at(&names, 40, 6), None, "the separator is nobody's tab");
+        assert_eq!(tab_at(&names, 40, 7), Some(1));
+        assert_eq!(tab_at(&names, 40, 13), Some(1));
+        assert_eq!(tab_at(&names, 40, 14), None, "past the last tab");
+    }
+
+    #[test]
+    fn a_click_past_a_clipped_tab_bar_hits_nothing() {
+        // A bar too narrow for its tabs clips the last one it draws and
+        // draws no more. A click has to agree with what is there.
+        let names = vec!["one.md".to_string(), "two.md".to_string()];
+        assert_eq!(tab_at(&names, 8, 7), Some(0), "the first tab, clipped");
+        assert_eq!(tab_at(&names, 8, 9), None, "past the bar itself");
+        assert_eq!(tab_at(&[], 40, 0), None);
     }
 
     #[test]

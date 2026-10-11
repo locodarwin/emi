@@ -353,7 +353,20 @@ And two in task 4's committed keybinding code, found the same way:
 
 ### Milestone 7 - Polish, mouse, hardening, docs
 
-1. Mouse: wheel scroll, click links/checkboxes/tabs, drag split borders, SGR 1006.
+1. Mouse: wheel scroll, click links/checkboxes/tabs, drag split borders, SGR
+   1006. **Started 2026-10-11.** Done: capture (crossterm's turns on SGR 1006
+   among the older encodings, which is what carries a column past 223), the
+   wheel scrolling whatever the pointer is over without taking the focus, a
+   click focusing a window, and a click on the tab bar selecting that tab.
+   `mouse = false` in the config turns the whole thing off, because while emi
+   holds the mouse the terminal's own click-and-drag selection is emi's
+   instead - Shift-drag still gets it back in most terminals, and `:copy` and
+   `y` never needed the mouse.
+   Left: a click on a link, on a checkbox, and in the editor to place the
+   cursor (which needs the inverse of `edit::display_column`), and dragging a
+   split border. An overlay swallows the mouse entirely for now; clicking an
+   outline entry or a picker row to choose it is the obvious next thing after
+   the document itself.
 2. Large files: lazy parse or re-lex watermark so a hundred-thousand-row file stays responsive; a damage-pass over premature rendering.
 3. Correctness passes: wide characters and combining marks, CRLF files,
    non-UTF-8 error path, resizing from tiny sizes, terminal restoration on

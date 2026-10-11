@@ -9,7 +9,10 @@
 use std::io;
 use std::path::{Path, PathBuf};
 
-use crossterm::event::{self, Event, KeyCode, KeyModifiers};
+use crossterm::event::{
+    self, DisableMouseCapture, EnableMouseCapture, Event, KeyCode, KeyModifiers, MouseButton,
+    MouseEvent, MouseEventKind,
+};
 use crossterm::execute;
 use crossterm::terminal::{
     EnterAlternateScreen, LeaveAlternateScreen, disable_raw_mode, enable_raw_mode,
@@ -1034,6 +1037,43 @@ impl App {
     }
 
     /// Clamp one window's scroll so its viewport covers real rows.
+    /// Scroll one window, which is not necessarily the focused one: the mouse
+    /// wheel moves what the pointer is over.
+    fn scroll_view_by(&mut self, index: usize, down: bool, amount: usize, view_height: usize) {
+        if index >= self.views.len() {
+            return;
+        }
+        let scroll = self.views[index].scroll;
+        self.views[index].scroll = if down {
+            scroll.saturating_add(amount)
+        } else {
+            scroll.saturating_sub(amount)
+        };
+        self.clamp_view_scroll(index, view_height);
+    }
+
+    /// Whether anything is covering the document: an overlay, a panel, a
+    /// prompt or a confirmation.
+    ///
+    /// Mirrors the chain in `dispatch`, which decides the same thing for
+    /// keys. The in-file search bar is not among them: it is one row and the
+    /// document is still there to be read and scrolled.
+    fn overlay_open(&self) -> bool {
+        self.palette.is_some()
+            || self.picker.is_some()
+            || self.browser.is_some()
+            || self.file_search.is_some()
+            || self.replace.is_some()
+            || self.links_open
+            || self.stats_open
+            || self.diag_open
+            || self.outline_open
+            || self.command.is_some()
+            || self.confirm_quit
+            || self.confirm_replace
+            || self.confirm_create.is_some()
+    }
+
     fn clamp_view_scroll(&mut self, index: usize, view_height: usize) {
         let max = self.views[index]
             .layout
@@ -2912,7 +2952,10 @@ fn wait_for_quit(app: &mut App) -> io::Result<bool> {
 /// well as a clean exit, and a terminal that will not take one of these is
 /// not going to take a complaint about it either.
 fn restore_terminal() {
-    let _ = execute!(io::stdout(), LeaveAlternateScreen);
+    // The mouse first: a terminal left holding mouse reporting sends escape
+    // sequences into whatever runs next, which looks like a possessed shell.
+    // Disabling it when it was never enabled is a no-op.
+    let _ = execute!(io::stdout(), DisableMouseCapture, LeaveAlternateScreen);
     let _ = disable_raw_mode();
 }
 
@@ -2980,6 +3023,11 @@ pub fn run(app: &mut App) -> io::Result<()> {
     enable_raw_mode()?;
     let mut stdout = io::stdout();
     execute!(stdout, EnterAlternateScreen)?;
+    if app.config.mouse {
+        // crossterm's capture turns on SGR 1006 among the older encodings,
+        // which is what carries a column past 223.
+        execute!(stdout, EnableMouseCapture)?;
+    }
     // Both, and in this order. The hook runs *before* unwinding starts, so it
     // is what puts the terminal back in time for the default hook to print
     // the panic where the user can read it; the guard covers every other way
@@ -3504,11 +3552,73 @@ fn run_loop(
                     break;
                 }
             }
+            Event::Mouse(mouse) => {
+                app.status_message = None;
+                dispatch_mouse(app, mouse, &leaf_rects, size.width);
+            }
             Event::Resize(..) => {}
             _ => {}
         }
     }
     Ok(())
+}
+
+/// How many rows one notch of the wheel moves. Three is the convention every
+/// terminal application has settled on, and it is not configurable here
+/// because a terminal's own wheel acceleration already varies.
+const WHEEL_STEP: usize = 3;
+
+/// Route a mouse event. A mouse cannot quit emi, so this returns nothing.
+fn dispatch_mouse(app: &mut App, mouse: MouseEvent, leaves: &[(usize, Rect)], width: u16) {
+    // While an overlay or a confirmation is up, the mouse does nothing. The
+    // document underneath is not what the keys are talking to either, and a
+    // click that moved the focus behind an overlay would be a change with
+    // nothing on screen to show it.
+    if app.overlay_open() {
+        return;
+    }
+    let (column, row) = (mouse.column, mouse.row);
+    match mouse.kind {
+        // The wheel scrolls whatever the pointer is over and does not take
+        // the focus, which is what a terminal, a browser and an editor all
+        // do.
+        MouseEventKind::ScrollDown | MouseEventKind::ScrollUp => {
+            let Some(&(view, area)) = leaf_at(leaves, column, row) else {
+                return;
+            };
+            let down = mouse.kind == MouseEventKind::ScrollDown;
+            app.scroll_view_by(view, down, WHEEL_STEP, content_height(area));
+        }
+        MouseEventKind::Down(MouseButton::Left) => {
+            if row < TAB_HEIGHT as u16 {
+                if let Some(tab) = ui::tab_at(&app.tab_names(), width as usize, column as usize) {
+                    app.select_view(tab);
+                }
+                return;
+            }
+            if let Some(&(view, _)) = leaf_at(leaves, column, row) {
+                app.select_view(view);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// The window under a screen position, if any. A click on a split border or
+/// on the outline panel is over no window.
+fn leaf_at(leaves: &[(usize, Rect)], column: u16, row: u16) -> Option<&(usize, Rect)> {
+    leaves.iter().find(|(_, area)| {
+        column >= area.x
+            && column < area.x + area.width
+            && row >= area.y
+            && row < area.y + area.height
+    })
+}
+
+/// A window's content rows: its rectangle less the status line it draws as
+/// its own last row.
+fn content_height(area: Rect) -> usize {
+    area.height.saturating_sub(1) as usize
 }
 
 /// Route a key to the active mode. Returns `true` when the app should quit.
@@ -4580,13 +4690,15 @@ mod tests {
     use super::PaletteState;
     use super::SplitMode;
     use super::dispatch;
+    use super::dispatch_mouse;
     use super::resolve_args;
     use crate::core::config;
     use crate::core::config::{Config, Session, SessionView, ThemeName};
     use crate::core::edit::Cursor;
     use crate::core::model::Role;
     use crate::window::Direction;
-    use crossterm::event::{KeyCode, KeyModifiers};
+    use crossterm::event::{KeyCode, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
+    use ratatui::layout::Rect;
     use std::path::{Path, PathBuf};
     use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -4710,6 +4822,121 @@ mod tests {
         let path = temp_markdown(tag, body);
         let app = App::open(&path).expect("open app");
         (app, path)
+    }
+
+    /// Two windows side by side, as the event loop would hand them over.
+    fn two_panes() -> Vec<(usize, Rect)> {
+        vec![(0, Rect::new(0, 1, 40, 9)), (1, Rect::new(40, 1, 40, 9))]
+    }
+
+    fn mouse_at(kind: MouseEventKind, column: u16, row: u16) -> MouseEvent {
+        MouseEvent {
+            kind,
+            column,
+            row,
+            modifiers: KeyModifiers::NONE,
+        }
+    }
+
+    #[test]
+    fn the_wheel_scrolls_the_window_under_the_pointer() {
+        // Not the focused one. A terminal, a browser and an editor all scroll
+        // what the pointer is over, and taking the focus with the wheel would
+        // move the cursor somewhere the user did not click.
+        let long = "A paragraph.\n\n".repeat(60);
+        let (mut app, path) = open_one("wheel", &long);
+        app.split(SplitMode::Split(Direction::SideBySide));
+        app.active = 0;
+        let panes = two_panes();
+
+        dispatch_mouse(
+            &mut app,
+            mouse_at(MouseEventKind::ScrollDown, 50, 4),
+            &panes,
+            80,
+        );
+        assert_eq!(app.views[1].scroll, super::WHEEL_STEP);
+        assert_eq!(app.views[0].scroll, 0, "the other window stayed put");
+        assert_eq!(app.active, 0, "and the focus did not move");
+
+        dispatch_mouse(
+            &mut app,
+            mouse_at(MouseEventKind::ScrollUp, 50, 4),
+            &panes,
+            80,
+        );
+        assert_eq!(app.views[1].scroll, 0);
+        // Scrolling up at the top stays at the top rather than wrapping.
+        dispatch_mouse(
+            &mut app,
+            mouse_at(MouseEventKind::ScrollUp, 50, 4),
+            &panes,
+            80,
+        );
+        assert_eq!(app.views[1].scroll, 0);
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn a_click_in_a_window_focuses_it() {
+        let (mut app, path) = open_one("focus", "# One\n\ntext\n");
+        app.split(SplitMode::Split(Direction::SideBySide));
+        app.active = 0;
+        let panes = two_panes();
+        dispatch_mouse(
+            &mut app,
+            mouse_at(MouseEventKind::Down(MouseButton::Left), 50, 4),
+            &panes,
+            80,
+        );
+        assert_eq!(app.active, 1);
+        dispatch_mouse(
+            &mut app,
+            mouse_at(MouseEventKind::Down(MouseButton::Left), 5, 4),
+            &panes,
+            80,
+        );
+        assert_eq!(app.active, 0);
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn a_click_on_the_tab_bar_selects_that_tab() {
+        let (mut app, path) = open_one("tabclick", "# One\n");
+        app.split(SplitMode::Split(Direction::SideBySide));
+        app.active = 0;
+        // Row zero is the tab bar, whatever the windows below it are.
+        let names = app.tab_names();
+        let second = names[0].chars().count() + 3 + 2;
+        dispatch_mouse(
+            &mut app,
+            mouse_at(MouseEventKind::Down(MouseButton::Left), second as u16, 0),
+            &two_panes(),
+            80,
+        );
+        assert_eq!(app.active, 1);
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn an_overlay_swallows_the_mouse() {
+        // The document underneath is not what the keys are talking to
+        // either, and a click that moved the focus behind an overlay would
+        // be a change with nothing on screen to show it.
+        let long = "A paragraph.\n\n".repeat(60);
+        let (mut app, path) = open_one("overlaymouse", &long);
+        app.split(SplitMode::Split(Direction::SideBySide));
+        app.active = 0;
+        app.stats_open = true;
+        dispatch_mouse(
+            &mut app,
+            mouse_at(MouseEventKind::ScrollDown, 50, 4),
+            &two_panes(),
+            80,
+        );
+        assert_eq!(app.views[1].scroll, 0);
+        assert_eq!(app.active, 0);
+        let _ = std::fs::remove_file(&path);
     }
 
     #[test]
