@@ -341,7 +341,7 @@ And two in task 4's committed keybinding code, found the same way:
 5. **DONE** Image placeholders: `M` walks the images, puts each placeholder
    at the top of the pane and names its target. Inline preview stays
    deferred.
-6. **DONE** Code syntax highlighting: a table-driven lexer for the v1 set, **settled 2026-10-10** - AutoIt (`.au3`), C, C++, C#, Python, Markdown. More languages later, and each is a table rather than code. Five token roles - keyword, string, comment, number, meta - and everything else in a block keeps `CodeBlock`, so a block that fails to highlight degrades to the plain look rather than to nonsense. A fence naming a language emi does not know keeps that plain look too; guessing would paint Rust's `fn` as an identifier and `'a` as an unterminated character literal.
+6. **DONE** Code syntax highlighting: a table-driven lexer. The v1 set was **settled 2026-10-10** - AutoIt (`.au3`), C, C++, C#, Python, Markdown - and **grew on 2026-10-11** by Rust, shell, JSON, TOML and YAML, which is eleven languages and the same one scanner. Each is a table rather than code, which is what made the second five an afternoon rather than a milestone. Five token roles - keyword, string, comment, number, meta - and everything else in a block keeps `CodeBlock`, so a block that fails to highlight degrades to the plain look rather than to nonsense. A fence naming a language emi does not know keeps that plain look too; guessing would paint Go's `func` as an identifier and leave its backtick raw string running to the end of the block. Rust was the example here until it joined the set, and it is the reason the scanner grew a character literal that holds exactly one character: a lifetime shares the quote, and an unterminated literal would have painted the rest of the file as a string.
    Two things went differently from the plan. Markdown is lexed by its own line lexer and **not** by comrak: what a markdown fence shows is source, and comrak hands back an AST whose inline text is already unescaped and reordered, so painting the source from it would mean mapping every span back to a column it no longer records. A line lexer is exact, and it is the only one of the six that paints with markdown's own roles. Under one rule: an inline construct paints whole, delimiters included, and so does a heading line, while a block gutter - a bullet, a number, a quote bar, a task box - paints only its marker and leaves its text to be lexed.
    A fence inside the markdown fence is **not** highlighted as whatever it names. Its own fence lines paint as meta and its content stays plain code, because the reader is being shown a markdown document and lexing its example as C would leave no way to see where the example stops and the document resumes.
 7. **DONE** Export: standalone HTML with embedded styles, and PDF by handing that HTML to a converter, **settled 2026-10-10**. `:export-html` writes `notes.html` beside `notes.md`, overwriting it the way every other markdown-to-HTML tool does and naming it in the status line. `:export-pdf` writes the same HTML to a temp file and runs the first converter it finds on `PATH`; with none installed it keeps the HTML as `notes.html` and names the four it looked for. `export.pdf_command` replaces the probe with a template taking `{html}` and `{pdf}`, and a configured command that is missing is an error rather than a reason to fall back: setting it was the act of choosing. No new Rust dependency.
@@ -422,10 +422,16 @@ And two in task 4's committed keybinding code, found the same way:
   threaded in the way the editor's `source_doc` already has it. Dropping it in
   the meantime keeps the row honest about its columns; the buffer and `:copy
   source` still have the tab.
-- Rust is not in the v1 highlighting set, which emi's own documentation
-  notices: every code block in `README.md`, in `HANDOFF.md` and in the `code`
-  fixture is Rust, and all of them keep the plain look. It is the obvious
-  first addition whenever the set grows, and it needs nothing but a table.
+- ~~Rust is not in the v1 highlighting set.~~ **Settled 2026-10-11:** Shawn
+  asked for Rust, shell, JSON, TOML and YAML, so emi highlights eleven
+  languages. Rust because emi is written in it and its own documentation was
+  reading as plain text; the shell and the three data formats because a
+  markdown file that documents a program is mostly made of them. Three
+  scanner features came with them, each for one language that could not be
+  described without it: a character literal that holds exactly one character
+  (Rust's lifetimes share the quote), a line comment that only opens at the
+  start of a word (the shell's `${#array}`), and a word before a colon
+  reading as a key (YAML is nothing else).
 - Links inside embedded content are not collected, so `L` and the broken-link
   diagnostics only see the host document's own links. Deliberate for now: a
   link list that mixes two files' links has no way to say which is which.

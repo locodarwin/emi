@@ -46,9 +46,9 @@ prefer.
 - **Rendering** of headings, emphasis, inline and fenced code, blockquotes,
   tables, task lists, strikethrough, autolinks, frontmatter, `> [!NOTE]`
   callouts, `$x$` math, footnotes and image placeholders.
-- **Syntax highlighting** for AutoIt, C, C++, C#, Python and Markdown, from a
-  table per language. A fence naming anything else is left alone rather than
-  lexed by the nearest guess.
+- **Syntax highlighting** for AutoIt, C, C++, C#, Markdown, Python, Rust,
+  shell, JSON, TOML and YAML, from a table per language. A fence naming
+  anything else is left alone rather than lexed by the nearest guess.
 - **Wikilinks and transclusion.** `L` follows a link; `![[note]]` on a line of
   its own pulls that file in behind a gutter, and `![[note#Heading]]` pulls in
   one section.

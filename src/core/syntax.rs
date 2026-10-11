@@ -105,8 +105,32 @@ struct Tokens {
     /// After an `include`-like directive, `<name>` on the same line is a
     /// header name rather than two comparisons.
     angle_headers: bool,
-    /// C++ raw strings: `R"delim(anything at all)delim"`.
-    raw_strings: bool,
+    /// Raw strings, which differ enough between languages to be named
+    /// rather than flagged.
+    raw_strings: Raw,
+    /// A `'...'` holding exactly one character or one escape is a character
+    /// literal, and a `'` that is not that is not a literal at all. This is
+    /// Rust, where `'a` is a lifetime: treating it as an unterminated
+    /// literal would paint the rest of the line as a string, which is the
+    /// failure this whole module is meant to avoid.
+    char_literal: bool,
+    /// A line comment only starts a comment at the beginning of a word,
+    /// which is the shell's rule and the reason `${#var}` is not a comment.
+    comment_needs_word_start: bool,
+    /// At the head of a line, a word followed by `:` is a key rather than an
+    /// identifier. YAML is nothing but these, and without it a YAML block
+    /// highlights its strings and nothing else.
+    key_before_colon: bool,
+}
+
+/// The raw-string forms the scanner knows.
+#[derive(PartialEq, Eq)]
+enum Raw {
+    None,
+    /// `R"delim(...)delim"`, closing on the delimiter the source chose.
+    Cpp,
+    /// `r#"..."#`, closing on a quote and the same number of hashes.
+    Rust,
 }
 
 /// Tables with nothing turned on, for `..` to fill the rest.
@@ -120,7 +144,10 @@ const TOKENS: Tokens = Tokens {
     meta_starts: &[],
     directive_sigils: &[],
     angle_headers: false,
-    raw_strings: false,
+    raw_strings: Raw::None,
+    char_literal: false,
+    comment_needs_word_start: false,
+    key_before_colon: false,
 };
 
 /// Find the language a fence's info string names, if it is one emi knows.
@@ -256,7 +283,13 @@ fn lex_code(t: &Tokens, line: &str, state: &mut State) -> Vec<Span> {
             continue;
         }
 
-        if t.line_comments.iter().any(|open| rest.starts_with(open)) {
+        // `word_start` is true at the head of a line and after whitespace.
+        // In the shell a `#` only opens a comment there, which is what keeps
+        // `${#var}` and `http://x#y` from swallowing the rest of the line.
+        let word_start = i == 0 || line[..i].ends_with(char::is_whitespace);
+        if (word_start || !t.comment_needs_word_start)
+            && t.line_comments.iter().any(|open| rest.starts_with(open))
+        {
             push_span(&mut out, Role::CodeComment, rest);
             return out;
         }
@@ -282,9 +315,7 @@ fn lex_code(t: &Tokens, line: &str, state: &mut State) -> Vec<Span> {
             continue;
         }
 
-        if t.raw_strings
-            && let Some((open_len, close)) = raw_string_open(rest)
-        {
+        if let Some((open_len, close)) = raw_string_open(&t.raw_strings, rest) {
             match scan_string(line, i + open_len, &close, false, false) {
                 Some(end) => {
                     push_span(&mut out, Role::CodeString, &line[i..end]);
@@ -300,6 +331,15 @@ fn lex_code(t: &Tokens, line: &str, state: &mut State) -> Vec<Span> {
                     return out;
                 }
             }
+            head = false;
+            continue;
+        }
+
+        if t.char_literal
+            && let Some(width) = char_literal(rest)
+        {
+            push_span(&mut out, Role::CodeString, &rest[..width]);
+            i += width;
             head = false;
             continue;
         }
@@ -332,6 +372,23 @@ fn lex_code(t: &Tokens, line: &str, state: &mut State) -> Vec<Span> {
             }
             head = false;
             continue;
+        }
+
+        if t.key_before_colon && head {
+            // A list marker is structure, not text, and what follows it is
+            // still the head of its line: `- name: value` holds a key.
+            if let Some(dash) = rest.strip_prefix("- ") {
+                let _ = dash;
+                push_span(&mut out, Role::CodeMeta, &rest[..2]);
+                i += 2;
+                continue;
+            }
+            if let Some(width) = key_word(rest) {
+                push_span(&mut out, Role::CodeMeta, &rest[..width]);
+                i += width;
+                head = false;
+                continue;
+            }
         }
 
         if head
@@ -449,10 +506,34 @@ fn string_open(rule: &StringRule, rest: &str) -> Option<usize> {
     best
 }
 
-/// A C++ raw string's opening length and the closing sequence the source
-/// chose: `R"xyz(` closes on `)xyz"` and nothing else, which is the point of
-/// the form.
-fn raw_string_open(rest: &str) -> Option<(usize, String)> {
+/// A raw string's opening length and the closing sequence the source chose.
+///
+/// Both forms exist to hold a quote, and both let the source pick a closer
+/// no sane content will contain: `R"xyz(` closes on `)xyz"` and nothing
+/// else, `r##"` on `"##`.
+fn raw_string_open(kind: &Raw, rest: &str) -> Option<(usize, String)> {
+    match kind {
+        Raw::None => None,
+        Raw::Cpp => cpp_raw_string(rest),
+        Raw::Rust => rust_raw_string(rest),
+    }
+}
+
+/// `r"..."`, `r#"..."#`, `br##"..."##`.
+fn rust_raw_string(rest: &str) -> Option<(usize, String)> {
+    let body = rest
+        .strip_prefix("br")
+        .or_else(|| rest.strip_prefix("rb"))
+        .or_else(|| rest.strip_prefix('r'))?;
+    let hashes = body.chars().take_while(|c| *c == '#').count();
+    if !body[hashes..].starts_with('"') {
+        return None;
+    }
+    let open = rest.len() - body.len() + hashes + 1;
+    Some((open, format!("\"{}", "#".repeat(hashes))))
+}
+
+fn cpp_raw_string(rest: &str) -> Option<(usize, String)> {
     let mut at = 0;
     for prefix in ["u8", "L", "u", "U"] {
         if rest.starts_with(prefix) {
@@ -477,13 +558,81 @@ fn raw_string_open(rest: &str) -> Option<(usize, String)> {
     Some((end + 1, format!("){delim}\"")))
 }
 
-/// The length of a directive's sigil and word, as in `#include` or
-/// `@functools.cache`.
+/// The length of a directive's sigil and what follows it: `#include`,
+/// `@functools.cache`, a Rust attribute `#[derive(Debug)]` or `#![allow(x)]`,
+/// a TOML table header `[server.http]`.
+///
+/// A bracketed body runs to its matching `]` rather than to the first
+/// non-word character, because all of an attribute is the toolchain's and
+/// painting `#[derive` and leaving `(Debug)]` as operators says the opposite.
 fn directive_word(rest: &str) -> Option<usize> {
-    let word = rest[step(rest)..]
+    let sigil = step(rest);
+    // `#![allow(..)]` is the same thing as `#[derive(..)]` one level up.
+    let body = sigil + usize::from(rest[sigil..].starts_with('!'));
+    if rest[body..].starts_with('[') || rest.starts_with('[') {
+        let from = if rest.starts_with('[') { 0 } else { body };
+        return bracket_group(&rest[from..]).map(|len| from + len);
+    }
+    let word = rest[sigil..]
         .find(|c: char| !(c.is_alphanumeric() || c == '_' || c == '-' || c == '.'))
-        .unwrap_or(rest.len() - step(rest));
-    (word > 0).then(|| step(rest) + word)
+        .unwrap_or(rest.len() - sigil);
+    (word > 0).then_some(sigil + word)
+}
+
+/// The length of a `[...]` group, counting nesting, or `None` if it does not
+/// close on this line.
+fn bracket_group(rest: &str) -> Option<usize> {
+    let mut depth = 0usize;
+    for (at, ch) in rest.char_indices() {
+        match ch {
+            '[' => depth += 1,
+            ']' => {
+                depth -= 1;
+                if depth == 0 {
+                    return Some(at + 1);
+                }
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+/// The length of a `'x'` or `'\n'` character literal, and nothing else.
+///
+/// Rust's lifetimes share the quote: `&'a str` is not a literal and must not
+/// start one, or the rest of the line paints as a string. A literal holds one
+/// character, or a backslash and an escape, and closes immediately after it.
+fn char_literal(rest: &str) -> Option<usize> {
+    let body = rest.strip_prefix('\'')?;
+    if let Some(escape) = body.strip_prefix('\\') {
+        // `'\n'`, `'\''`, `'\u{1F600}'`. The first character after the
+        // backslash is part of the escape whatever it is, so the search for
+        // the closing quote starts past it: in `'\''` the quote in the
+        // middle is the escaped one.
+        let first = escape.chars().next()?;
+        let end = escape[first.len_utf8()..].find('\'')?;
+        // A quote that far away is not this literal's, it is the next one's.
+        return (end <= 10).then_some(2 + first.len_utf8() + end + 1);
+    }
+    let ch = body.chars().next()?;
+    body[ch.len_utf8()..]
+        .starts_with('\'')
+        .then_some(1 + ch.len_utf8() + 1)
+}
+
+/// The length of a key and its colon at the head of a line, as in YAML's
+/// `name: value`. The colon has to be followed by space or end of line, or
+/// `http://x` would be a key.
+fn key_word(rest: &str) -> Option<usize> {
+    let word = rest
+        .find(|c: char| !(c.is_alphanumeric() || "_-./".contains(c)))
+        .unwrap_or(rest.len());
+    if word == 0 || !rest[word..].starts_with(':') {
+        return None;
+    }
+    let after = &rest[word + 1..];
+    (after.is_empty() || after.starts_with(char::is_whitespace)).then_some(word)
 }
 
 fn include_like(directive: &str) -> bool {
@@ -847,7 +996,238 @@ static LANGUAGES: &[Language] = &[
         aliases: &["md", "mkd", "mdown"],
         rules: Rules::Markdown,
     },
+    Language {
+        name: "rust",
+        aliases: &["rs"],
+        rules: Rules::Tokens(RUST),
+    },
+    Language {
+        name: "shell",
+        aliases: &["sh", "bash", "zsh", "ksh"],
+        rules: Rules::Tokens(SHELL),
+    },
+    Language {
+        name: "json",
+        aliases: &["jsonc"],
+        rules: Rules::Tokens(JSON),
+    },
+    Language {
+        name: "toml",
+        aliases: &[],
+        rules: Rules::Tokens(TOML),
+    },
+    Language {
+        name: "yaml",
+        aliases: &["yml"],
+        rules: Rules::Tokens(YAML),
+    },
 ];
+
+/// Rust. Added 2026-10-11, after the v1 six: emi is written in it and every
+/// code block in emi's own documentation was keeping the plain look.
+const RUST: Tokens = Tokens {
+    keyword_sets: &[RUST_KEYWORDS, RUST_PRIMITIVES],
+    line_comments: &["//"],
+    // Rust's block comments nest and this scanner closes on the first `*/`.
+    // Rare enough inside a fragment to leave as it is.
+    block_comments: &[("/*", "*/")],
+    strings: RUST_STRINGS,
+    // `#[derive(Debug)]` and `#![allow(dead_code)]`, which run to the
+    // matching bracket rather than to the first non-word character.
+    directive_sigils: &['#'],
+    raw_strings: Raw::Rust,
+    // `'a'` is a character and `'a` is a lifetime.
+    char_literal: true,
+    ..TOKENS
+};
+
+const RUST_STRINGS: &[StringRule] = &[
+    StringRule {
+        prefixes: &["b", "c"],
+        escape: true,
+        ..STRING
+    },
+    StringRule {
+        escape: true,
+        ..STRING
+    },
+];
+
+const RUST_KEYWORDS: &[&str] = &[
+    "as",
+    "async",
+    "await",
+    "break",
+    "const",
+    "continue",
+    "crate",
+    "dyn",
+    "else",
+    "enum",
+    "extern",
+    "false",
+    "fn",
+    "for",
+    "if",
+    "impl",
+    "in",
+    "let",
+    "loop",
+    "macro_rules",
+    "match",
+    "mod",
+    "move",
+    "mut",
+    "pub",
+    "ref",
+    "return",
+    "self",
+    "static",
+    "struct",
+    "super",
+    "trait",
+    "true",
+    "type",
+    "union",
+    "unsafe",
+    "use",
+    "where",
+    "while",
+    "Self",
+];
+
+/// The primitive types. Not keywords to the compiler, and every bit as much
+/// the language as `fn` is to someone reading a fragment of it.
+const RUST_PRIMITIVES: &[&str] = &[
+    "bool", "char", "f32", "f64", "i8", "i16", "i32", "i64", "i128", "isize", "str", "u8", "u16",
+    "u32", "u64", "u128", "usize",
+];
+
+/// POSIX shell and bash.
+const SHELL: Tokens = Tokens {
+    keyword_sets: &[SHELL_KEYWORDS],
+    line_comments: &["#"],
+    strings: SHELL_STRINGS,
+    // `$VAR`, `$1`, `$?`: the sigil is part of the name, and what it names
+    // comes from outside the script.
+    ident_starts: &['$'],
+    meta_starts: &['$'],
+    // A `#` opens a comment only at the start of a word. Otherwise
+    // `${#array}` and `http://host/path#anchor` take the rest of the line.
+    comment_needs_word_start: true,
+    ..TOKENS
+};
+
+/// A single-quoted shell string has no escapes whatsoever, which is the
+/// whole point of it. `$'...'` is the form that does.
+const SHELL_STRINGS: &[StringRule] = &[
+    StringRule {
+        prefixes: &["$"],
+        open: "'",
+        close: "'",
+        escape: true,
+        ..STRING
+    },
+    StringRule {
+        open: "'",
+        close: "'",
+        ..STRING
+    },
+    StringRule {
+        escape: true,
+        multiline: true,
+        ..STRING
+    },
+];
+
+const SHELL_KEYWORDS: &[&str] = &[
+    "alias", "break", "case", "continue", "coproc", "declare", "do", "done", "elif", "else",
+    "esac", "eval", "exec", "exit", "export", "fi", "for", "function", "if", "in", "local",
+    "readonly", "return", "select", "set", "shift", "source", "then", "time", "trap", "typeset",
+    "unalias", "unset", "until", "while",
+];
+
+/// JSON, with no comments at all: `//` in a JSON file is a syntax error, and
+/// painting it as a comment would say otherwise.
+const JSON: Tokens = Tokens {
+    keyword_sets: &[&["true", "false", "null"]],
+    strings: &[StringRule {
+        escape: true,
+        ..STRING
+    }],
+    ..TOKENS
+};
+
+const TOML: Tokens = Tokens {
+    keyword_sets: &[&["true", "false", "inf", "nan"]],
+    line_comments: &["#"],
+    strings: TOML_STRINGS,
+    // `[table]` and `[[array.of.tables]]`, to the matching bracket.
+    directive_sigils: &['['],
+    ..TOKENS
+};
+
+/// Triple quotes before single ones, and a literal string takes no escapes:
+/// in `'C:\path\'` the backslashes are backslashes, which is why TOML has
+/// the form.
+const TOML_STRINGS: &[StringRule] = &[
+    StringRule {
+        open: "\"\"\"",
+        close: "\"\"\"",
+        escape: true,
+        multiline: true,
+        ..STRING
+    },
+    StringRule {
+        open: "'''",
+        close: "'''",
+        multiline: true,
+        ..STRING
+    },
+    StringRule {
+        escape: true,
+        ..STRING
+    },
+    StringRule {
+        open: "'",
+        close: "'",
+        ..STRING
+    },
+];
+
+/// YAML. Keys are the whole shape of the thing, so they paint as meta: a
+/// block of it without them highlights its strings and nothing else.
+const YAML: Tokens = Tokens {
+    keyword_sets: &[YAML_CONSTANTS],
+    // YAML 1.1 reads `True`, `TRUE` and `true` as one word, and so does
+    // every tool people actually feed these files to.
+    fold_case: true,
+    line_comments: &["#"],
+    strings: YAML_STRINGS,
+    // `&anchor` and `*alias`.
+    ident_starts: &['&', '*'],
+    meta_starts: &['&', '*'],
+    comment_needs_word_start: true,
+    key_before_colon: true,
+    ..TOKENS
+};
+
+/// A single-quoted YAML string doubles the quote to escape it, the way AutoIt
+/// and a C# verbatim string do. The double-quoted one takes backslashes.
+const YAML_STRINGS: &[StringRule] = &[
+    StringRule {
+        escape: true,
+        ..STRING
+    },
+    StringRule {
+        open: "'",
+        close: "'",
+        doubled: true,
+        ..STRING
+    },
+];
+
+const YAML_CONSTANTS: &[&str] = &["true", "false", "null", "yes", "no", "on", "off"];
 
 /// AutoIt. Keywords fold case because the language does: `If` and `IF` are
 /// the same word, and script in the wild is written both ways.
@@ -945,7 +1325,7 @@ const C: Tokens = Tokens {
 /// sets is for.
 const CPP: Tokens = Tokens {
     keyword_sets: &[C_KEYWORDS, CPP_KEYWORDS],
-    raw_strings: true,
+    raw_strings: Raw::Cpp,
     ..C
 };
 
@@ -1384,6 +1764,27 @@ mod tests {
             "# A heading\n\n- a bullet with `code` and a [link](x.md)\n> quoted *text*\n\
              ```c\nint x = 1;\n```\n| a | b |\n|---|---|\n",
         ),
+        (
+            "rs",
+            "#[derive(Debug)]\nstruct S<'a> { s: &'a str }\n\
+             fn main() { let r = r#\"a \" b\"#; println!(\"{r}\"); }\n",
+        ),
+        (
+            "sh",
+            "#!/bin/sh\nset -eu\nfor f in \"$@\"; do\n  echo \"${#f} ${f}\" # count\ndone\n",
+        ),
+        (
+            "json",
+            "{\n  \"name\": \"emi\",\n  \"ok\": true,\n  \"n\": -1.5e3,\n  \"a\": [1, null]\n}\n",
+        ),
+        (
+            "toml",
+            "# a comment\n[package]\nname = \"emi\"\nedition = 2024\n\n[[bin]]\npath = 'src\\main.rs'\n",
+        ),
+        (
+            "yaml",
+            "name: tests\non:\n  push:\n    branches: [main]\njobs:\n  build:\n    steps:\n      - uses: actions/checkout@v4\n",
+        ),
     ];
 
     #[test]
@@ -1415,10 +1816,10 @@ mod tests {
 
     #[test]
     fn a_language_emi_does_not_know_is_left_unhighlighted() {
-        // Guessing would be worse than the plain look: a block of Rust
-        // lexed by the C tables would paint `fn` as an identifier and
-        // `'a` as an unterminated character literal.
-        for info in ["", "   ", "rust", "text", "go", "javascript", "html"] {
+        // Guessing would be worse than the plain look. Go lexed by the C
+        // tables would paint `func` as an identifier and leave a backtick
+        // raw string running to the end of the block.
+        for info in ["", "   ", "text", "go", "javascript", "html", "ruby"] {
             assert!(language(info).is_none(), "{info:?}");
         }
     }
@@ -1636,6 +2037,189 @@ mod tests {
         let painted = paint("py", "@app.route(\"/x\")\ndef x(): pass\n");
         assert_eq!(runs(&painted, Role::CodeMeta), ["@app.route"]);
         assert_eq!(runs(&painted, Role::CodeString), ["\"/x\""]);
+    }
+
+    #[test]
+    fn a_rust_lifetime_is_not_an_unterminated_character_literal() {
+        // The reason Rust was not in the v1 set with a borrowed C table: a
+        // `'a` that opened a literal would paint the rest of the line, and
+        // every line after it, as a string.
+        let painted = paint("rs", "fn f<'a>(s: &'a str) -> char { 'x' }\n");
+        assert_eq!(runs(&painted, Role::CodeString), ["'x'"]);
+        assert_eq!(
+            runs(&painted, Role::CodeKeyword),
+            ["fn", "str", "char"],
+            "and the line is still lexed after the lifetime"
+        );
+    }
+
+    #[test]
+    fn a_rust_character_literal_holds_one_character_or_one_escape() {
+        let painted = paint(
+            "rs",
+            "let a = 'x'; let b = '\\n'; let c = '\\''; let d = '\\u{1F600}';\n",
+        );
+        assert_eq!(
+            runs(&painted, Role::CodeString),
+            ["'x'", "'\\n'", "'\\''", "'\\u{1F600}'"]
+        );
+    }
+
+    #[test]
+    fn a_rust_raw_string_closes_on_its_own_hashes() {
+        let painted = paint("rs", "let s = r#\"a \" inside\"#;\nlet t = r\"plain\";\n");
+        assert_eq!(
+            runs(&painted, Role::CodeString),
+            ["r#\"a \" inside\"#", "r\"plain\""]
+        );
+    }
+
+    #[test]
+    fn a_rust_attribute_is_the_toolchains_and_paints_whole() {
+        // `#[derive(Debug)]` painted as `#[derive` plus some operators would
+        // say the parentheses are program text.
+        let painted = paint(
+            "rs",
+            "#![allow(dead_code)]\n#[derive(Debug, Clone)]\nstruct S;\n",
+        );
+        assert_eq!(
+            runs(&painted, Role::CodeMeta),
+            ["#![allow(dead_code)]", "#[derive(Debug, Clone)]"]
+        );
+        assert_eq!(runs(&painted, Role::CodeKeyword), ["struct"]);
+    }
+
+    #[test]
+    fn rust_primitives_read_as_part_of_the_language() {
+        let painted = paint("rust", "let n: u32 = 1; let s: &str = \"x\";\n");
+        assert_eq!(
+            runs(&painted, Role::CodeKeyword),
+            ["let", "u32", "let", "str"]
+        );
+    }
+
+    #[test]
+    fn a_shell_hash_is_a_comment_only_at_the_start_of_a_word() {
+        // `${#array}` is a length and `url#anchor` is a fragment. Reading
+        // either as a comment takes the rest of the line with it.
+        let painted = paint("sh", "echo ${#names} # how many\ncurl http://host/p#frag\n");
+        assert_eq!(runs(&painted, Role::CodeComment), ["# how many"]);
+        let second: String = painted[1].iter().map(|(_, text)| text.as_str()).collect();
+        assert_eq!(second, "curl http://host/p#frag");
+    }
+
+    #[test]
+    fn a_shell_single_quoted_string_has_no_escapes() {
+        // `'\''` is not an escape: the string ends at the second quote.
+        let painted = paint("bash", "echo 'a \\ b' \"c $HOME\"\n");
+        assert_eq!(
+            runs(&painted, Role::CodeString),
+            ["'a \\ b'", "\"c $HOME\""]
+        );
+    }
+
+    #[test]
+    fn a_shell_variable_keeps_its_sigil_and_reads_as_the_outside() {
+        let painted = paint("sh", "export PATH=$HOME/bin:$1\n");
+        assert_eq!(runs(&painted, Role::CodeKeyword), ["export"]);
+        assert_eq!(runs(&painted, Role::CodeMeta), ["$HOME", "$1"]);
+    }
+
+    #[test]
+    fn shell_control_flow_reads_as_keywords() {
+        let painted = paint("sh", "if [ -f x ]; then echo y; else echo n; fi\n");
+        assert_eq!(
+            runs(&painted, Role::CodeKeyword),
+            ["if", "then", "else", "fi"]
+        );
+    }
+
+    #[test]
+    fn json_has_no_comments_because_json_has_no_comments() {
+        // A `//` here is a syntax error in the file, and painting it as a
+        // comment would tell the reader the opposite.
+        let painted = paint("json", "{\"a\": 1, \"b\": // not a comment\n");
+        assert!(runs(&painted, Role::CodeComment).is_empty());
+        assert_eq!(runs(&painted, Role::CodeString), ["\"a\"", "\"b\""]);
+        assert_eq!(runs(&painted, Role::CodeNumber), ["1"]);
+    }
+
+    #[test]
+    fn json_constants_are_the_only_words_in_it() {
+        let painted = paint("json", "{\"ok\": true, \"gone\": null, \"n\": -2.5e3}\n");
+        assert_eq!(runs(&painted, Role::CodeKeyword), ["true", "null"]);
+        assert_eq!(runs(&painted, Role::CodeNumber), ["2.5e3"]);
+    }
+
+    #[test]
+    fn a_toml_table_header_paints_whole() {
+        let painted = paint(
+            "toml",
+            "[server.http]\nport = 8080\n\n[[hosts]]\nname = \"a\"\n",
+        );
+        assert_eq!(
+            runs(&painted, Role::CodeMeta),
+            ["[server.http]", "[[hosts]]"]
+        );
+        assert_eq!(runs(&painted, Role::CodeNumber), ["8080"]);
+    }
+
+    #[test]
+    fn a_toml_literal_string_keeps_its_backslashes() {
+        // The form exists so a Windows path does not need doubling.
+        let painted = paint("toml", "path = 'C:\\temp\\x'\nre = \"a\\tb\"\n");
+        assert_eq!(
+            runs(&painted, Role::CodeString),
+            ["'C:\\temp\\x'", "\"a\\tb\""]
+        );
+    }
+
+    #[test]
+    fn a_yaml_key_is_the_shape_of_the_file() {
+        let painted = paint("yaml", "name: emi\nversion: 1\nnested:\n  inner: true\n");
+        assert_eq!(
+            runs(&painted, Role::CodeMeta),
+            ["name", "version", "nested", "inner"]
+        );
+        assert_eq!(runs(&painted, Role::CodeKeyword), ["true"]);
+    }
+
+    #[test]
+    fn a_yaml_list_item_still_holds_a_key() {
+        let painted = paint(
+            "yml",
+            "steps:\n  - uses: actions/checkout@v4\n  - run: make test\n",
+        );
+        // The marker and the key that follows it are both structure, and
+        // adjacent runs of one role are one span.
+        assert_eq!(runs(&painted, Role::CodeMeta), ["steps", "- uses", "- run"]);
+    }
+
+    #[test]
+    fn a_yaml_constant_folds_its_case_and_a_url_is_not_a_key() {
+        let painted = paint(
+            "yaml",
+            "debug: TRUE\nwatch: Off\nsee: http://example.com/x\n",
+        );
+        assert_eq!(runs(&painted, Role::CodeKeyword), ["TRUE", "Off"]);
+        // `http` is a key only if its colon is followed by a space.
+        assert_eq!(runs(&painted, Role::CodeMeta), ["debug", "watch", "see"]);
+    }
+
+    #[test]
+    fn a_yaml_anchor_and_alias_read_as_structure() {
+        let painted = paint("yaml", "base: &defaults\n  a: 1\nuse: *defaults\n");
+        assert!(runs(&painted, Role::CodeMeta).contains(&"&defaults".to_string()));
+        assert!(runs(&painted, Role::CodeMeta).contains(&"*defaults".to_string()));
+    }
+
+    #[test]
+    fn a_yaml_single_quoted_string_doubles_its_quote() {
+        let painted = paint("yaml", "msg: 'it''s here'\nother: \"a\\\"b\"\n");
+        assert_eq!(
+            runs(&painted, Role::CodeString),
+            ["'it''s here'", "\"a\\\"b\""]
+        );
     }
 
     #[test]

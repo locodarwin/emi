@@ -69,3 +69,62 @@ A fence naming a language emi does not know keeps the plain look:
 ```rust
 fn main() {}
 ```
+
+Rust, where a lifetime shares the character literal's quote:
+
+```rust
+#[derive(Debug)]
+struct Note<'a> {
+    text: &'a str,
+}
+
+fn main() {
+    let raw = r#"a " inside"#;
+    println!("{raw} {}", 'x');
+}
+```
+
+Shell, where `#` is only a comment at the start of a word:
+
+```sh
+set -eu
+for f in "$@"; do
+    echo "${#f} bytes in '$f'"   # a count
+done
+```
+
+JSON, which has no comments at all:
+
+```json
+{
+  "name": "emi",
+  "ok": true,
+  "sizes": [1, -2.5e3, null]
+}
+```
+
+TOML, whose literal strings keep their backslashes:
+
+```toml
+# the package
+[package]
+name = "emi"
+edition = 2024
+
+[[bin]]
+path = 'src\main.rs'
+```
+
+YAML, which is keys all the way down:
+
+```yaml
+name: tests
+on:
+  push:
+    branches: [main]
+jobs:
+  build:
+    steps:
+      - uses: actions/checkout@v4
+      - run: make test   # the gate
+```

@@ -1189,9 +1189,12 @@ mod tests {
 
     #[test]
     fn fenced_and_indented_code_produce_code_rows() {
-        let doc = render("```rust\nfn main() {}\n```\n\n    indented\n");
+        // A fence naming a language emi does not highlight, so every span
+        // in the block is the one role an unhighlighted block carries. The
+        // highlighted case is `syntax.rs`'s business.
+        let doc = render("```go\nfunc main() {}\n```\n\n    indented\n");
         let expected: Vec<(String, Role)> = vec![
-            ("fn main() {}".into(), Role::CodeBlock),
+            ("func main() {}".into(), Role::CodeBlock),
             ("indented".into(), Role::CodeBlock),
         ];
         let actual: Vec<(String, Role)> = doc

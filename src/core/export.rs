@@ -595,8 +595,8 @@ $$\nx = 1\n$$\n\n\
 
     #[test]
     fn a_language_emi_does_not_know_exports_as_plain_code() {
-        let out = page("```rust\nfn main() {}\n```\n");
-        assert!(out.contains("fn main() {}"), "got {out}");
+        let out = page("```go\nfunc main() {}\n```\n");
+        assert!(out.contains("func main() {}"), "got {out}");
         assert!(!out.contains("t-k"), "got {out}");
     }
 

@@ -305,7 +305,7 @@ fn golden_embeds() {
 #[test]
 fn golden_syntax_whole_file() {
     let md = read_fixture("syntax");
-    check_document("syntax-whole", &md, 80, 72, 0, 0, true, None);
+    check_document("syntax-whole", &md, 80, 124, 0, 0, true, None);
 }
 
 #[test]
