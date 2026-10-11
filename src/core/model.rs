@@ -215,6 +215,16 @@ pub struct FootnoteEntry {
     pub definition_row: Option<usize>,
 }
 
+/// An image, which emi renders as a placeholder rather than pixels: the alt
+/// text as written, the path or URL it points at, and the display row the
+/// placeholder sits on so a reveal can start from what is on screen.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ImageEntry {
+    pub alt: String,
+    pub target: String,
+    pub row: usize,
+}
+
 /// The finished render: display rows, the heading index, the source lines
 /// (search and diagnostics match against these stored bytes), and whether a
 /// frontmatter block was detected.
@@ -227,6 +237,7 @@ pub struct RenderedDoc {
     pub source_lines: Vec<String>,
     pub has_frontmatter: bool,
     pub footnotes: Vec<FootnoteEntry>,
+    pub images: Vec<ImageEntry>,
 }
 
 impl RenderedDoc {

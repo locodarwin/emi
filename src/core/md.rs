@@ -12,7 +12,7 @@ use unicode_width::UnicodeWidthStr;
 
 use crate::core::model::push_span;
 use crate::core::model::{
-    CalloutKind, FootnoteEntry, HeadingEntry, LinkEntry, RenderedDoc, Role, Row, Span,
+    CalloutKind, FootnoteEntry, HeadingEntry, ImageEntry, LinkEntry, RenderedDoc, Role, Row, Span,
 };
 
 /// Parse and render a markdown document.
@@ -36,6 +36,7 @@ pub fn render(text: &str) -> RenderedDoc {
         source_lines: source_lines(text),
         has_frontmatter: ctx.has_frontmatter,
         footnotes: ctx.footnotes,
+        images: ctx.images,
     }
 }
 
@@ -545,6 +546,10 @@ trait SpanSink {
     /// cell takes the default and contributes nothing to the index: a
     /// footnote inside a cell still renders, it just cannot be jumped to.
     fn note_footnote(&mut self, _name: &str, _number: u32) {}
+
+    /// Record an image placeholder on the row being built, for the same
+    /// reason and with the same limit as `note_footnote`.
+    fn note_image(&mut self, _alt: &str, _target: &str) {}
 }
 
 fn inline(node: Node, sink: &mut impl SpanSink, stack: &mut Vec<Role>) {
@@ -572,13 +577,14 @@ fn inline(node: Node, sink: &mut impl SpanSink, stack: &mut Vec<Role>) {
             sink.push_role(Role::Math, &m.literal.replace('\n', " "));
             return;
         }
-        NodeValue::Image(_) => {
+        NodeValue::Image(image) => {
             let alt = node.collect_text();
             let text = if alt.is_empty() {
                 "[image]".to_string()
             } else {
                 format!("[image: {alt}]")
             };
+            sink.note_image(&alt, &image.url);
             sink.push_role(Role::ImagePlaceholder, &text);
             return;
         }
@@ -639,6 +645,15 @@ impl SpanSink for LineBuilder<'_> {
         if note.reference_rows.last() != Some(&row) {
             note.reference_rows.push(row);
         }
+    }
+
+    fn note_image(&mut self, alt: &str, target: &str) {
+        let row = self.ctx.rows.len();
+        self.ctx.images.push(ImageEntry {
+            alt: alt.to_string(),
+            target: target.to_string(),
+            row,
+        });
     }
 
     fn push_role(&mut self, role: Role, text: &str) {
@@ -720,6 +735,8 @@ struct Ctx {
     spacing_off: u32,
     /// Set once a leading frontmatter block has been rendered.
     has_frontmatter: bool,
+    /// Every image placeholder, in document order.
+    images: Vec<ImageEntry>,
     /// The footnote index, in order of first reference, which is the order
     /// comrak hands the definitions over in.
     footnotes: Vec<FootnoteEntry>,
@@ -1239,6 +1256,34 @@ mod tests {
             plain_rows(&doc),
             vec!["▌ Important", "▌ • one", "▌ ", "▌ • two"]
         );
+    }
+
+    #[test]
+    fn an_image_is_indexed_with_its_alt_and_target() {
+        let doc = render("Before.\n\nSee ![a diagram](diagram.png) here.\n");
+        assert_eq!(doc.images.len(), 1);
+        let image = &doc.images[0];
+        assert_eq!(image.alt, "a diagram");
+        assert_eq!(image.target, "diagram.png");
+        // The row the placeholder landed on, not the source line.
+        assert_eq!(plain_rows(&doc)[image.row], "See [image: a diagram] here.");
+    }
+
+    #[test]
+    fn an_image_with_no_alt_still_indexes_its_target() {
+        let doc = render("![](bare.png)\n");
+        assert_eq!(plain_rows(&doc), vec!["[image]"]);
+        assert_eq!(doc.images[0].alt, "");
+        assert_eq!(doc.images[0].target, "bare.png");
+    }
+
+    #[test]
+    fn images_are_indexed_in_document_order() {
+        let doc = render("![one](1.png)\n\n![two](2.png) and ![three](3.png)\n");
+        let targets: Vec<&str> = doc.images.iter().map(|i| i.target.as_str()).collect();
+        assert_eq!(targets, vec!["1.png", "2.png", "3.png"]);
+        // Two on one row share it.
+        assert_eq!(doc.images[1].row, doc.images[2].row);
     }
 
     #[test]

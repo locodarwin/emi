@@ -398,13 +398,13 @@ fn golden_overlays_cover_the_document_under_them() {
     emit("overlay.diagnostics-over-document", w, h, 0, &screen, &attr);
 
     // The search bar takes the pane's last content row, which the document
-    // has already filled.
+    // has already filled. The `/` is the caller's, the way the app passes it.
     let (screen, attr) = capture_with(w, h, |buf, roles| {
         paint(&layout, &theme, area, 0, 0, None, buf, Some(roles));
         paint_prompt(
             &theme,
             Rect::new(0, h - 1, w, 1),
-            "one  (1/1)",
+            "/one  (1/1)",
             buf,
             Some(roles),
         );

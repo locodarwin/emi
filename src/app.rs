@@ -168,6 +168,7 @@ Keys (reading mode):
   R                              replace across open files
   L                              follow a link
   F                              footnote: reference to definition and back
+  M                              reveal the next image's path
   f                              collapse / expand frontmatter
   S                              reading stats
   D                              problems (diagnostics)
@@ -586,6 +587,11 @@ pub struct App {
     pub status_message: Option<String>,
     pub outline_open: bool,
     pub outline_selection: usize,
+    /// Which image `M` reveals next. Walking the list needs somewhere to
+    /// keep its place: deriving it from the scroll position stalls on an
+    /// image near the end of a document, where the pane cannot scroll far
+    /// enough to put the placeholder at the top.
+    pub image_reveal: usize,
     pub stats_open: bool,
     pub stats: ReadingStats,
     pub diag_open: bool,
@@ -658,6 +664,7 @@ impl App {
             quit_save_all: false,
             outline_open: false,
             outline_selection: 0,
+            image_reveal: 0,
             stats_open: false,
             stats: ReadingStats {
                 words: 0,
@@ -1039,6 +1046,36 @@ impl App {
         {
             self.views[self.active].scroll = display;
         }
+    }
+
+    /// Reveal the next image's path, and bring that image into view.
+    ///
+    /// A terminal cannot show the picture, so an image renders as
+    /// `[image: alt]` - which leaves the reader unable to tell what the
+    /// placeholder stands for. `M` walks the document's images in order,
+    /// names the target in the status line and puts the placeholder at the
+    /// top of the pane, so the path and the thing it belongs to are on
+    /// screen together. Inline preview stays deferred.
+    pub fn reveal_image(&mut self) -> bool {
+        let buffer_index = self.active_view().buffer;
+        let total = self.buffers[buffer_index].doc.images.len();
+        if total == 0 {
+            self.status_message = Some("no images in this file".to_string());
+            return false;
+        }
+        let index = self.image_reveal % total;
+        let image = self.buffers[buffer_index].doc.images[index].clone();
+        self.image_reveal = (index + 1) % total;
+        if let Some(display) = self.active_view().layout.display_row_for_logical(image.row) {
+            self.active_view_mut().scroll = display;
+        }
+        let alt = if image.alt.is_empty() {
+            "image"
+        } else {
+            image.alt.as_str()
+        };
+        self.status_message = Some(format!("{alt} -> {} ({}/{total})", image.target, index + 1));
+        true
     }
 
     /// Jump between a footnote reference and its definition.
@@ -3032,16 +3069,7 @@ fn run_loop(
                     active_area.width,
                     1,
                 );
-                let shown = if active_view.search.matches.is_empty() {
-                    active_view.search.query.clone()
-                } else {
-                    format!(
-                        "{}  ({}/{})",
-                        active_view.search.query,
-                        active_view.search.cursor + 1,
-                        active_view.search.matches.len()
-                    )
-                };
+                let shown = search_line(&active_view.search);
                 paint_prompt(theme, prompt_area, &shown, frame.buffer_mut(), None);
             } else if app.palette.is_some() {
                 paint_picker(
@@ -3307,6 +3335,24 @@ fn dispatch_reading_vim(
         }
     }
     dispatch_document(app, key, modifiers, height)
+}
+
+/// The text of the in-file search bar: the `/` the reader typed to open it,
+/// the query, and the match count once there is one.
+///
+/// The sigil belongs here rather than in `paint_prompt`, which paints four
+/// different lines - a search, a `:` command, a status message and a
+/// confirmation - and for a long time put a `/` in front of all of them.
+fn search_line(search: &SearchState) -> String {
+    if search.matches.is_empty() {
+        return format!("/{}", search.query);
+    }
+    format!(
+        "/{}  ({}/{})",
+        search.query,
+        search.cursor + 1,
+        search.matches.len()
+    )
 }
 
 /// The byte range as text, clamped to the string.
@@ -4162,6 +4208,9 @@ fn dispatch_document(app: &mut App, key: KeyCode, modifiers: KeyModifiers, heigh
         KeyCode::Char('L') => app.open_links(),
         KeyCode::Char('F') => {
             app.jump_footnote();
+        }
+        KeyCode::Char('M') => {
+            app.reveal_image();
         }
         KeyCode::Char('R') => app.open_replace(),
         KeyCode::Tab => app.next_view(),
@@ -5546,6 +5595,82 @@ mod tests {
                     .collect::<String>()
             })
             .collect()
+    }
+
+    #[test]
+    fn only_the_search_bar_carries_a_slash() {
+        // `paint_prompt` paints the search bar, the `:` line, a status
+        // message and a confirmation. It used to prefix all four with `/`,
+        // so `:wq` showed as `/:wq` and every status message as `/no task in
+        // view`. The sigil is the caller's now, and only one caller has one.
+        let mut search = super::SearchState {
+            open: true,
+            query: "needle".to_string(),
+            matches: Vec::new(),
+            cursor: 0,
+        };
+        assert_eq!(super::search_line(&search), "/needle");
+        search.matches = vec![
+            crate::core::search::SearchMatch {
+                line: 1,
+                byte_start: 0,
+                byte_end: 6,
+            },
+            crate::core::search::SearchMatch {
+                line: 2,
+                byte_start: 0,
+                byte_end: 6,
+            },
+        ];
+        search.cursor = 1;
+        assert_eq!(super::search_line(&search), "/needle  (2/2)");
+    }
+
+    #[test]
+    fn m_walks_the_images_and_names_their_paths() {
+        let (mut app, _path) = open_one(
+            "image-reveal",
+            "![first](one.png)\n\nFiller.\n\n![second](two.png)\n",
+        );
+        app.relayout_view(0, 40);
+
+        dispatch(&mut app, KeyCode::Char('M'), KeyModifiers::NONE, 20);
+        assert_eq!(
+            app.status_message.as_deref(),
+            Some("first -> one.png (1/2)")
+        );
+
+        dispatch(&mut app, KeyCode::Char('M'), KeyModifiers::NONE, 20);
+        assert_eq!(
+            app.status_message.as_deref(),
+            Some("second -> two.png (2/2)")
+        );
+        // And it scrolled the second placeholder into view.
+        let row = app.buffers[0].doc.images[1].row;
+        let expected = app
+            .active_view()
+            .layout
+            .display_row_for_logical(row)
+            .expect("the placeholder has a display row");
+        assert_eq!(app.active_view().scroll, expected);
+
+        // Then wraps.
+        dispatch(&mut app, KeyCode::Char('M'), KeyModifiers::NONE, 20);
+        assert_eq!(
+            app.status_message.as_deref(),
+            Some("first -> one.png (1/2)")
+        );
+    }
+
+    #[test]
+    fn m_says_so_when_there_are_no_images() {
+        let (mut app, _path) = open_one("image-none", "Just prose.\n");
+        app.relayout_view(0, 40);
+        dispatch(&mut app, KeyCode::Char('M'), KeyModifiers::NONE, 20);
+        assert_eq!(
+            app.status_message.as_deref(),
+            Some("no images in this file")
+        );
     }
 
     #[test]

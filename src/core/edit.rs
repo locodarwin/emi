@@ -671,6 +671,7 @@ pub fn source_doc(text: &str, tab_width: usize) -> RenderedDoc {
         // The source view indexes nothing: a footnote jump there would be a
         // jump between two lines of raw markdown, which `/` already does.
         footnotes: Vec::new(),
+        images: Vec::new(),
     }
 }
 

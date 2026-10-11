@@ -731,8 +731,10 @@ pub fn paint_prompt(
         width,
         Role::Prompt,
     );
-    let shown = format!("/{text}");
-    buf.set_stringn(area.x, area.y, &shown, width, style);
+    // Whatever sigil the line wants is the caller's: `/` for a search, `:`
+    // for a command, nothing at all for a status message or a confirmation.
+    // Painting a `/` here put one in front of every one of them.
+    buf.set_stringn(area.x, area.y, text, width, style);
 }
 
 /// Paint the reading-stats overlay over the content area.

@@ -65,6 +65,7 @@ pub enum Command {
     Outline,
     NextHeading,
     FootnoteJump,
+    ImagePath,
     PreviousHeading,
     Search,
     Stats,
@@ -265,6 +266,12 @@ pub const TABLE: &[Spec] = &[
         name: "footnote-jump",
         description: "Jump between a footnote and its definition",
         keys: "F",
+    },
+    Spec {
+        command: Command::ImagePath,
+        name: "image-path",
+        description: "Reveal the next image's path",
+        keys: "M",
     },
     Spec {
         command: Command::NextHeading,
@@ -579,6 +586,10 @@ impl Command {
                 app.jump_footnote();
                 Outcome::Done
             }
+            Command::ImagePath => {
+                app.reveal_image();
+                Outcome::Done
+            }
             Command::NextHeading => {
                 app.step_heading(1);
                 Outcome::Done
@@ -758,6 +769,7 @@ mod tests {
         Command::NextHeading,
         Command::PreviousHeading,
         Command::FootnoteJump,
+        Command::ImagePath,
         Command::Search,
         Command::Stats,
         Command::Diagnostics,
