@@ -110,8 +110,8 @@ search is case-insensitive and literal: no regular expressions.
 
 `o` opens a panel of every heading down the left of the screen, indented by
 level, with the heading nearest the top of the focused window marked. `j`/`k`
-or the arrows move, `Enter` scrolls the document to that heading and keeps the
-panel open, `o` or `Esc` closes it. `[` and `]` step through headings without
+or the arrows move, `Enter` jumps to that heading and closes the panel, `o` or
+`Esc` close it without moving. `[` and `]` step through headings without
 opening the panel.
 
 ### Links
