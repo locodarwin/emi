@@ -40,6 +40,7 @@ const FIXTURES: &[&str] = &[
     "table",
     "frontmatter",
     "callouts",
+    "math",
 ];
 
 /// The tab width the editor goldens render at; matches the config default.
@@ -86,6 +87,8 @@ fn role_code(role: Role) -> char {
         // thing it documents.
         Role::Callout(_) => 'u',
         Role::CalloutTitle(_) => 'U',
+        // `$` for its own delimiter. `m` was already frontmatter's.
+        Role::Math => '$',
         Role::ListBullet => 'b',
         Role::ListNumber => 'n',
         Role::Link => 'l',

@@ -198,6 +198,7 @@ const SLOTS: &[Role] = &[
     Role::CalloutTitle(CalloutKind::Important),
     Role::CalloutTitle(CalloutKind::Warning),
     Role::CalloutTitle(CalloutKind::Caution),
+    Role::Math,
     Role::ListBullet,
     Role::ListNumber,
     Role::Link,
@@ -242,6 +243,7 @@ fn slot(role: Role) -> Option<usize> {
         Role::BlockQuote => Role::BlockQuote,
         Role::Callout(kind) => Role::Callout(kind),
         Role::CalloutTitle(kind) => Role::CalloutTitle(kind),
+        Role::Math => Role::Math,
         Role::ListBullet => Role::ListBullet,
         Role::ListNumber => Role::ListNumber,
         Role::Link => Role::Link,
@@ -299,6 +301,7 @@ const MOCHA: &[Spec] = &[
     Spec::fg_bold(0xcba6f7),           // CalloutTitle Important
     Spec::fg_bold(0xf9e2af),           // CalloutTitle Warning
     Spec::fg_bold(0xf38ba8),           // CalloutTitle Caution
+    Spec::fg(0x94e2d5),                // Math
     Spec::fg(0x89b4fa),                // ListBullet
     Spec::fg(0x89b4fa),                // ListNumber
     Spec::underlined(0x89dceb),        // Link
@@ -359,6 +362,7 @@ const LATTE: &[Spec] = &[
     Spec::fg_bold(0x8839ef),           // CalloutTitle Important
     Spec::fg_bold(0xdf8e1d),           // CalloutTitle Warning
     Spec::fg_bold(0xd20f39),           // CalloutTitle Caution
+    Spec::fg(0x179299),                // Math
     Spec::fg(0x1e66f5),                // ListBullet
     Spec::fg(0x1e66f5),                // ListNumber
     Spec::underlined(0x179299),        // Link
@@ -422,6 +426,7 @@ const MINIMAL: &[Spec] = &[
     Spec::bold(),               // CalloutTitle Important
     Spec::bold(),               // CalloutTitle Warning
     Spec::bold(),               // CalloutTitle Caution
+    Spec::italic(),             // Math
     Spec::plain(),              // ListBullet
     Spec::plain(),              // ListNumber
     Spec::underlined(0xffffff), // Link

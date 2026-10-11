@@ -51,6 +51,16 @@ fn options() -> Options<'static> {
     // emi showed through milestone 5. `multiline_block_quotes` stays off, so
     // `NodeAlert::multiline` is never set.
     options.extension.alerts = true;
+    // Milestone 6 task 4. comrak follows pandoc's heuristic for a single
+    // `$`: a space may not follow the opener or appear inside the span, and
+    // a digit may not follow the closer. Prose about money therefore
+    // survives - "$5 to $10" holds a space and "$5-$10" closes before a
+    // digit, so both stay text. What does not survive is a shell variable
+    // written bare in prose: "$HOME/$USER" becomes a math span reading
+    // `HOME/`. The escape is `\$`, and a path belongs in backticks anyway.
+    // `math_code` (``$`x`$``) and `math_latex` (`\(x\)`) stay off: neither
+    // is in the feature set, and each would claim more punctuation.
+    options.extension.math_dollars = true;
     options.extension.front_matter_delimiter = Some("---".to_string());
     options.extension.wikilinks_title_after_pipe = true;
     options
@@ -186,7 +196,22 @@ fn render_one(child: Node, ctx: &mut Ctx, indent: usize) {
                 row_index,
             });
         }
-        Kind::Paragraph => render_paragraph(child, ctx, indent, None),
+        Kind::Paragraph => match display_math(child) {
+            Some(literal) => {
+                ctx.ensure_blank();
+                // Fixed rows, like a code block: a formula broken at a word
+                // boundary is a different formula, so display math pans
+                // horizontally rather than wrapping.
+                let (lines, offset) = math_lines(&literal);
+                for (i, math_line) in lines.iter().enumerate() {
+                    ctx.push_row_fixed(
+                        vec![Span::new(Role::Math, math_line.clone())],
+                        line + offset + i,
+                    );
+                }
+            }
+            None => render_paragraph(child, ctx, indent, None),
+        },
         Kind::List => render_list(child, ctx, indent),
         Kind::CodeBlock { literal, fenced } => {
             ctx.ensure_blank();
@@ -479,6 +504,14 @@ fn inline(node: Node, sink: &mut impl SpanSink, stack: &mut Vec<Role>) {
             sink.push_role(Role::InlineCode, &c.literal);
             return;
         }
+        NodeValue::Math(m) => {
+            // `$$x$$` beside other text in a paragraph renders inline, and
+            // its literal may hold newlines, which would corrupt the row a
+            // span belongs to. Flattened to spaces, the way a soft break in
+            // prose is.
+            sink.push_role(Role::Math, &m.literal.replace('\n', " "));
+            return;
+        }
         NodeValue::Image(_) => {
             let alt = node.collect_text();
             let text = if alt.is_empty() {
@@ -669,6 +702,41 @@ impl Ctx {
 
 /// Split a code block's literal into its lines, dropping the trailing newline
 /// artifact and any CR from CRLF sources.
+/// The literal of a paragraph that holds nothing but one display-math span,
+/// which is how comrak reports a `$$...$$` block: math is always an inline
+/// node, so a block of it arrives wrapped in a paragraph of its own. A
+/// paragraph with anything else in it renders as prose with a math span in
+/// it, which is the right answer for `text $$x$$ text`.
+fn display_math(node: Node) -> Option<String> {
+    let mut children = node.children();
+    let only = children.next()?;
+    if children.next().is_some() {
+        return None;
+    }
+    match &only.data().value {
+        NodeValue::Math(m) if m.display_math => Some(m.literal.clone()),
+        _ => None,
+    }
+}
+
+/// The rows of a display-math block, and how far below the paragraph's own
+/// source line the first of them sits. `$$\nx^2\n$$` keeps the newlines in
+/// its literal, so the content starts one line down; `$$x^2$$` on one line
+/// starts on that line. Same shape as a fenced code block's `line + fenced`.
+fn math_lines(literal: &str) -> (Vec<String>, usize) {
+    let (body, offset) = match literal.strip_prefix('\n') {
+        Some(rest) => (rest, 1),
+        None => (literal, 0),
+    };
+    let body = body.strip_suffix('\n').unwrap_or(body);
+    (
+        body.split('\n')
+            .map(|line| line.strip_suffix('\r').unwrap_or(line).to_string())
+            .collect(),
+        offset,
+    )
+}
+
 fn split_code_literal(literal: &str) -> Vec<String> {
     let mut out: Vec<String> = literal
         .split('\n')
@@ -1065,6 +1133,119 @@ mod tests {
         assert_eq!(
             plain_rows(&doc),
             vec!["▌ Important", "▌ • one", "▌ ", "▌ • two"]
+        );
+    }
+
+    #[test]
+    fn inline_math_gets_its_own_role_without_the_delimiters() {
+        let doc = render("The identity $e^{i\\pi} = -1$ closes it.\n");
+        assert_eq!(
+            plain_rows(&doc),
+            vec!["The identity e^{i\\pi} = -1 closes it."]
+        );
+        assert!(
+            doc.rows[0]
+                .spans
+                .iter()
+                .any(|s| s.role == Role::Math && s.text == "e^{i\\pi} = -1")
+        );
+    }
+
+    #[test]
+    fn a_display_math_block_is_its_own_fixed_rows() {
+        let doc = render("Before.\n\n$$\nx^2 + y^2 = z^2\n$$\n\nAfter.\n");
+        assert_eq!(
+            plain_rows(&doc),
+            vec!["Before.", "", "x^2 + y^2 = z^2", "", "After."]
+        );
+        // Fixed, so a formula pans instead of wrapping at a word boundary
+        // and becoming a different formula.
+        let math = &doc.rows[2];
+        assert!(math.fixed);
+        assert_eq!(math.spans[0].role, Role::Math);
+    }
+
+    #[test]
+    fn a_display_math_block_keeps_its_own_line_numbers() {
+        // The literal holds the newlines, so the content starts one line
+        // below the paragraph that wraps it.
+        let doc = render("Before.\n\n$$\nfirst\nsecond\n$$\n");
+        assert_eq!(doc.rows[2].source_line, 4);
+        assert_eq!(doc.rows[3].source_line, 5);
+    }
+
+    #[test]
+    fn a_one_line_display_block_starts_on_its_own_line() {
+        let doc = render("$$x = y$$\n");
+        assert_eq!(plain_rows(&doc), vec!["x = y"]);
+        assert_eq!(doc.rows[0].source_line, 1);
+        assert!(doc.rows[0].fixed);
+    }
+
+    #[test]
+    fn display_math_beside_prose_stays_inline() {
+        // A paragraph with anything else in it is prose, whatever the
+        // delimiter count says, and the row must not break.
+        let doc = render("Leading $$a$$ then words.\n");
+        assert_eq!(plain_rows(&doc), vec!["Leading a then words."]);
+        assert!(!doc.rows[0].fixed);
+    }
+
+    #[test]
+    fn an_inline_display_span_does_not_break_its_row() {
+        // `$$`-delimited math may legally span lines. Inline, those newlines
+        // would split one row's spans across two rows' worth of text.
+        let doc = render("Before $$\na\nb\n$$ after.\n");
+        assert_eq!(plain_rows(&doc).len(), 1);
+        assert!(!plain_rows(&doc)[0].contains('\n'));
+    }
+
+    #[test]
+    fn display_math_inside_a_blockquote_keeps_the_marker() {
+        let doc = render("> Quoted $x$ and\n>\n> $$\n> a + b\n> $$\n");
+        assert_eq!(plain_rows(&doc), vec!["> Quoted x and", "> ", "> a + b"]);
+    }
+
+    #[test]
+    fn prose_about_money_is_not_math() {
+        // pandoc's heuristic: a space may not follow the opener or sit
+        // inside the span, and a digit may not follow the closer.
+        for text in [
+            "It costs $5 to $10 a month.\n",
+            "It costs $5-$10 a month.\n",
+            "A price of \\$5 stays text.\n",
+        ] {
+            let doc = render(text);
+            assert!(
+                doc.rows[0].spans.iter().all(|s| s.role != Role::Math),
+                "{text:?} should not parse as math"
+            );
+        }
+    }
+
+    #[test]
+    fn a_bare_shell_variable_is_the_heuristic_s_blind_spot() {
+        // Locked, not endorsed: "$HOME/$USER" reads as math because no rule
+        // rejects it. Backticks are the fix, and this test exists so the
+        // behaviour cannot change without someone deciding to change it.
+        let doc = render("Use $HOME/$USER paths.\n");
+        assert!(
+            doc.rows[0]
+                .spans
+                .iter()
+                .any(|s| s.role == Role::Math && s.text == "HOME/")
+        );
+    }
+
+    #[test]
+    fn an_unclosed_display_fence_stays_text() {
+        // A blank line ends the paragraph, so neither `$$` finds a partner.
+        let doc = render("$$\n\n$$\n");
+        assert!(
+            doc.rows
+                .iter()
+                .flat_map(|row| &row.spans)
+                .all(|s| s.role != Role::Math)
         );
     }
 

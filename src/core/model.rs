@@ -51,6 +51,11 @@ pub enum Role {
     Callout(CalloutKind),
     /// A callout's title row.
     CalloutTitle(CalloutKind),
+    /// A math span, inline `$x$` or a display `$$...$$` block. One role for
+    /// both: a terminal cannot typeset either, so nothing a reader needs is
+    /// carried by telling them apart in color, and display math is already
+    /// set off by sitting alone on its own rows.
+    Math,
     ListBullet,
     ListNumber,
     Link,
