@@ -51,6 +51,9 @@ pub enum Role {
     Callout(CalloutKind),
     /// A callout's title row.
     CalloutTitle(CalloutKind),
+    /// The gutter down the left of content transcluded from another file by
+    /// an `![[embed]]` directive.
+    Embed,
     /// A footnote's `[1]` where it is referenced, inside the prose.
     Footnote,
     /// A footnote's `[1]` at the head of its definition. The same text as a
@@ -116,7 +119,7 @@ impl Role {
     /// document supplied. A row carrying nothing but markers is a spacer, and
     /// blank-row detection asks this rather than naming the roles itself.
     pub fn is_block_marker(self) -> bool {
-        matches!(self, Role::BlockQuote | Role::Callout(_))
+        matches!(self, Role::BlockQuote | Role::Callout(_) | Role::Embed)
     }
 
     /// Whether this role is the one-off marker that opens a block: a list

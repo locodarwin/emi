@@ -387,17 +387,33 @@ pub struct Buffer {
     /// because the edits it records are the buffer's, and two windows on one
     /// file share them.
     pub history: History,
+    /// The tree an embed's bare name is searched in.
+    root: PathBuf,
+}
+
+/// The embed context for one file in one tree.
+fn embeds_for(path: &Path, root: &Path) -> md::Embeds {
+    md::Embeds {
+        current: path.to_path_buf(),
+        root: root.to_path_buf(),
+    }
 }
 
 impl Buffer {
-    pub fn open(path: &Path) -> Result<Self, String> {
+    /// Open `path` with the tree root an embed's bare name is searched in.
+    ///
+    /// The root is stored rather than passed in again at every re-render,
+    /// because a reload has to resolve embeds the same way the first render
+    /// did or the page would change for a reason the file does not explain.
+    pub fn open_in(path: &Path, root: &Path) -> Result<Self, String> {
         let text = std::fs::read_to_string(path)
             .map_err(|err| format!("cannot read {}: {err}", path.display()))?;
-        let doc = md::render(&text);
+        let doc = md::render_in(&text, Some(embeds_for(path, root)));
         let diagnostics = diag::scan(&text);
         let key = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
         Ok(Self {
             path: path.to_path_buf(),
+            root: root.to_path_buf(),
             key,
             saved: text.clone(),
             text,
@@ -408,11 +424,25 @@ impl Buffer {
         })
     }
 
+    /// Open `path` with its own directory as the root.
+    pub fn open(path: &Path) -> Result<Self, String> {
+        let root = path
+            .parent()
+            .filter(|parent| !parent.as_os_str().is_empty())
+            .map(Path::to_path_buf)
+            .unwrap_or_else(|| PathBuf::from("."));
+        Self::open_in(path, &root)
+    }
+
+    fn embeds(&self) -> md::Embeds {
+        embeds_for(&self.path, &self.root)
+    }
+
     /// Re-read the file from disk and re-render it, keeping the path identity.
     pub fn reload(&mut self) -> Result<(), String> {
         let text = std::fs::read_to_string(&self.path)
             .map_err(|err| format!("cannot read {}: {err}", self.path.display()))?;
-        self.doc = md::render(&text);
+        self.doc = md::render_in(&text, Some(self.embeds()));
         self.diagnostics = diag::scan(&text);
         self.text = text.clone();
         self.saved = text;
@@ -632,8 +662,10 @@ impl App {
     /// Open `path` under an explicit keymap. The command line resolves the
     /// keymap before calling this; [`App::open`] takes the default.
     pub fn open_with(path: &Path, config: Config) -> Result<Self, String> {
-        let buffer = Buffer::open(path)?;
-        let view = View::new(0, &buffer.doc, &buffer.text, 80, config.tab_width);
+        // The root is settled before the file is read, because an embed in it
+        // resolves against the tree and has to use the same one every later
+        // render will.
+        //
         // The config's root wins over the first file's directory; that is the
         // point of having the setting.
         let root = match &config.root {
@@ -643,6 +675,8 @@ impl App {
                 .and_then(|resolved| resolved.parent().map(Path::to_path_buf))
                 .unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."))),
         };
+        let buffer = Buffer::open_in(path, &root)?;
+        let view = View::new(0, &buffer.doc, &buffer.text, 80, config.tab_width);
         Ok(Self {
             buffers: vec![buffer],
             views: vec![view],
@@ -815,7 +849,7 @@ impl App {
         if let Some(buffer_index) = self.buffers.iter().position(|buffer| buffer.key == key) {
             return Ok(buffer_index);
         }
-        let buffer = Buffer::open(path)?;
+        let buffer = Buffer::open_in(path, &self.root)?;
         self.buffers.push(buffer);
         self.rebuild_diagnostics();
         Ok(self.buffers.len() - 1)
@@ -2036,7 +2070,7 @@ impl App {
         let mut opened: Vec<PathBuf> = Vec::new();
         let mut buffers: Vec<Buffer> = Vec::new();
         for path in &session.files {
-            match Buffer::open(path) {
+            match Buffer::open_in(path, &self.root) {
                 Ok(buffer) => {
                     opened.push(path.clone());
                     buffers.push(buffer);
@@ -2373,7 +2407,7 @@ impl App {
         let path = self.buffers[buffer_index].path.clone();
         {
             let buffer = &mut self.buffers[buffer_index];
-            buffer.doc = md::render(&buffer.text);
+            buffer.doc = md::render_in(&buffer.text, Some(buffer.embeds()));
             let mut diagnostics = diag::scan(&buffer.text);
             diagnostics.extend(diag::broken_links(&path, &root, &buffer.doc.links));
             buffer.diagnostics = diagnostics;

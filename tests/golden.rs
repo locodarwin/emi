@@ -16,7 +16,7 @@ use emi::core::config::ThemeName;
 use emi::core::diag;
 use emi::core::edit::source_doc;
 use emi::core::layout::Layout;
-use emi::core::md::render;
+use emi::core::md::{Embeds, render, render_in};
 use emi::core::model::Role;
 use emi::core::stats;
 use emi::ui::{
@@ -89,6 +89,7 @@ fn role_code(role: Role) -> char {
         Role::Callout(_) => 'u',
         Role::CalloutTitle(_) => 'U',
         // `$` for its own delimiter. `m` was already frontmatter's.
+        Role::Embed => 'E',
         Role::Footnote => 'F',
         Role::FootnoteDef => 'N',
         Role::Math => '$',
@@ -258,6 +259,32 @@ fn golden_at_all_sizes() {
         for &(w, h) in SIZES {
             check_document(fixture, &md, w, h, 0, 0, true, None);
         }
+    }
+}
+
+/// Embeds need a file on disk to resolve against, so this fixture goes
+/// through `render_in` rather than the `FIXTURES` loop, which renders a bare
+/// string. The host and the note are siblings in the fixtures directory, so
+/// the bare name resolves to the sibling and never reaches a tree scan.
+#[test]
+fn golden_embeds() {
+    let md = read_fixture("embed-host");
+    let embeds = Embeds {
+        current: fixture_path("embed-host"),
+        root: fixture_path("embed-host")
+            .parent()
+            .expect("fixtures directory")
+            .to_path_buf(),
+    };
+    let doc = render_in(&md, Some(embeds));
+    let theme = Theme::default();
+    for &(w, h) in SIZES {
+        let layout = Layout::build(&doc, w as usize, true, false);
+        let area = Rect::new(0, 0, w, h);
+        let (screen, attr) = capture_with(w, h, |buf, roles| {
+            paint(&layout, &theme, area, 0, 0, None, buf, Some(roles));
+        });
+        emit("embeds", w, h, 0, &screen, &attr);
     }
 }
 

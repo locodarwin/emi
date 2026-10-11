@@ -6,22 +6,60 @@
 //! index and the stored source lines. Nothing here touches a terminal; the UI
 //! layer resolves roles to styles and applies soft wrapping on top.
 
+use std::path::{Path, PathBuf};
+
 use comrak::nodes::{AlertType, ListType, NodeValue, TableAlignment};
 use comrak::{Arena, Node, Options, parse_document};
 use unicode_width::UnicodeWidthStr;
 
+use crate::core::links::{self, Resolution};
 use crate::core::model::push_span;
 use crate::core::model::{
     CalloutKind, FootnoteEntry, HeadingEntry, ImageEntry, LinkEntry, RenderedDoc, Role, Row, Span,
 };
 
-/// Parse and render a markdown document.
+/// Where an `![[embed]]` directive looks for the document it transcludes.
+///
+/// Resolution is `links::resolve`, the same rules `L` follows: a sibling
+/// `.md` first, then the first file in the tree whose stem matches. Without
+/// one of these - the editor's source view, a test over a bare string - an
+/// embed directive is left on the page as the text the author wrote, which
+/// is also what emi did before embeds existed.
+#[derive(Debug, Clone)]
+pub struct Embeds {
+    /// The file being rendered. A target resolves relative to its directory.
+    pub current: PathBuf,
+    /// The tree searched for a bare wikilink name.
+    pub root: PathBuf,
+}
+
+/// How many embeds deep an expansion may go before it stops.
+///
+/// A cap as well as the cycle guard, because a chain that never repeats a
+/// file can still be arbitrarily long, and a document that pulls in four
+/// levels of other documents has stopped being the document you opened.
+const MAX_EMBED_DEPTH: usize = 4;
+
+/// Parse and render a markdown document, with no embed resolution.
 pub fn render(text: &str) -> RenderedDoc {
+    render_in(text, None)
+}
+
+/// Parse and render a markdown document, expanding `![[embed]]` directives
+/// against `embeds`.
+pub fn render_in(text: &str, embeds: Option<Embeds>) -> RenderedDoc {
     let arena = Arena::new();
     let options = options();
     let root = parse_document(&arena, text, &options);
 
-    let mut ctx = Ctx::default();
+    let mut ctx = Ctx {
+        embed_stack: embeds
+            .as_ref()
+            .map(|e| vec![embed_key(&e.current)])
+            .unwrap_or_default(),
+        embeds,
+        ..Ctx::default()
+    };
     render_blocks(root, &mut ctx, 0);
     ctx.trim_trailing_blanks();
 
@@ -211,21 +249,24 @@ fn render_one(child: Node, ctx: &mut Ctx, indent: usize) {
                 row_index,
             });
         }
-        Kind::Paragraph => match display_math(child) {
-            Some(literal) => {
-                ctx.ensure_blank();
-                // Fixed rows, like a code block: a formula broken at a word
-                // boundary is a different formula, so display math pans
-                // horizontally rather than wrapping.
-                let (lines, offset) = math_lines(&literal);
-                for (i, math_line) in lines.iter().enumerate() {
-                    ctx.push_row_fixed(
-                        vec![Span::new(Role::Math, math_line.clone())],
-                        line + offset + i,
-                    );
+        Kind::Paragraph => match embed_target(child) {
+            Some(target) => render_embed(ctx, &target, line),
+            None => match display_math(child) {
+                Some(literal) => {
+                    ctx.ensure_blank();
+                    // Fixed rows, like a code block: a formula broken at a word
+                    // boundary is a different formula, so display math pans
+                    // horizontally rather than wrapping.
+                    let (lines, offset) = math_lines(&literal);
+                    for (i, math_line) in lines.iter().enumerate() {
+                        ctx.push_row_fixed(
+                            vec![Span::new(Role::Math, math_line.clone())],
+                            line + offset + i,
+                        );
+                    }
                 }
-            }
-            None => render_paragraph(child, ctx, indent, None),
+                None => render_paragraph(child, ctx, indent, None),
+            },
         },
         Kind::List => render_list(child, ctx, indent),
         Kind::CodeBlock { literal, fenced } => {
@@ -341,6 +382,141 @@ fn item_marker(item: &Node, ordered: bool, number: usize) -> Span {
         _ if ordered => Span::new(Role::ListNumber, format!("{number}. ")),
         _ => Span::new(Role::ListBullet, "• "),
     }
+}
+
+/// The gutter drawn down the left of embedded content, so a reader can see
+/// where another document starts and stops. Obsidian draws a box; a terminal
+/// has one column to spend and this is it.
+const EMBED_BAR: &str = "\u{250a} ";
+
+/// The identity of a file for the cycle guard: its canonical path when the
+/// filesystem will give one, and the path as written when it will not.
+fn embed_key(path: &Path) -> PathBuf {
+    std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
+}
+
+/// The target of an embed directive, when this paragraph is one.
+///
+/// An embed is a paragraph holding nothing but `![[target]]`. comrak does
+/// not parse the syntax at all - it arrives as plain text - so emi matches
+/// it here, and only on a paragraph of its own: transcluding a document into
+/// the middle of a sentence is not a thing a document can mean. `![[a|b]]`
+/// keeps `a`; the alias sizes an image in Obsidian and says nothing here.
+fn embed_target(node: Node) -> Option<String> {
+    let text = node.collect_text();
+    let inner = text.trim().strip_prefix("![[")?.strip_suffix("]]")?;
+    let target = inner.split('|').next().unwrap_or("").trim();
+    if target.is_empty() {
+        return None;
+    }
+    Some(target.to_string())
+}
+
+/// Expand one embed directive in place, or say why it could not be.
+///
+/// `line` is the directive's own source line, and every row the expansion
+/// produces claims it: those rows come from another file, and this is the
+/// only line in this one they can point at. The gutter goes on through the
+/// prelude, the same mechanism a blockquote's `> ` uses, so it survives soft
+/// wrapping and nesting.
+fn render_embed(ctx: &mut Ctx, target: &str, line: usize) {
+    let Some(embeds) = ctx.embeds.clone() else {
+        // No file context: leave the directive as the author wrote it, which
+        // is what the editor's source view and a bare-string render want. It
+        // is still a paragraph, so it still takes a spacer.
+        ctx.ensure_blank();
+        ctx.push_row(vec![Span::new(Role::Plain, format!("![[{target}]]"))], line);
+        return;
+    };
+    if ctx.embed_stack.len() > MAX_EMBED_DEPTH {
+        ctx.note_embed(line, format!("embed too deep: {target}"));
+        return;
+    }
+    let path = match links::resolve(&embeds.current, &embeds.root, target) {
+        Resolution::Existing(path) => path,
+        _ => {
+            ctx.note_embed(line, format!("embed not found: {target}"));
+            return;
+        }
+    };
+    let key = embed_key(&path);
+    if ctx.embed_stack.contains(&key) {
+        ctx.note_embed(line, format!("embed would repeat itself: {target}"));
+        return;
+    }
+    let Ok(text) = std::fs::read_to_string(&path) else {
+        ctx.note_embed(line, format!("embed cannot be read: {target}"));
+        return;
+    };
+
+    let arena = Arena::new();
+    let options = options();
+    let root = parse_document(&arena, &text, &options);
+    let section = target.split_once('#').map(|(_, heading)| heading.trim());
+    let blocks = match section {
+        Some(heading) => match heading_section(root, heading) {
+            Some(blocks) => blocks,
+            None => {
+                ctx.note_embed(line, format!("embed has no heading: {target}"));
+                return;
+            }
+        },
+        None => root.children().collect(),
+    };
+
+    ctx.ensure_blank();
+    let outer_embeds = ctx.embeds.replace(Embeds {
+        current: path,
+        root: embeds.root,
+    });
+    let outer_line = ctx.line_override.replace(line);
+    ctx.embed_stack.push(key);
+    ctx.prelude.push(Span::new(Role::Embed, EMBED_BAR));
+    for block in blocks {
+        render_one(block, ctx, 0);
+    }
+    // The embedded document's own trailing spacers are not spacers in this
+    // one: they would sit inside the gutter and read as an empty tail.
+    ctx.trim_trailing_blanks();
+    ctx.prelude.pop();
+    ctx.embed_stack.pop();
+    ctx.line_override = outer_line;
+    ctx.embeds = outer_embeds;
+}
+
+/// The blocks under the heading whose text matches `wanted`, up to the next
+/// heading at the same level or above.
+///
+/// The heading itself comes along: `![[note#Setup]]` embedding only the body
+/// of Setup would leave the reader without the thing they named. Matching is
+/// case-insensitive on the heading's text with its inline markup stripped,
+/// which is what the outline shows.
+fn heading_section<'a>(root: Node<'a>, wanted: &str) -> Option<Vec<Node<'a>>> {
+    let mut out: Vec<Node<'a>> = Vec::new();
+    let mut level = None;
+    for child in root.children() {
+        let heading = match &child.data().value {
+            NodeValue::Heading(h) => Some(h.level),
+            _ => None,
+        };
+        match level {
+            None => {
+                if let Some(found) = heading
+                    && child.collect_text().trim().eq_ignore_ascii_case(wanted)
+                {
+                    level = Some(found);
+                    out.push(child);
+                }
+            }
+            Some(open) => {
+                if heading.is_some_and(|found| found <= open) {
+                    break;
+                }
+                out.push(child);
+            }
+        }
+    }
+    if level.is_some() { Some(out) } else { None }
 }
 
 /// A footnote's marker, `[1]`, drawn both where it is referenced and at the
@@ -737,6 +913,15 @@ struct Ctx {
     has_frontmatter: bool,
     /// Every image placeholder, in document order.
     images: Vec<ImageEntry>,
+    /// Where an embed directive resolves from, if anywhere.
+    embeds: Option<Embeds>,
+    /// The chain of files being expanded, the document itself first. A
+    /// target already in it would embed itself, directly or around a loop.
+    embed_stack: Vec<PathBuf>,
+    /// While set, every row claims this source line instead of its own. An
+    /// embedded row comes from another file, and the only line in *this*
+    /// file it can honestly point at is the directive that pulled it in.
+    line_override: Option<usize>,
     /// The footnote index, in order of first reference, which is the order
     /// comrak hands the definitions over in.
     footnotes: Vec<FootnoteEntry>,
@@ -764,6 +949,17 @@ impl Ctx {
         self.footnotes.last_mut().expect("just pushed")
     }
 
+    /// A one-row explanation in place of an embed that could not be
+    /// expanded. Visible on the page rather than silent: a directive that
+    /// renders as nothing looks like a document with a hole in it.
+    fn note_embed(&mut self, line: usize, message: String) {
+        self.ensure_blank();
+        self.push_row(
+            vec![Span::new(Role::Diagnostic, format!("[{message}]"))],
+            line,
+        );
+    }
+
     fn push_row(&mut self, spans: Vec<Span>, line: usize) {
         self.push_row_impl(spans, line, false);
     }
@@ -773,6 +969,7 @@ impl Ctx {
     }
 
     fn push_row_impl(&mut self, mut spans: Vec<Span>, line: usize, fixed: bool) {
+        let line = self.line_override.unwrap_or(line);
         if !self.prelude.is_empty() {
             let mut all = self.prelude.clone();
             all.append(&mut spans);
@@ -1256,6 +1453,205 @@ mod tests {
             plain_rows(&doc),
             vec!["▌ Important", "▌ • one", "▌ ", "▌ • two"]
         );
+    }
+
+    /// A directory of markdown files, and the embed context for one of them.
+    fn embed_tree(files: &[(&str, &str)]) -> (tempfile::TempDir, super::Embeds) {
+        let dir = tempfile::tempdir().expect("temp dir");
+        for (name, body) in files {
+            std::fs::write(dir.path().join(name), body).expect("write");
+        }
+        let embeds = super::Embeds {
+            current: dir.path().join(files[0].0),
+            root: dir.path().to_path_buf(),
+        };
+        (dir, embeds)
+    }
+
+    fn render_embedded(files: &[(&str, &str)]) -> crate::core::model::RenderedDoc {
+        let (dir, embeds) = embed_tree(files);
+        let doc = super::render_in(files[0].1, Some(embeds));
+        drop(dir);
+        doc
+    }
+
+    #[test]
+    fn an_embed_transcludes_the_other_file_behind_a_gutter() {
+        let doc = render_embedded(&[
+            ("host.md", "Before.\n\n![[note]]\n\nAfter.\n"),
+            ("note.md", "# Note\n\nThe note's body.\n"),
+        ]);
+        assert_eq!(
+            plain_rows(&doc),
+            vec![
+                "Before.",
+                "",
+                "\u{250a} Note",
+                "\u{250a} ",
+                "\u{250a} The note's body.",
+                "",
+                "After.",
+            ]
+        );
+    }
+
+    #[test]
+    fn an_embedded_row_points_at_the_directive_that_pulled_it_in() {
+        // Those rows are not in this file. The directive's line is the only
+        // line in it they can honestly claim, and search, the cursor and the
+        // task toggle all go through `source_line`.
+        let doc = render_embedded(&[
+            ("host.md", "One.\n\nTwo.\n\n![[note]]\n"),
+            ("note.md", "# Note\n\nBody.\n"),
+        ]);
+        for row in &doc.rows {
+            if row.spans.iter().any(|s| s.role == Role::Embed) {
+                assert_eq!(row.source_line, 5, "{row:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn an_embed_can_name_one_heading() {
+        let doc = render_embedded(&[
+            ("host.md", "![[note#Second]]\n"),
+            (
+                "note.md",
+                "# First\n\nNot this.\n\n# Second\n\nThis one.\n\n## Under second\n\nAnd this.\n\n# Third\n\nNor this.\n",
+            ),
+        ]);
+        assert_eq!(
+            plain_rows(&doc),
+            vec![
+                "\u{250a} Second",
+                "\u{250a} ",
+                "\u{250a} This one.",
+                "\u{250a} ",
+                "\u{250a} Under second",
+                "\u{250a} ",
+                "\u{250a} And this.",
+            ]
+        );
+    }
+
+    #[test]
+    fn a_named_heading_match_ignores_case() {
+        let doc = render_embedded(&[
+            ("host.md", "![[note#second]]\n"),
+            ("note.md", "# First\n\n# Second\n\nBody.\n"),
+        ]);
+        assert_eq!(
+            plain_rows(&doc),
+            vec!["\u{250a} Second", "\u{250a} ", "\u{250a} Body."]
+        );
+    }
+
+    #[test]
+    fn an_embed_nests_and_stops_at_the_depth_cap() {
+        // Four files deep is allowed; the fifth says so on the page.
+        let doc = render_embedded(&[
+            ("a.md", "![[b]]\n"),
+            ("b.md", "![[c]]\n"),
+            ("c.md", "![[d]]\n"),
+            ("d.md", "![[e]]\n"),
+            ("e.md", "![[f]]\n"),
+            ("f.md", "Too deep to reach.\n"),
+        ]);
+        let rows = plain_rows(&doc);
+        assert!(
+            rows.iter().all(|row| !row.contains("Too deep to reach")),
+            "{rows:?}"
+        );
+        assert!(
+            rows.iter().any(|row| row.contains("embed too deep")),
+            "{rows:?}"
+        );
+    }
+
+    #[test]
+    fn an_embed_cycle_is_reported_rather_than_followed() {
+        let doc = render_embedded(&[("a.md", "A.\n\n![[b]]\n"), ("b.md", "B.\n\n![[a]]\n")]);
+        let rows = plain_rows(&doc);
+        assert!(
+            rows.iter()
+                .any(|row| row.contains("embed would repeat itself")),
+            "{rows:?}"
+        );
+    }
+
+    #[test]
+    fn a_file_cannot_embed_itself() {
+        let doc = render_embedded(&[("a.md", "A.\n\n![[a]]\n")]);
+        let rows = plain_rows(&doc);
+        assert!(
+            rows.iter()
+                .any(|row| row.contains("embed would repeat itself")),
+            "{rows:?}"
+        );
+    }
+
+    #[test]
+    fn a_missing_embed_says_so_on_the_page() {
+        // Rendering nothing would look like a document with a hole in it.
+        let doc = render_embedded(&[("host.md", "![[nowhere]]\n")]);
+        assert_eq!(plain_rows(&doc), vec!["[embed not found: nowhere]"]);
+    }
+
+    #[test]
+    fn a_missing_heading_says_so_on_the_page() {
+        let doc = render_embedded(&[
+            ("host.md", "![[note#Absent]]\n"),
+            ("note.md", "# Present\n\nBody.\n"),
+        ]);
+        assert_eq!(
+            plain_rows(&doc),
+            vec!["[embed has no heading: note#Absent]"]
+        );
+    }
+
+    #[test]
+    fn an_embed_directive_inside_a_sentence_is_text() {
+        // A document transcluded into the middle of a sentence is not a thing
+        // a document can mean, so only a paragraph of its own is a directive.
+        let doc = render_embedded(&[
+            ("host.md", "See ![[note]] for more.\n"),
+            ("note.md", "Body.\n"),
+        ]);
+        assert_eq!(plain_rows(&doc), vec!["See ![[note]] for more."]);
+    }
+
+    #[test]
+    fn an_embed_with_no_file_context_stays_as_written() {
+        // The editor's source view and a bare-string render have nowhere to
+        // resolve from, and the directive is the text the author typed.
+        let doc = render("Before.\n\n![[note]]\n");
+        assert_eq!(plain_rows(&doc), vec!["Before.", "", "![[note]]"]);
+    }
+
+    #[test]
+    fn an_embedded_heading_joins_the_outline() {
+        let doc = render_embedded(&[
+            ("host.md", "# Host\n\n![[note]]\n"),
+            ("note.md", "# Note\n\nBody.\n"),
+        ]);
+        let titles: Vec<&str> = doc.headings.iter().map(|h| h.text.as_str()).collect();
+        assert_eq!(titles, vec!["Host", "Note"]);
+        // And its row index points at the row it was actually drawn on.
+        let entry = &doc.headings[1];
+        assert_eq!(plain_rows(&doc)[entry.row_index], "\u{250a} Note");
+    }
+
+    #[test]
+    fn a_wrapped_embedded_row_keeps_the_gutter() {
+        let doc = render_embedded(&[
+            ("host.md", "![[note]]\n"),
+            ("note.md", "One two three four five six seven eight.\n"),
+        ]);
+        let wrapped = crate::core::layout::Layout::build(&doc, 16, true, false);
+        for row in &wrapped.rows {
+            let text = crate::core::layout::Layout::row_text(row);
+            assert!(text.starts_with('\u{250a}'), "{text:?}");
+        }
     }
 
     #[test]

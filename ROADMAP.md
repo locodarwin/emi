@@ -320,10 +320,25 @@ And two in task 4's committed keybinding code, found the same way:
    lives in the ranges terminals disagree about the width of and
    wide-character column maths is milestone 7's. Ten palette slots, five
    kinds by bar and title, in all three themes.
-2. Embeds: `![[note]]` and `![[note#heading]]` transclude inline with a depth cap and a cycle guard.
-3. Footnote navigation: bidirectional jump between reference and definition.
-4. Math: `$...$` and `$$...$$` as styled text.
-5. Image placeholders: alt text plus a reveal-path key (inline preview stays deferred).
+2. **DONE** Embeds: a paragraph holding nothing but `![[note]]` transcludes
+   that file behind a ┊ gutter, `![[note#Heading]]` takes one section (the
+   heading and everything under it, up to the next heading at that level or
+   above). comrak does not parse the syntax at all, so emi matches it itself,
+   and only on a paragraph of its own: a document transcluded into the middle
+   of a sentence is not a thing a document can mean. Four levels deep,
+   guarded against a file embedding itself directly or around a loop. Every
+   embedded row claims the directive's source line, because those rows are
+   not in this file and that is the only line in it they can honestly point
+   at. A failure says so on the page; a directive that rendered as nothing
+   would look like a hole in the document.
+3. **DONE** Footnote navigation: `F` jumps between a reference and its
+   definition, in both directions, from the first footnote at or below the
+   top of the pane.
+4. **DONE** Math: `$x$` inline, `$$...$$` on its own fixed rows so a formula
+   pans rather than wrapping into a different formula.
+5. **DONE** Image placeholders: `M` walks the images, puts each placeholder
+   at the top of the pane and names its target. Inline preview stays
+   deferred.
 6. Code syntax highlighting: a table-driven lexer for the v1 set, **settled 2026-10-10** - AutoIt (`.au3`), C, C++, C#, Python, Markdown. More languages later. No crate supplies an AutoIt grammar, which costs nothing here because the lexer is hand-written for every language in the set anyway; it does mean emi's AutoIt rules are emi's to keep correct. Markdown-in-markdown highlights a fenced `markdown` block with the parser emi already runs, so the nesting case (a fence inside a fence) needs a fixture of its own.
 7. Export: standalone HTML with embedded styles, and PDF by handing that HTML to a converter, **settled 2026-10-10**. emi writes the HTML to a temp file and runs the first converter it finds on `PATH`, probing `weasyprint`, `typst`, `pandoc`, then `chromium --headless`; `export.pdf_command` in the config file overrides the probe with a template taking `{html}` and `{pdf}`. With nothing installed, emi keeps the HTML it wrote and says which tools it looked for. No new Rust dependency, and the quality of the PDF is the user's choice rather than ours.
 8. **Done when:** each construct has fixtures and golden screens, and exports produce valid files.
@@ -347,6 +362,13 @@ And two in task 4's committed keybinding code, found the same way:
 - ~~Still needing human confirmation: the PDF export backend and the v1
   syntax-highlighting language set.~~ **Both settled 2026-10-10,** see
   milestone 6 tasks 6 and 7. Nothing in the plan now waits on a decision.
+- Every edit re-renders the buffer, and a buffer with embeds now re-reads
+  the embedded files from disk each time. Fine for a handful of small notes
+  and not fine for a document that pulls in many; it belongs with milestone
+  7's large-file work, which needs an incremental render anyway.
+- Links inside embedded content are not collected, so `L` and the broken-link
+  diagnostics only see the host document's own links. Deliberate for now: a
+  link list that mixes two files' links has no way to say which is which.
 - The paragraphs inside one list item run together with no spacer, even in a
   loose list, because `render_item` turns spacing off for the whole item.
   Deliberate for a tight list and wrong for a loose one, but it is the
