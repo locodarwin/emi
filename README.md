@@ -6,7 +6,7 @@ A CLI TUI for reading and writing markdown files, in the family of [olly] and
 headings, emphasis, lists, blockquotes, code, tables and task lists - and a
 view/edit toggle drops into the raw source for writing.
 
-**Status: milestone 6 - extended rendering.** `emi a.md
+**Status: milestone 6 complete - extended rendering.** `emi a.md
 b.md` opens several files at once; `emi` on its own reopens the last session.
 Reading is the milestone 1 renderer plus the milestone 2 aids (soft wrap `z`,
 horizontal pan `h`/`l`, outline `o`, heading jumps `[`/`]`, in-file search `/`,
@@ -40,7 +40,7 @@ cursor; `emi` with no arguments puts them back and `:clear-session` forgets
 them. [`CONFIG_EXAMPLES.md`](CONFIG_EXAMPLES.md) is the configuration
 reference.
 
-Milestone 6 is adding the rest of the markdown emi reads. `> [!NOTE]`
+Milestone 6 added the rest of the markdown emi reads. `> [!NOTE]`
 callouts render with a tinted bar and a title; `$x$` and `$$...$$` render as
 styled math, display math on its own fixed rows; footnotes render at the end
 of the document and `F` jumps between a reference and its definition; `M`
