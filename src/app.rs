@@ -394,6 +394,17 @@ pub struct Buffer {
     pub history: History,
     /// The tree an embed's bare name is searched in.
     root: PathBuf,
+    /// Set by an edit: `doc`, `diagnostics` and every reader layout on this
+    /// buffer describe an older `text`. Cleared by `App::freshen`, which is
+    /// called when something is about to read them.
+    ///
+    /// The editor paints the source, so while a file is being typed into,
+    /// nothing on screen needs the rendered document - and rendering it on
+    /// every keystroke cost 52ms a character on a 48,000-line file. The
+    /// document is rebuilt when a reader view, an overlay or a copy is about
+    /// to look at it, which for a file with one window on it is when `Esc`
+    /// returns to the reader.
+    pub stale: bool,
 }
 
 /// The embed context for one file in one tree.
@@ -420,6 +431,7 @@ impl Buffer {
             path: path.to_path_buf(),
             root: root.to_path_buf(),
             key,
+            stale: false,
             saved: text.clone(),
             text,
             doc,
@@ -1796,6 +1808,11 @@ impl App {
     /// Recompute every buffer's diagnostics: the structural scan plus broken
     /// internal links resolved against the current tree.
     fn rebuild_diagnostics(&mut self) {
+        // The links come from the rendered document, so a stale buffer's
+        // would be an older text's.
+        for index in 0..self.buffers.len() {
+            self.freshen(index);
+        }
         let root = self.root.clone();
         for buffer in &mut self.buffers {
             buffer.diagnostics =
@@ -1919,6 +1936,12 @@ impl App {
             target.scroll = line;
             target.x_scroll = 0;
         }
+        if mode == Mode::Reading {
+            // The reader is about to paint the document this buffer's edits
+            // have not been rendered into yet.
+            let buffer_index = self.active_view().buffer;
+            self.freshen(buffer_index);
+        }
         self.active_view_mut().mode = mode;
         self.active_view_mut().anchor = None;
         self.clamp_cursor();
@@ -1977,12 +2000,14 @@ impl App {
 
     /// Copy the rendered document as plain text.
     pub fn copy_rendered_plain(&mut self) {
+        self.freshen(self.active_view().buffer);
         let text = render_out::plain(&self.active_buffer().doc);
         self.copy_text(&text, "rendered, plain");
     }
 
     /// Copy the rendered document with the reader's colours as ANSI.
     pub fn copy_rendered_ansi(&mut self) {
+        self.freshen(self.active_view().buffer);
         let text = ansi_document(&self.active_buffer().doc, &self.theme);
         self.copy_text(&text, "rendered, ANSI");
     }
@@ -1995,6 +2020,9 @@ impl App {
     /// re-exporting after an edit bearable. The status line names the file
     /// so what was written is never a guess.
     pub fn export_html(&mut self) -> bool {
+        // Reachable from the editor by `:`, where the heading the title comes
+        // from may not have been rendered since the last keystroke.
+        self.freshen(self.active_view().buffer);
         let path = self.export_target("html");
         let html = self.document_html();
         if let Err(err) = std::fs::write(&path, html) {
@@ -2014,6 +2042,7 @@ impl App {
     /// because no converter was installed would have thrown away the part it
     /// could do.
     pub fn export_pdf(&mut self) -> bool {
+        self.freshen(self.active_view().buffer);
         let pdf_path = absolute(&self.export_target("pdf"));
         let html = self.document_html();
         let (temp_path, temp) = match temp_html(&pdf_path) {
@@ -2212,6 +2241,10 @@ impl App {
         let buffer_index = self.active_view().buffer;
         let cursor_before = Cursor::new(index, 0);
         self.commit_edit(buffer_index, before, after, cursor_before, cursor);
+        // This is the one edit made from the reader, where the rendered
+        // document is what is on screen: it has to show the ticked box now,
+        // not when something else asks for it.
+        self.freshen(buffer_index);
         // `commit_edit` reports the write; replace it with the line, which is
         // what the user wants to know after a toggle.
         self.save_buffer(buffer_index);
@@ -2654,13 +2687,10 @@ impl App {
     /// derived from the buffer, never re-read from disk, so what the editor
     /// shows and what the reader renders cannot drift apart.
     fn rederive_buffer(&mut self, buffer_index: usize) {
-        let root = self.root.clone();
-        let path = self.buffers[buffer_index].path.clone();
-        {
-            let buffer = &mut self.buffers[buffer_index];
-            buffer.doc = md::render_in(&buffer.text, Some(buffer.embeds()));
-            buffer.diagnostics = diag::for_buffer(&buffer.text, &path, &root, &buffer.doc.links);
-        }
+        // Everything downstream of the rendered document waits until it is
+        // wanted. What cannot wait is the source layout, because that is
+        // what the editor is painting right now.
+        self.buffers[buffer_index].stale = true;
         let source = self.buffers[buffer_index].text.clone();
         for view in self
             .views
@@ -2674,9 +2704,55 @@ impl App {
                 false,
                 false,
             );
-            // The rendered layout is now stale; the next relayout rebuilds it
-            // from the new document.
+        }
+    }
+
+    /// Bring a buffer's rendered document, diagnostics and reader layouts up
+    /// to date with its text, if an edit has left them behind.
+    fn freshen(&mut self, buffer_index: usize) {
+        if !self.buffers[buffer_index].stale {
+            return;
+        }
+        let root = self.root.clone();
+        let path = self.buffers[buffer_index].path.clone();
+        {
+            let buffer = &mut self.buffers[buffer_index];
+            buffer.doc = md::render_in(&buffer.text, Some(buffer.embeds()));
+            buffer.diagnostics = diag::for_buffer(&buffer.text, &path, &root, &buffer.doc.links);
+            buffer.stale = false;
+        }
+        for view in self
+            .views
+            .iter_mut()
+            .filter(|view| view.buffer == buffer_index)
+        {
+            // The rendered layout describes the old document; the next
+            // relayout rebuilds it from the new one.
             view.invalidate_layout();
+        }
+    }
+
+    /// Freshen every buffer the coming frame will read the rendered document
+    /// of: one shown in a reader view, or any at all while an overlay is up,
+    /// since the overlays are the reader's and read it too.
+    ///
+    /// Called once at the top of each frame, before the layouts are rebuilt.
+    /// A buffer only ever shown in the editor is never freshened by this,
+    /// which is the whole saving.
+    fn freshen_for_frame(&mut self) {
+        let overlay = self.overlay_open();
+        let wanted: Vec<usize> = (0..self.buffers.len())
+            .filter(|&index| self.buffers[index].stale)
+            .filter(|&index| {
+                overlay
+                    || self
+                        .views
+                        .iter()
+                        .any(|view| view.buffer == index && view.mode == Mode::Reading)
+            })
+            .collect();
+        for index in wanted {
+            self.freshen(index);
         }
     }
 
@@ -3201,6 +3277,9 @@ fn run_loop(
         let (leaf_rects, border_rects) = app.tree.layout(tree_area);
 
         let active_view_index = app.active;
+        // Render whatever this frame is about to read, before the layouts
+        // that are built from it.
+        app.freshen_for_frame();
         // Keep every visible window's layout and scroll valid at its size.
         for &(view_index, area) in &leaf_rects {
             app.relayout_view(view_index, area.width as usize);
@@ -6808,15 +6887,55 @@ mod tests {
 
     #[test]
     fn the_rendered_view_re_derives_from_the_buffer_not_the_disk() {
-        let (mut app, _path) = open_one("rederive", "# Old\n\nbody\n");
+        let (mut app, path) = open_one("rederive", "# Old\n\nbody\n");
         app.set_mode(Mode::Insert);
         app.apply_edit(|text, cursor| crate::core::edit::insert_text(text, cursor, "# New\n\n"));
-        // The parsed document now holds both headings; the disk copy never
-        // entered the picture.
+        // While the editor has the file, nothing has rendered the edit: the
+        // editor paints the source, and rendering on every keystroke cost
+        // 52ms a character on a large file.
+        assert!(app.active_buffer().stale);
+        assert_eq!(app.active_buffer().text, "# New\n\n# Old\n\nbody\n");
+        // Returning to the reader is what renders it, from the buffer. The
+        // disk copy never entered the picture, and still says what it said.
+        app.set_mode(Mode::Reading);
+        assert!(!app.active_buffer().stale);
         let doc = &app.active_buffer().doc;
         let headings: Vec<&str> = doc.headings.iter().map(|h| h.text.as_str()).collect();
         assert_eq!(headings, vec!["New", "Old"]);
-        assert_eq!(app.active_buffer().text, "# New\n\n# Old\n\nbody\n");
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "# Old\n\nbody\n");
+    }
+
+    #[test]
+    fn a_reader_view_on_an_edited_buffer_is_rendered_before_the_frame() {
+        // Two windows on one file, one editing and one reading. The reader
+        // half has to show the edit on the next frame, and a buffer no reader
+        // is looking at is left alone until one is.
+        let (mut app, _path) = open_one("splitfresh", "# Old\n");
+        app.split(SplitMode::Split(Direction::SideBySide));
+        app.active = 0;
+        app.set_mode(Mode::Insert);
+        app.apply_edit(|text, cursor| crate::core::edit::insert_text(text, cursor, "# New\n"));
+        assert!(app.active_buffer().stale);
+        // The frame's first act.
+        app.freshen_for_frame();
+        assert!(
+            !app.active_buffer().stale,
+            "a reader view is on this buffer"
+        );
+
+        // The same edit with no reader view anywhere stays unrendered.
+        let (mut lone, _path) = open_one("lonefresh", "# Old\n");
+        lone.set_mode(Mode::Insert);
+        lone.apply_edit(|text, cursor| crate::core::edit::insert_text(text, cursor, "x"));
+        lone.freshen_for_frame();
+        assert!(
+            lone.active_buffer().stale,
+            "nothing is looking at the render"
+        );
+        // Until an overlay, which is the reader's and reads it, opens.
+        lone.stats_open = true;
+        lone.freshen_for_frame();
+        assert!(!lone.active_buffer().stale);
     }
 
     #[test]

@@ -385,7 +385,27 @@ And two in task 4's committed keybinding code, found the same way:
    separates them more firmly than a rule would. An overlay swallows the mouse entirely for now; clicking an
    outline entry or a picker row to choose it is the obvious next thing after
    the document itself.
-2. Large files: lazy parse or re-lex watermark so a hundred-thousand-row file stays responsive; a damage-pass over premature rendering.
+2. Large files: lazy parse or re-lex watermark so a hundred-thousand-row
+   file stays responsive; a damage-pass over premature rendering. **Done
+   2026-10-11, by measuring first.** Release build, a 48,000-line, 1.9MB
+   file: render 39ms, layout 59ms, and 52ms for every character typed in the
+   editor. And a case the task did not name that was four times worse - a
+   two-thousand-line note with a thousand wikilinks, half to nothing, in a
+   tree of three hundred files, at 197ms a character, because the
+   broken-link pass walked the tree once per missing link.
+   Two fixes, each its own commit. `links::Tree` scans the tree once, lazily,
+   for every link resolved against it: 197ms to 5.8ms. And the damage pass
+   the task asked for, as a `stale` flag on the buffer: an edit no longer
+   renders anything, because the editor paints the source, and the rendered
+   document is rebuilt when something is about to read it - a reader view on
+   the next frame, an overlay, a copy, an export, or `Esc` back to the
+   reader. 52ms to 7.5ms a character, and what is left is the source
+   layout, which the editor is painting and cannot wait for.
+   The lazy parse and the re-lex watermark were not needed and are not
+   built. A hundred-thousand-row file renders in about 80ms when it is
+   wanted, which is once on open and once on leaving the editor; making
+   that incremental would be a second markdown parser, since comrak has no
+   incremental mode, for a wait a reader meets twice.
 3. Correctness passes: wide characters and combining marks, CRLF files,
    non-UTF-8 error path, resizing from tiny sizes, terminal restoration on
    exit and signals. **Mostly done 2026-10-11**, in three commits. What the
@@ -426,10 +446,11 @@ And two in task 4's committed keybinding code, found the same way:
 - ~~Still needing human confirmation: the PDF export backend and the v1
   syntax-highlighting language set.~~ **Both settled 2026-10-10,** see
   milestone 6 tasks 6 and 7. Nothing in the plan now waits on a decision.
-- Every edit re-renders the buffer, and a buffer with embeds now re-reads
-  the embedded files from disk each time. Fine for a handful of small notes
-  and not fine for a document that pulls in many; it belongs with milestone
-  7's large-file work, which needs an incremental render anyway.
+- ~~Every edit re-renders the buffer, and a buffer with embeds re-reads the
+  embedded files from disk each time.~~ **Fixed 2026-10-11** by not
+  rendering on an edit at all; see milestone 7 task 2. The embedded files
+  are still re-read whenever the render does run, which is once per return
+  to the reader rather than once per keystroke.
 - ~~Panning a fixed row erased its head instead of revealing its tail.~~
   **Fixed 2026-10-11.** `draw_row` skipped the row's first `x_scroll`
   characters and then painted the rest at the column they already had, so
