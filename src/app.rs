@@ -4510,11 +4510,10 @@ fn dispatch_modeless_edit(app: &mut App, key: KeyCode, modifiers: KeyModifiers) 
         KeyCode::End => app.move_cursor_line_end(),
         KeyCode::PageUp => app.move_cursor_vertical(-5),
         KeyCode::PageDown => app.move_cursor_vertical(5),
-        // Shift with an arrow grows a selection, the modeless way to reach
-        // what visual mode does in the vim keymap.
-        KeyCode::Char(ch) if modifiers.contains(KeyModifiers::SHIFT) => {
-            let _ = ch;
-        }
+        // A typed character is inserted whatever SHIFT says about it: a
+        // terminal reports a capital letter as the letter plus SHIFT, and an
+        // arm that matched on the modifier used to swallow every one of
+        // them, so the modeless editor could not type a capital.
         KeyCode::Char(ch) => app.insert_char(ch),
         _ => {}
     }
@@ -6430,6 +6429,28 @@ mod tests {
         assert!(!quit, "Esc after g cancels the prefix, it does not quit");
         assert!(!app.confirm_quit);
         assert_eq!(app.active_view().scroll, bottom);
+    }
+
+    #[test]
+    fn the_modeless_editor_types_capitals() {
+        // A terminal reports `X` as Char('X') with SHIFT. The modeless editor
+        // had an arm that matched the modifier and did nothing with it, so
+        // every capital letter typed there vanished. The vim insert path
+        // never had the arm, which is why `jjlllX` in a pty showed its X
+        // and `xXyZ1` showed `xy1`.
+        let path = temp_markdown("modeless-caps", "line\n");
+        let mut app = App::open_with(&path, modeless_config()).expect("open");
+        modeless_keys(&mut app, "e");
+        for (ch, modifiers) in [
+            ('x', KeyModifiers::NONE),
+            ('X', KeyModifiers::SHIFT),
+            ('y', KeyModifiers::NONE),
+            ('Z', KeyModifiers::SHIFT),
+            ('!', KeyModifiers::SHIFT),
+        ] {
+            dispatch(&mut app, KeyCode::Char(ch), modifiers, 20);
+        }
+        assert_eq!(app.active_buffer().text, "xXyZ!line\n");
     }
 
     #[test]

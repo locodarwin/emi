@@ -518,6 +518,12 @@ agenda.
   for the top, like less and vim; a `g` followed by any other key, Esc
   included, cancels and swallows it. No counts, because the digits select
   views. Found by driving the binary in a pty with a 2236-line changelog.
+- ~~The modeless editor could not type a capital letter.~~ **Fixed
+  2026-10-11.** A terminal reports `X` as the letter plus SHIFT, and
+  `dispatch_modeless_edit` had an arm, left from an unbuilt shift-selection
+  idea, that matched any character with SHIFT and did nothing with it. The
+  unit tests feed keys with no modifiers, so they typed capitals fine; the
+  pty did not. The arm is gone. The vim insert path never had it.
 - Links inside embedded content are not collected, so `L` and the broken-link
   diagnostics only see the host document's own links. Deliberate for now: a
   link list that mixes two files' links has no way to say which is which.
