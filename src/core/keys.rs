@@ -35,7 +35,7 @@ impl Key {
         Self { code, modifiers }
     }
 
-    /// Parse one key name. `None` for anything not recognised.
+    /// Parse one key name. `None` for anything not recognized.
     pub fn parse(text: &str) -> Option<Key> {
         let cleaned: String = text
             .chars()

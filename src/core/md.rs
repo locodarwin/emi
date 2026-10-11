@@ -121,7 +121,7 @@ pub(crate) fn options() -> Options<'static> {
 /// A solid half-block rather than a glyph for the kind: `▌` is one cell wide
 /// in every font that has it at all, while the icons that would say "warning"
 /// are in the ranges terminals disagree about the width of, and wide-character
-/// column maths is a known-weak area until milestone 7 gets to it. The kind is
+/// column math is a known-weak area until milestone 7 gets to it. The kind is
 /// said in words on the title row, where a reader can actually read it.
 const CALLOUT_BAR: &str = "▌ ";
 
@@ -1936,7 +1936,7 @@ mod tests {
     fn a_bare_shell_variable_is_the_heuristic_s_blind_spot() {
         // Locked, not endorsed: "$HOME/$USER" reads as math because no rule
         // rejects it. Backticks are the fix, and this test exists so the
-        // behaviour cannot change without someone deciding to change it.
+        // behavior cannot change without someone deciding to change it.
         let doc = render("Use $HOME/$USER paths.\n");
         assert!(
             doc.rows[0]

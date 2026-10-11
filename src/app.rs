@@ -670,8 +670,8 @@ pub struct App {
     /// Which keymap the session responds to.
     /// The user's settings, loaded once at startup.
     pub config: Config,
-    /// The resolved theme. Built once, at the terminal's colour depth, so
-    /// no style call has to reduce a colour while painting.
+    /// The resolved theme. Built once, at the terminal's color depth, so
+    /// no style call has to reduce a color while painting.
     pub theme: Theme,
 }
 
@@ -2005,7 +2005,7 @@ impl App {
         self.copy_text(&text, "rendered, plain");
     }
 
-    /// Copy the rendered document with the reader's colours as ANSI.
+    /// Copy the rendered document with the reader's colors as ANSI.
     pub fn copy_rendered_ansi(&mut self) {
         self.freshen(self.active_view().buffer);
         let text = ansi_document(&self.active_buffer().doc, &self.theme);
@@ -3892,7 +3892,7 @@ fn dispatch(app: &mut App, key: KeyCode, modifiers: KeyModifiers, height: usize)
         app.save_active();
         return false;
     }
-    // A pending `:` line owns the keyboard until it resolves or is cancelled.
+    // A pending `:` line owns the keyboard until it resolves or is canceled.
     if app.command.is_some() {
         return dispatch_command(app, key, modifiers);
     }
@@ -3952,7 +3952,7 @@ fn dispatch(app: &mut App, key: KeyCode, modifiers: KeyModifiers, height: usize)
 ///
 /// The reader is emi's own layer rather than a vim buffer, so it keeps the
 /// bindings milestones 1-3 settled. The vim keys that start editing are
-/// honoured here so there is a way in: `i`/`a`/`I`/`A`/`O` drop into insert
+/// honored here so there is a way in: `i`/`a`/`I`/`A`/`O` drop into insert
 /// mode, `v`/`V` into visual. `o` is not among them because the reader already
 /// spends it on the outline panel; `O` opens a line above instead.
 fn dispatch_reading_vim(
@@ -4564,7 +4564,7 @@ fn dispatch_confirm(app: &mut App, key: KeyCode) -> bool {
                     return true;
                 }
                 // A failed write must not look like a successful quit.
-                app.status_message = Some("quit cancelled: write failed".to_string());
+                app.status_message = Some("quit canceled: write failed".to_string());
                 false
             }
             // Leave with the edits still only in memory.
@@ -5947,7 +5947,7 @@ mod tests {
 
         run(&mut app, "copy ansi");
         let ansi = app.clipboard_text().expect("copied").to_string();
-        // The same text, carrying SGR sequences for the heading's colour.
+        // The same text, carrying SGR sequences for the heading's color.
         assert!(ansi.contains("\x1b["), "got {ansi:?}");
         assert!(ansi.contains("Title"), "got {ansi:?}");
 

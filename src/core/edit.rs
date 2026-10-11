@@ -104,7 +104,7 @@ pub fn move_left(text: &str, cursor: Cursor) -> Cursor {
 
 /// Right by one char, wrapping to the start of the next line. In insert mode
 /// the caller wants to stop *before* the newline; `move_right` crosses it,
-/// which is the normal-mode behaviour.
+/// which is the normal-mode behavior.
 pub fn move_right(text: &str, cursor: Cursor) -> Cursor {
     let cursor = cursor.clamp(text);
     let line = line_at(text, cursor.line);

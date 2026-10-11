@@ -146,7 +146,7 @@ pub const TABLE: &[Spec] = &[
     Spec {
         command: Command::CopyAnsi,
         name: "copy-ansi",
-        description: "Copy the rendered view with colour",
+        description: "Copy the rendered view with color",
         keys: "",
     },
     Spec {
@@ -416,7 +416,7 @@ pub const TABLE: &[Spec] = &[
     Spec {
         command: Command::ThemeMinimal,
         name: "theme-minimal",
-        description: "Use no colour, only weight",
+        description: "Use no color, only weight",
         keys: "",
     },
     Spec {

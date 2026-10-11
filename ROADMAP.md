@@ -245,9 +245,9 @@ an error - emi uses its defaults.
 1. **DONE** Config file at that path: keymap, theme, wrap default, tab width,
    tree start directory. Unknown keys are an error naming the file and key, not
    a silent default; a missing file is fine.
-2. **DONE** Themes: the role-to-colour resolution with terminal colour depth
+2. **DONE** Themes: the role-to-color resolution with terminal color depth
    detection; a Catppuccin-style default, a light theme and a minimal theme
-   that carries structure on weight instead of colour.
+   that carries structure on weight instead of color.
 3. **DONE** Command palette over a command table - 51 records, each with a
    name, a description and its key - plus the `:` command line. `F1` or
    `Ctrl-Shift-P` opens the palette; `F1` exists because not every terminal
@@ -258,7 +258,7 @@ an error - emi uses its defaults.
 5. **DONE** Session persistence: `session.toml` with the open files, the window
    layout and every view's cursor, scroll and wrap; no-arg `emi` restores it;
    `:save-session` and `:clear-session`.
-6. **DONE** Two sessions can be different, settings change behaviour, and every
+6. **DONE** Two sessions can be different, settings change behavior, and every
    command is in the palette and in `CONFIG_EXAMPLES.md`.
 
 Session shape, settled while building task 5: the window tree is **not** stored
@@ -267,7 +267,7 @@ the screen, and `Window::from_leaves` works the shape back out of the
 rectangles on restore. Fractions because a session saved on a wide terminal
 has to reopen sensibly on a narrow one; rectangles rather than the tree because
 the depth-first leaf order plus each leaf's place is all the shape there is,
-and a serialised tree would have pinned the split ratios to a screen size that
+and a serialized tree would have pinned the split ratios to a screen size that
 no longer applies.
 
 Three things found and fixed on review of task 5 before it was committed, all
@@ -288,7 +288,7 @@ reached, or was reached wrongly, from the path a user takes:
   fraction by however far that one pane fell short of the screen.
 
 A fourth, found by reading CI instead of the local suite: **`Theme::default()`
-called `detect_depth()`**, so task 2's own test resolved RGB colours on a
+called `detect_depth()`**, so task 2's own test resolved RGB colors on a
 terminal reporting truecolor and indexed ones on a terminal reporting eight,
 and `make test` was green locally while CI had been red since task 2 landed.
 `Default` is the dark theme at `Depth::TrueColor` now; detection stays at
@@ -320,7 +320,7 @@ And two in task 4's committed keybinding code, found the same way:
    know stays an ordinary blockquote showing the author's text as written.
    The bar is `▌` rather than an icon, because a glyph that says "warning"
    lives in the ranges terminals disagree about the width of and
-   wide-character column maths is milestone 7's. Ten palette slots, five
+   wide-character column math is milestone 7's. Ten palette slots, five
    kinds by bar and title, in all three themes.
 2. **DONE** Embeds: a paragraph holding nothing but `![[note]]` transcludes
    that file behind a ┊ gutter, `![[note#Heading]]` takes one section (the
@@ -353,7 +353,7 @@ And two in task 4's committed keybinding code, found the same way:
 
 ### Milestone 7 - Polish, mouse, hardening, docs
 
-**Complete 2026-10-11, awaiting Shawn's approval.** The last milestone in the
+**Complete, and approved by Shawn on 2026-10-11.** The last milestone in the
 plan; what follows it is a conversation, and the open items below are its
 agenda.
 
@@ -527,7 +527,7 @@ agenda.
     true, so the first word on a line was charged for a separator it does not
     have. Every pane now wraps at its real width; five snapshots moved.
   - **Unwrapped prose cannot be panned.** `h`/`l` move `x_scroll`, but `paint`
-    honours it only for `fixed` rows, so turning wrap off (`z`) on a long
+    honors it only for `fixed` rows, so turning wrap off (`z`) on a long
     paragraph leaves the tail of every line unreachable. Pan was specified for
     code and tables, which are the fixed rows, so this is a gap in `z` rather
     than a regression: either `z` should pan, or it should say it cannot.

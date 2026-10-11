@@ -1,7 +1,7 @@
 //! The built-in palettes and the theme that resolves a role to a style.
 //!
-//! A theme is a table of colours and attributes, one entry per semantic role.
-//! Colours are written as hex - that is how palettes are written - and reduced
+//! A theme is a table of colors and attributes, one entry per semantic role.
+//! Colors are written as hex - that is how palettes are written - and reduced
 //! to the terminal's actual depth once, when the theme is built, rather than
 //! per span per frame.
 //!
@@ -12,7 +12,7 @@
 //! - `Light` is Catppuccin Latte, for terminals with a light background. Its
 //!   dark-background choices (a blue status bar, reverse-video selections) are
 //!   re-picked rather than reused.
-//! - `Minimal` uses no colour at all, only weight and style, so it inherits
+//! - `Minimal` uses no color at all, only weight and style, so it inherits
 //!   whatever the terminal's own foreground is and cannot clash with it.
 //!
 //! Nothing here parses markdown or reads a file.
@@ -24,7 +24,7 @@ use crate::core::config::ThemeName;
 use crate::core::export;
 use crate::core::model::{CalloutKind, Role};
 
-/// One role's colour and attributes, before the terminal's depth is applied.
+/// One role's color and attributes, before the terminal's depth is applied.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Spec {
     fg: Option<u32>,
@@ -37,7 +37,7 @@ struct Spec {
 }
 
 impl Spec {
-    /// Just a foreground colour.
+    /// Just a foreground color.
     const fn fg(hex: u32) -> Spec {
         Spec {
             fg: Some(hex),
@@ -104,7 +104,7 @@ impl Spec {
         }
     }
 
-    /// No colour and no weight: the terminal's own foreground.
+    /// No color and no weight: the terminal's own foreground.
     const fn plain() -> Spec {
         Spec {
             fg: None,
@@ -160,7 +160,7 @@ impl Spec {
     }
 }
 
-/// A 24-bit palette colour reduced to what the terminal can show.
+/// A 24-bit palette color reduced to what the terminal can show.
 fn to_color(hex: u32, depth: Depth) -> Color {
     let (red, green, blue) = color::hex(hex);
     match depth {
@@ -170,7 +170,7 @@ fn to_color(hex: u32, depth: Depth) -> Color {
     }
 }
 
-/// The roles that carry colours, in a fixed order.
+/// The roles that carry colors, in a fixed order.
 ///
 /// `Theme::style` maps a [`Role`] onto a slot here, and the match is
 /// exhaustive over `Role`, so adding a role is a compile error rather than a
@@ -241,7 +241,7 @@ const SLOTS: &[Role] = &[
 ];
 
 /// The index into [`SLOTS`] for a role, or `None` for roles that do not carry
-/// a colour of their own.
+/// a color of their own.
 fn slot(role: Role) -> Option<usize> {
     let wanted = match role {
         Role::Plain => Role::Plain,
@@ -431,10 +431,10 @@ const LATTE: &[Spec] = &[
     Spec::on(0x4c4f69, 0xdce0e8),      // Selection
 ];
 
-/// No colour at all, only weight and style.
+/// No color at all, only weight and style.
 ///
 /// Everything inherits the terminal's own foreground, which means this theme
-/// cannot clash with whatever colour scheme is in force. The interactive bars
+/// cannot clash with whatever color scheme is in force. The interactive bars
 /// still need *some* way to stand out, and reverse video does that in any
 /// scheme.
 const MINIMAL: &[Spec] = &[
@@ -450,7 +450,7 @@ const MINIMAL: &[Spec] = &[
     Spec::plain(),           // InlineCode
     Spec::plain(),           // CodeBlock
     Spec::italic(),          // BlockQuote
-    // The five callout kinds cannot differ by colour in a theme that has
+    // The five callout kinds cannot differ by color in a theme that has
     // none. They do not need to: the bar says "callout" and the title row
     // spells out which one, which is the distinction a reader actually reads.
     Spec::plain(),  // Callout Note
@@ -467,7 +467,7 @@ const MINIMAL: &[Spec] = &[
     Spec::plain(),  // Footnote
     Spec::plain(),  // FootnoteDef
     Spec::italic(), // Math
-    // A theme with no colour cannot carry five token classes, and inventing
+    // A theme with no color cannot carry five token classes, and inventing
     // a fifth attribute for one would be worse than saying less: bold for
     // the two that announce structure, italic for the aside, nothing for the
     // literals, which the surrounding syntax already sets off.
@@ -517,7 +517,7 @@ pub struct Theme {
 }
 
 impl Theme {
-    /// Build a theme, reducing every colour to `depth` once.
+    /// Build a theme, reducing every color to `depth` once.
     pub fn new(name: ThemeName, depth: Depth) -> Theme {
         let table = match name {
             ThemeName::Default => MOCHA,
@@ -536,7 +536,7 @@ impl Theme {
         self.name
     }
 
-    /// The depth its colours were reduced to.
+    /// The depth its colors were reduced to.
     pub fn depth(&self) -> Depth {
         self.depth
     }
@@ -550,11 +550,11 @@ impl Theme {
 }
 
 impl Default for Theme {
-    /// The dark theme at full colour depth.
+    /// The dark theme at full color depth.
     ///
     /// Deliberately **not** `detect_depth()`. A `Default` that reads the
     /// environment gives a different theme on a terminal that reports eight
-    /// colours than on one that reports sixteen million, which made every
+    /// colors than on one that reports sixteen million, which made every
     /// test and every golden screen built on it depend on the terminal the
     /// suite happened to run in: green on a developer's machine and red in
     /// CI, which is where it was caught. Detection belongs at startup, where
@@ -564,7 +564,7 @@ impl Default for Theme {
     }
 }
 
-/// Ask the terminal how much colour it has.
+/// Ask the terminal how much color it has.
 ///
 /// Called once at startup rather than per style. crossterm returns
 /// `u16::MAX` for a 24-bit terminal, and reports the count through the
@@ -576,14 +576,14 @@ pub fn detect_depth() -> Depth {
 /// The stylesheet an exported HTML file carries, built from this theme.
 ///
 /// Takes a name rather than a built [`Theme`] so it can resolve its own at
-/// full colour depth: the reader's theme may have been reduced to sixteen
-/// colours for the terminal it is painting, and a page in a browser has no
+/// full color depth: the reader's theme may have been reduced to sixteen
+/// colors for the terminal it is painting, and a page in a browser has no
 /// such limit. The same reason the reader builds its theme once at startup
 /// is the reason this one does not reuse it.
 ///
-/// Colour and attributes both come from the palette, so the three themes
+/// Color and attributes both come from the palette, so the three themes
 /// export as themselves - `minimal` exports black on white with bold and
-/// italic and no colour at all, which is what it is.
+/// italic and no color at all, which is what it is.
 pub fn css(name: ThemeName) -> String {
     let theme = Theme::new(name, Depth::TrueColor);
     let (page, code_bg) = page_colours(name);
@@ -670,7 +670,7 @@ pub fn css(name: ThemeName) -> String {
         (CalloutKind::Warning, "warning"),
         (CalloutKind::Caution, "caution"),
     ] {
-        // The bar and nothing else. Setting the kind's colour outright
+        // The bar and nothing else. Setting the kind's color outright
         // would tint the callout's prose with it, which is not what the
         // reader does: there the bar is a column of its own.
         out.push_str(&format!(
@@ -694,7 +694,7 @@ pub fn css(name: ThemeName) -> String {
     out
 }
 
-/// The two colours an exported page needs that a terminal palette has no
+/// The two colors an exported page needs that a terminal palette has no
 /// reason to carry: the page itself, and the panel a code block sits on. A
 /// terminal supplies its own background; a file has to bring one.
 fn page_colours(name: ThemeName) -> (&'static str, &'static str) {
@@ -702,19 +702,19 @@ fn page_colours(name: ThemeName) -> (&'static str, &'static str) {
         // Catppuccin's own base and mantle, for each of the two it comes from.
         ThemeName::Default => ("#1e1e2e", "#181825"),
         ThemeName::Light => ("#eff1f5", "#e6e9ef"),
-        // No colour anywhere else in this theme, and none here beyond the
+        // No color anywhere else in this theme, and none here beyond the
         // paper and a shade to tell a block from the prose around it.
         ThemeName::Minimal => ("#ffffff", "#f2f2f2"),
     }
 }
 
-/// One role as CSS declarations: the colour if the theme gives one, and
+/// One role as CSS declarations: the color if the theme gives one, and
 /// whatever attributes it carries. Ends with a space, or is empty.
 fn decl(theme: &Theme, role: Role) -> String {
     let style = theme.style(role);
     let mut out = String::new();
-    if let Some(colour) = hex(theme, role) {
-        out.push_str(&format!("color: {colour}; "));
+    if let Some(color) = hex(theme, role) {
+        out.push_str(&format!("color: {color}; "));
     }
     if style.add_modifier.contains(Modifier::BOLD) {
         out.push_str("font-weight: 700; ");
@@ -751,7 +751,7 @@ mod tests {
     #[test]
     fn the_default_theme_does_not_depend_on_the_terminal() {
         // `Theme::default()` once called `detect_depth()`, so the same test
-        // resolved RGB colours on a truecolor terminal and indexed ones under
+        // resolved RGB colors on a truecolor terminal and indexed ones under
         // `TERM=dumb`. Four CI runs failed on exactly that while the suite was
         // green locally. Detection stays at startup, where `App` does it.
         assert_eq!(Theme::default().depth(), Depth::TrueColor);
@@ -846,7 +846,7 @@ mod tests {
     #[test]
     fn the_minimal_theme_uses_its_own_foreground_rather_than_a_colour() {
         let theme = Theme::new(ThemeName::Minimal, Depth::TrueColor);
-        // Body text carries no colour at all, so it inherits the terminal's.
+        // Body text carries no color at all, so it inherits the terminal's.
         assert_eq!(theme.style(Role::Plain).fg, None);
         assert_eq!(theme.style(Role::Plain).bg, None);
         // Structure still reads, through weight and style.
@@ -872,8 +872,8 @@ mod tests {
 
     #[test]
     fn colour_is_dropped_at_lower_depths() {
-        // The same palette colour resolves to a truecolor value, a 256 index,
-        // and a 16-colour index, and the index is the nearest one rather than
+        // The same palette color resolves to a truecolor value, a 256 index,
+        // and a 16-color index, and the index is the nearest one rather than
         // a fixed guess.
         let heading = 0x89b4fa;
         let (r, g, b) = crate::core::color::hex(heading);
@@ -986,26 +986,26 @@ mod tests {
     #[test]
     fn the_minimal_theme_exports_without_colour() {
         // It has none to export. What it does have is weight and style, and
-        // a page needs the two colours no palette carries.
+        // a page needs the two colors no palette carries.
         let sheet = css(ThemeName::Minimal);
         assert!(sheet.contains("background: #ffffff"));
         assert!(
             sheet.contains("h1 { color: #ffffff"),
-            "the one colour it names"
+            "the one color it names"
         );
         assert!(sheet.contains(".t-k { font-weight: 700; }"), "got {sheet}");
         assert!(
             sheet.contains(".t-c { font-style: italic; }"),
             "got {sheet}"
         );
-        // No token class invents a colour.
+        // No token class invents a color.
         assert!(!sheet.contains(".t-s { color"), "got {sheet}");
     }
 
     #[test]
     fn a_callout_colours_its_bar_and_not_its_prose() {
         // The reader draws the bar in a column of its own, so the body text
-        // keeps the page's colour. Setting the kind's colour outright would
+        // keeps the page's color. Setting the kind's color outright would
         // tint every word in the callout.
         let sheet = css(ThemeName::Default);
         assert!(

@@ -9,11 +9,11 @@
 //! The scanner is deliberately a lexer and not a parser. It knows what a
 //! string, a comment, a number, a keyword and a directive look like, and it
 //! knows nothing about scope, types or declarations. That is the whole of
-//! what colour can usefully say in a terminal, and it is what survives
+//! what color can usefully say in a terminal, and it is what survives
 //! looking at a fragment: a code block is nearly always a fragment, and a
 //! parser handed half a function has to guess anyway.
 //!
-//! Everything the scanner does not recognise - identifiers, operators,
+//! Everything the scanner does not recognize - identifiers, operators,
 //! punctuation, whitespace - keeps [`Role::CodeBlock`], which is what an
 //! unhighlighted block is painted with from end to end. So a block that
 //! fails to highlight degrades to the old look rather than to nonsense.
@@ -439,7 +439,7 @@ fn lex_code(t: &Tokens, line: &str, state: &mut State) -> Vec<Span> {
             continue;
         }
 
-        // An operator, a bracket, punctuation: nothing colour can say about
+        // An operator, a bracket, punctuation: nothing color can say about
         // it that the glyph does not already.
         let width = ch.len_utf8();
         push_span(&mut out, Role::CodeBlock, &rest[..width]);
@@ -1579,7 +1579,7 @@ const CSHARP_KEYWORDS: &[&str] = &[
 
 /// Words that are keywords only where the grammar expects one. The lexer
 /// cannot tell, and paints them as keywords everywhere; a variable named
-/// `value` picking up a keyword's colour is a smaller error than `async` and
+/// `value` picking up a keyword's color is a smaller error than `async` and
 /// `await` reading as ordinary names.
 const CSHARP_CONTEXTUAL: &[&str] = &[
     "add",

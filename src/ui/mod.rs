@@ -682,11 +682,11 @@ pub fn paint_selection(
     }
 }
 
-/// The rendered document as ANSI-coloured text, for copying out of emi and
+/// The rendered document as ANSI-colored text, for copying out of emi and
 /// pasting into another terminal.
 ///
 /// Roles resolve through the same [`Theme`] the screen uses, so the clipboard
-/// carries the colours the reader showed rather than a second opinion about
+/// carries the colors the reader showed rather than a second opinion about
 /// them. Each styled run is wrapped in its own SGR pair rather than tracking
 /// state across the document, which keeps the output valid even when it is
 /// pasted a line at a time.
@@ -732,7 +732,7 @@ fn sgr(style: Style) -> String {
     codes.join(";")
 }
 
-/// The SGR colour parameter for a ratatui colour.
+/// The SGR color parameter for a ratatui color.
 fn color_code(color: Color) -> Option<String> {
     Some(match color {
         Color::Reset => "0".to_string(),
@@ -1075,7 +1075,7 @@ mod tests {
     fn painting_into_an_area_with_no_columns_or_rows_does_nothing() {
         // The event loop refuses to draw at this size, because a pty starts
         // at 0x0 and ratatui panics on the first write outside its buffer.
-        // This is the second line of that defence: the painter itself must
+        // This is the second line of that defense: the painter itself must
         // not be the thing that reaches for a cell that is not there.
         let doc = render("# Title\n\nSome text.\n");
         let layout = Layout::build(&doc, 10, true, false);
@@ -1195,7 +1195,7 @@ mod tests {
     fn matching_roles_resolve_to_styles() {
         // The built-in dark theme: a match is drawn as dark text on a pale
         // yellow, which is the same contrast the old hard-coded
-        // black-on-yellow gave, from the palette rather than a named colour.
+        // black-on-yellow gave, from the palette rather than a named color.
         let theme = Theme::default();
         assert_eq!(
             theme.style(Role::Match),

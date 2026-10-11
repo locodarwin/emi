@@ -33,7 +33,7 @@ use crate::core::model::Role;
 use crate::core::syntax;
 
 /// The class a code token carries in the exported HTML, and with it the role
-/// whose colour the stylesheet gives that class.
+/// whose color the stylesheet gives that class.
 ///
 /// One table, read from both ends: the highlighter writes the class and
 /// `ui::theme::css` writes the rule. Two lists would be two chances to
@@ -78,7 +78,7 @@ fn token_class(role: Role) -> Option<&'static str> {
 /// A standalone HTML document: one file, styles included, nothing fetched.
 ///
 /// `css` is the stylesheet body, which the caller builds from its theme -
-/// `core` does not know what a colour looks like. `embeds` is the file
+/// `core` does not know what a color looks like. `embeds` is the file
 /// context an `![[embed]]` resolves against, and without it a directive
 /// exports as the text it is.
 pub fn html(source: &str, title: &str, css: &str, embeds: Option<Embeds>) -> String {
@@ -248,7 +248,7 @@ fn expand_one(target: &str, embeds: &Embeds, stack: &mut Vec<PathBuf>) -> String
     expanded
 }
 
-/// The canonical path, or the path as given when it cannot be canonicalised,
+/// The canonical path, or the path as given when it cannot be canonicalized,
 /// which is what makes a cycle recognisable.
 fn key(path: &Path) -> PathBuf {
     std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())

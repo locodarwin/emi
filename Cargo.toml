@@ -15,7 +15,7 @@ serde = { version = "1.0.229", features = ["derive"] }
 toml = "1.1.8"
 unicode-width = "=0.2.0"
 
-# The binary people install. Link-time optimisation across the whole crate
+# The binary people install. Link-time optimization across the whole crate
 # graph and one codegen unit buy a smaller, faster binary for a longer
 # build, which is the right trade for a release and the wrong one for the
 # edit-test loop `cargo build` serves. Symbols are stripped because nothing

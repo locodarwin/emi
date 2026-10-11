@@ -9,7 +9,7 @@
 //!
 //! - A **missing** file is not an error. emi runs on its defaults, which is
 //!   what happens on a fresh machine and after `rm`.
-//! - An **unrecognised key** is an error that names the file and the key. A
+//! - An **unrecognized key** is an error that names the file and the key. A
 //!   config file exists so that a keybinding can be changed; a typo in one
 //!   that silently falls back to the default is the failure this file is
 //!   meant to prevent, so it is reported instead of swallowed.
@@ -200,7 +200,7 @@ pub struct Export {
 /// Kept pure and here rather than in the argument parser so the precedence is
 /// one testable rule instead of an ordering spread across `main`.
 ///
-/// An unrecognised `EMI_KEYMAP` is an error rather than a silent fallback,
+/// An unrecognized `EMI_KEYMAP` is an error rather than a silent fallback,
 /// for the same reason an unknown config key is: a typo in the environment
 /// that quietly leaves the keymap on vim looks identical to having set it.
 pub fn resolve_keymap(
@@ -212,7 +212,7 @@ pub fn resolve_keymap(
         return Ok(flag);
     }
     match env {
-        // An exported-but-empty value is a shell artefact, not an override.
+        // An exported-but-empty value is a shell artifact, not an override.
         None | Some("") => Ok(file),
         Some(name) if name.trim().is_empty() => Ok(file),
         Some(name) => Keymap::parse(name)

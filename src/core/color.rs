@@ -1,8 +1,8 @@
-//! Turning a palette's 24-bit colours into what a terminal can actually show.
+//! Turning a palette's 24-bit colors into what a terminal can actually show.
 //!
 //! Palettes are written in hex, because that is how palettes are written.
 //! Terminals are not always 24-bit: a tmux session over a serial line, a CI
-//! log, an old console, anything. So every colour is reduced to the depth in
+//! log, an old console, anything. So every color is reduced to the depth in
 //! hand, and the reduction is the difference between "roughly the right
 //! shade" and "obviously wrong".
 //!
@@ -10,19 +10,19 @@
 //! reduction is unit-testable headless. Discovering the terminal's depth is a
 //! terminal question and lives in the ui layer.
 
-/// How many colours the terminal can show.
+/// How many colors the terminal can show.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Depth {
-    /// The 16 basic colours.
+    /// The 16 basic colors.
     Ansi16,
-    /// The xterm 256-colour palette.
+    /// The xterm 256-color palette.
     Ansi256,
-    /// 24-bit colour.
+    /// 24-bit color.
     TrueColor,
 }
 
 impl Depth {
-    /// Classify crossterm's colour count. It reports `u16::MAX` for a
+    /// Classify crossterm's color count. It reports `u16::MAX` for a
     /// 24-bit terminal, which is why this is a range match and not equality.
     pub fn from_count(count: u16) -> Depth {
         match count {
@@ -47,11 +47,11 @@ pub fn to_hex(red: u8, green: u8, blue: u8) -> u32 {
     (u32::from(red) << 16) | (u32::from(green) << 8) | u32::from(blue)
 }
 
-/// The RGB of one entry in the xterm 256-colour palette.
+/// The RGB of one entry in the xterm 256-color palette.
 ///
 /// The 16 system entries are the common xterm defaults; a terminal may define
 /// its own, but these are what a palette is reduced against in practice. The
-/// 6x6x6 cube has evenly spaced levels and the 24 grey steps run from near
+/// 6x6x6 cube has evenly spaced levels and the 24 gray steps run from near
 /// black to near white.
 pub fn xterm_rgb(index: u8) -> (u8, u8, u8) {
     const SYSTEM: [(u8, u8, u8); 16] = [
@@ -91,7 +91,7 @@ pub fn xterm_rgb(index: u8) -> (u8, u8, u8) {
     }
 }
 
-/// Squared distance between two colours.
+/// Squared distance between two colors.
 ///
 /// Squared rather than square-rooted because the ordering is all that matters
 /// and this is called for every candidate.
@@ -102,12 +102,12 @@ fn distance(target: (u8, u8, u8), candidate: (u8, u8, u8)) -> u32 {
     (dr * dr + dg * dg + db * db) as u32
 }
 
-/// The xterm 256 index whose colour is nearest to `(red, green, blue)`.
+/// The xterm 256 index whose color is nearest to `(red, green, blue)`.
 ///
-/// Only entries 16-255 are searched. The first 16 are the *system* colours,
+/// Only entries 16-255 are searched. The first 16 are the *system* colors,
 /// which a terminal is free to redefine - a palette that means "this blue"
 /// should land on the fixed part of the palette, not on whatever the user's
-/// colour scheme happens to have made index 4.
+/// color scheme happens to have made index 4.
 pub fn nearest_256(red: u8, green: u8, blue: u8) -> u8 {
     let target = (red, green, blue);
     let mut best = 16u8;
@@ -123,10 +123,10 @@ pub fn nearest_256(red: u8, green: u8, blue: u8) -> u8 {
     best
 }
 
-/// The basic ANSI index (0-15) whose colour is nearest to `(red, green, blue)`.
+/// The basic ANSI index (0-15) whose color is nearest to `(red, green, blue)`.
 ///
 /// Unlike [`nearest_256`] this does search the system block, because on a
-/// 16-colour terminal those are the only colours there are.
+/// 16-color terminal those are the only colors there are.
 pub fn nearest_16(red: u8, green: u8, blue: u8) -> u8 {
     let target = (red, green, blue);
     let mut best = 0u8;
@@ -142,7 +142,7 @@ pub fn nearest_16(red: u8, green: u8, blue: u8) -> u8 {
     best
 }
 
-/// Lighten a colour towards white by `amount` percent, for backgrounds that
+/// Lighten a color towards white by `amount` percent, for backgrounds that
 /// need to sit behind text without competing with it.
 pub fn lighten(red: u8, green: u8, blue: u8, amount: u8) -> (u8, u8, u8) {
     let amount = u32::from(amount);
@@ -153,7 +153,7 @@ pub fn lighten(red: u8, green: u8, blue: u8, amount: u8) -> (u8, u8, u8) {
     (mix(red), mix(green), mix(blue))
 }
 
-/// Darken a colour towards black by `amount` percent.
+/// Darken a color towards black by `amount` percent.
 pub fn darken(red: u8, green: u8, blue: u8, amount: u8) -> (u8, u8, u8) {
     let mix = |channel: u8| ((u32::from(channel) * (100 - u32::from(amount))) / 100) as u8;
     (mix(red), mix(green), mix(blue))
@@ -190,17 +190,17 @@ mod tests {
         assert_eq!(xterm_rgb(231), (255, 255, 255));
         // The six cube levels.
         assert_eq!(xterm_rgb(17), (0, 0, 95));
-        // The grey ramp runs from near black to near white.
+        // The gray ramp runs from near black to near white.
         assert_eq!(xterm_rgb(232), (8, 8, 8));
         assert_eq!(xterm_rgb(255), (238, 238, 238));
-        // Every entry is a colour, and the system block is the usual one.
+        // Every entry is a color, and the system block is the usual one.
         assert_eq!(xterm_rgb(0), (0, 0, 0));
         assert_eq!(xterm_rgb(15), (255, 255, 255));
     }
 
     #[test]
     fn an_exact_palette_colour_reduces_to_itself() {
-        // Colours that are already in the fixed part of the 256 palette must
+        // Colors that are already in the fixed part of the 256 palette must
         // not drift.
         for index in 16..=255u8 {
             let (r, g, b) = xterm_rgb(index);
@@ -228,7 +228,7 @@ mod tests {
 
     #[test]
     fn a_brand_new_shade_reduces_to_its_nearest_neighbour() {
-        // The point of reduction: a colour the terminal cannot show still
+        // The point of reduction: a color the terminal cannot show still
         // lands on something recognisably like it.
         let blue = nearest_256(0x89, 0xb4, 0xfa);
         let (br, bg, bb) = xterm_rgb(blue);
@@ -241,9 +241,9 @@ mod tests {
 
     #[test]
     fn greys_reduce_to_the_grey_ramp_not_the_cube() {
-        // A mid grey should not turn into a saturated cube entry.
+        // A mid gray should not turn into a saturated cube entry.
         let index = nearest_256(0x40, 0x40, 0x40);
-        assert!(index >= 232, "expected the grey ramp, got {index}");
+        assert!(index >= 232, "expected the gray ramp, got {index}");
     }
 
     #[test]
@@ -272,7 +272,7 @@ mod tests {
         });
         assert!(
             at16 >= at256,
-            "16-colour distance {at16} beat 256-colour {at256}"
+            "16-color distance {at16} beat 256-color {at256}"
         );
     }
 

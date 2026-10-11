@@ -130,7 +130,7 @@ impl Window {
     /// afterwards, which is five columns in all. Below that it is dropped
     /// rather than a pane's last column: at three columns a border takes the
     /// column a pane split again would have needed, and a one-column pane of
-    /// prose is not worth separating from its neighbour anyway.
+    /// prose is not worth separating from its neighbor anyway.
     fn side_by_side(total: u16, ratio: f32) -> (u16, u16, u16) {
         let gap = u16::from(total >= 5);
         let usable = total - gap;

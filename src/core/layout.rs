@@ -407,7 +407,7 @@ fn split_word(word: &Word, width: usize) -> Vec<Word> {
 /// one space each. `first` draws the block's opening marker; the rest get
 /// its width in spaces, so the text hangs in one column. The space carries the role of the whitespace it
 /// stands for, so a multi-word run of inline code or math stays styled across
-/// the gap instead of breaking into separately coloured words.
+/// the gap instead of breaking into separately colored words.
 fn render_line(prefix: &Prefix, words: &[Word], first: bool) -> Vec<Span> {
     let mut spans: Vec<Span> = Vec::new();
     for span in &prefix.repeated {

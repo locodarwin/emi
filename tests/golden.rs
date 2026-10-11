@@ -950,9 +950,9 @@ fn golden_command_line_and_quit_prompt() {
 
 #[test]
 fn every_theme_paints_the_same_document_the_same_way() {
-    // The golden harness records roles, not colours - it is deliberately
-    // colour-blind - so a per-theme snapshot could not fail on the thing it
-    // claims to cover. What matters is that a theme changes colour and
+    // The golden harness records roles, not colors - it is deliberately
+    // color-blind - so a per-theme snapshot could not fail on the thing it
+    // claims to cover. What matters is that a theme changes color and
     // nothing else: same text, same cells, same roles, at every size. That is
     // an assertion about the captures, not a file per theme.
     let source = "# Title\n\nSome *emphasis*, **strong** and `code`.\n\n- [ ] a task\n\n                  > a quote\n\n| a | b |\n|---|---|\n| 1 | 2 |\n";
@@ -995,7 +995,7 @@ fn every_theme_paints_the_same_document_the_same_way() {
 
 #[test]
 fn colour_reduction_changes_the_colour_and_nothing_else() {
-    // The same property one level down: dropping to 256 or 16 colours must
+    // The same property one level down: dropping to 256 or 16 colors must
     // leave every role exactly where it was.
     let source = "# Title\n\nSome **strong** text and a `code` run.\n";
     let truecolor = Theme::new(ThemeName::Default, Depth::TrueColor);

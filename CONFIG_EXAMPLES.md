@@ -36,7 +36,7 @@ Precedence, for the two settings that have more than one source:
 | keymap | `--keymap` flag, then `EMI_KEYMAP`, then this file, then `vim` |
 | theme | `--theme` flag, then this file, then `default` |
 
-A flag has to win or it is not a flag. An unrecognised `EMI_KEYMAP` is an
+A flag has to win or it is not a flag. An unrecognized `EMI_KEYMAP` is an
 error for the same reason an unknown config key is.
 
 The file takes only the names above. `--keymap cua` and `--theme catppuccin`
