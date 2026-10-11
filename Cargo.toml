@@ -10,10 +10,17 @@ repository = "https://github.com/locodarwin/emi"
 [dependencies]
 comrak = { version = "0.56.0", default-features = false }
 crossterm = "0.29.0"
-ratatui = "0.29"
+# Only the crossterm backend. emi paints its own buffer and uses no ratatui
+# widget, so the default feature set would compile a calendar widget and the
+# `time` crate for nothing. 0.30 also depends on this crate's own crossterm
+# rather than a second copy of an older one, which 0.29 did.
+ratatui = { version = "0.30", default-features = false, features = ["crossterm"] }
 serde = { version = "1.0.229", features = ["derive"] }
 toml = "1.1.8"
-unicode-width = "=0.2.0"
+# Pinned to exactly 0.2.0 through milestone 7 because ratatui 0.29 pinned it
+# and two copies would not do. ratatui 0.30 accepts the 0.2 line, and every
+# golden holds under 0.2.2.
+unicode-width = "0.2"
 
 # The binary people install. Link-time optimization across the whole crate
 # graph and one codegen unit buy a smaller, faster binary for a longer

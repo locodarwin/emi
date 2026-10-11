@@ -479,6 +479,13 @@ two small features; then the one large one; then the hunt.
    crossterm stays at 0.29, the newest, and signal-hook stays on crossterm's
    0.3. **The gate is the goldens unchanged**; an upgrade that moves a
    screen has changed something it was not asked to.
+   **Done 2026-10-11.** Nothing in emi needed changing: it uses `Rect`,
+   `Buffer`, `Terminal`, the style types and `TestBackend`, none of which
+   moved. With `default-features = false` and only `crossterm` on, which is
+   all emi uses, 85 crates compile where 83 did, and the upgrade removed
+   two duplicates 0.29 had carried: a second crossterm (0.28, ratatui's
+   own, beside emi's 0.29) and a second unicode-width (0.1 beside 0.2).
+   The pin is loosened to `0.2`; every golden holds under 0.2.2.
 2. Regex in-file search. `/` takes a regular expression, case-insensitive as
    the literal search was; `regex-lite`, which is one crate with no
    dependencies and leaves out backreferences and look-around, neither of
