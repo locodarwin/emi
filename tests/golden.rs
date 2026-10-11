@@ -90,6 +90,7 @@ fn role_code(role: Role) -> char {
         Role::CalloutTitle(_) => 'U',
         // `$` for its own delimiter. `m` was already frontmatter's.
         Role::Footnote => 'F',
+        Role::FootnoteDef => 'N',
         Role::Math => '$',
         Role::ListBullet => 'b',
         Role::ListNumber => 'n',

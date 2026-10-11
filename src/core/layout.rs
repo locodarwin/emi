@@ -132,17 +132,18 @@ fn wrap_row(spans: &[Span], width: usize) -> Vec<Vec<Span>> {
     }
     let (prefix, content) = split_prefix(spans);
     let words = tokenize(&content);
-    let available = width.saturating_sub(total_width(&prefix)).max(1);
+    let available = width.saturating_sub(prefix.width()).max(1);
     let lines = fill(&words, available);
     if lines.is_empty() {
         // Nothing to wrap: the prefix alone is as wide as the pane. The row
         // still has to be produced, because `first_display` indexes display
         // rows by logical row and a missing one slides every index after it.
-        return vec![render_line(&prefix, &[])];
+        return vec![render_line(&prefix, &[], true)];
     }
     lines
         .into_iter()
-        .map(|line| render_line(&prefix, &line))
+        .enumerate()
+        .map(|(i, line)| render_line(&prefix, &line, i == 0))
         .collect()
 }
 
@@ -164,14 +165,53 @@ fn total_width(spans: &[Span]) -> usize {
 /// bar stopping halfway down reads as broken outright. Repeating the prefix
 /// is what this function already did for the indent, and the markers want
 /// exactly the same treatment.
-fn split_prefix(spans: &[Span]) -> (Vec<Span>, Vec<Span>) {
+fn split_prefix(spans: &[Span]) -> (Prefix, Vec<Span>) {
     let split_at = spans
         .iter()
         .position(|span| {
             !span.role.is_block_marker() && !span.text.chars().all(char::is_whitespace)
         })
         .unwrap_or(spans.len());
-    (spans[..split_at].to_vec(), spans[split_at..].to_vec())
+    let repeated = spans[..split_at].to_vec();
+    let rest = &spans[split_at..];
+    // Whatever follows the repeated part may be the marker that opens the
+    // block. It is drawn once and then stood in for by its own width.
+    match rest.split_first() {
+        Some((first, tail)) if first.role.is_hanging_marker() => (
+            Prefix {
+                repeated,
+                marker: Some(first.clone()),
+            },
+            tail.to_vec(),
+        ),
+        _ => (
+            Prefix {
+                repeated,
+                marker: None,
+            },
+            rest.to_vec(),
+        ),
+    }
+}
+
+/// What stands in front of every wrapped line of one logical row.
+struct Prefix {
+    /// Repeated verbatim on every line: the paragraph indent, and the
+    /// container markers of any blockquote or callout the row sits inside.
+    repeated: Vec<Span>,
+    /// The marker that opens the block, drawn on the first line and replaced
+    /// by its own width on the rest.
+    marker: Option<Span>,
+}
+
+impl Prefix {
+    fn width(&self) -> usize {
+        total_width(&self.repeated) + self.marker.as_ref().map_or(0, span_width)
+    }
+}
+
+fn span_width(span: &Span) -> usize {
+    UnicodeWidthStr::width(span.text.as_str())
 }
 
 /// One wrappable unit: a maximal run of non-whitespace, plus the role of the
@@ -344,14 +384,22 @@ fn split_word(word: &Word, width: usize) -> Vec<Word> {
     out
 }
 
-/// Rebuild spans for one wrapped line: the repeated prefix, then the words
-/// joined by one space each. The space carries the role of the whitespace it
+/// Rebuild spans for one wrapped line: the prefix, then the words joined by
+/// one space each. `first` draws the block's opening marker; the rest get
+/// its width in spaces, so the text hangs in one column. The space carries the role of the whitespace it
 /// stands for, so a multi-word run of inline code or math stays styled across
 /// the gap instead of breaking into separately coloured words.
-fn render_line(prefix: &[Span], words: &[Word]) -> Vec<Span> {
+fn render_line(prefix: &Prefix, words: &[Word], first: bool) -> Vec<Span> {
     let mut spans: Vec<Span> = Vec::new();
-    for span in prefix {
+    for span in &prefix.repeated {
         spans.push(span.clone());
+    }
+    if let Some(marker) = &prefix.marker {
+        if first {
+            spans.push(marker.clone());
+        } else {
+            push_span(&mut spans, Role::Plain, &" ".repeat(span_width(marker)));
+        }
     }
     for (i, word) in words.iter().enumerate() {
         if i > 0 {
@@ -653,13 +701,80 @@ mod tests {
     fn a_list_marker_does_not_repeat() {
         // A bullet names one item; repeating it down the wrap would invent
         // list items that are not in the document. Only container markers,
-        // which name the block the whole row sits in, come along.
+        // which name the block the whole row sits in, come along. Its width
+        // does carry, so the continuation hangs under the item's text.
         let spans = vec![
             Span::new(Role::ListBullet, "• "),
             Span::new(Role::Plain, "one two three four"),
         ];
         let wrapped = wrap_row(&spans, 12);
-        assert_eq!(text(&wrapped), vec!["• one two", "three four"]);
+        assert_eq!(text(&wrapped), vec!["• one two", "  three four"]);
+        assert_eq!(wrapped[1][0].role, Role::Plain);
+    }
+
+    #[test]
+    fn an_ordered_number_hangs_by_its_own_width() {
+        let spans = vec![
+            Span::new(Role::ListNumber, "10. "),
+            Span::new(Role::Plain, "one two three four"),
+        ];
+        assert_eq!(
+            text(&wrap_row(&spans, 14)),
+            vec!["10. one two", "    three four"]
+        );
+    }
+
+    #[test]
+    fn a_task_checkbox_hangs_too() {
+        let spans = vec![
+            Span::new(Role::TaskList, "\u{2610} "),
+            Span::new(Role::Plain, "one two three four"),
+        ];
+        assert_eq!(
+            text(&wrap_row(&spans, 12)),
+            vec!["\u{2610} one two", "  three four"]
+        );
+    }
+
+    #[test]
+    fn a_footnote_definition_hangs_under_its_number() {
+        let spans = vec![
+            Span::new(Role::FootnoteDef, "[1] "),
+            Span::new(Role::Plain, "one two three four"),
+        ];
+        assert_eq!(
+            text(&wrap_row(&spans, 14)),
+            vec!["[1] one two", "    three four"]
+        );
+    }
+
+    #[test]
+    fn a_footnote_reference_in_prose_is_not_a_hanging_marker() {
+        // The same `[1]`, but inside a sentence. Only the definition's copy
+        // opens a block, which is why the two carry different roles.
+        let spans = vec![
+            Span::new(Role::Footnote, "[1] "),
+            Span::new(Role::Plain, "one two three four"),
+        ];
+        assert_eq!(
+            text(&wrap_row(&spans, 14)),
+            vec!["[1] one two", "three four"]
+        );
+    }
+
+    #[test]
+    fn a_quoted_list_item_repeats_the_quote_and_hangs_under_the_bullet() {
+        // Both kinds of marker at once: the quote comes along on every row,
+        // the bullet does not, and its width still holds the column.
+        let spans = vec![
+            Span::new(Role::BlockQuote, "> "),
+            Span::new(Role::ListBullet, "\u{2022} "),
+            Span::new(Role::Plain, "one two three four"),
+        ];
+        assert_eq!(
+            text(&wrap_row(&spans, 14)),
+            vec!["> \u{2022} one two", ">   three four"]
+        );
     }
 
     #[test]

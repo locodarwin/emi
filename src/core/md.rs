@@ -370,7 +370,7 @@ fn render_footnote(node: Node, ctx: &mut Ctx, name: &str, line: usize) {
     let number = ctx.footnote_mut(name, 0).number;
     let row = ctx.rows.len();
     ctx.footnote_mut(name, number).definition_row = Some(row);
-    let marker = Span::new(Role::Footnote, format!("{} ", footnote_marker(number)));
+    let marker = Span::new(Role::FootnoteDef, format!("{} ", footnote_marker(number)));
     render_item(node, ctx, 0, marker);
 }
 
@@ -384,10 +384,12 @@ fn render_item(item: Node, ctx: &mut Ctx, indent: usize, marker: Span) {
             matches!(data.value, NodeValue::Paragraph)
         };
         if is_paragraph {
-            let prefix = if first_row_done {
-                None
+            let (prefix, indent) = if first_row_done {
+                // A second paragraph in the same item owes the marker's
+                // width the same way any other later block does.
+                (None, indent + marker_width)
             } else {
-                Some(marker.clone())
+                (Some(marker.clone()), indent)
             };
             render_paragraph(child, ctx, indent, prefix);
         } else {
@@ -619,6 +621,9 @@ struct LineBuilder<'a> {
     line: usize,
     indent: usize,
     first_prefix: Option<Span>,
+    /// The marker's width, once it has been emitted: what every later row of
+    /// the same paragraph is indented by.
+    hang: usize,
     spans: Vec<Span>,
 }
 
@@ -654,6 +659,7 @@ impl<'a> LineBuilder<'a> {
             line,
             indent,
             first_prefix,
+            hang: 0,
             spans: Vec::new(),
         }
     }
@@ -664,11 +670,19 @@ impl<'a> LineBuilder<'a> {
 
     fn emit_row(&mut self) {
         let mut spans = std::mem::take(&mut self.spans);
-        if let Some(prefix) = self.first_prefix.take() {
-            spans.insert(0, prefix);
+        let mut pad = self.indent;
+        match self.first_prefix.take() {
+            // The marker opens the block, and its width is owed by every row
+            // after it: a paragraph broken by a soft break hangs under the
+            // item's text, not back at the margin.
+            Some(marker) => {
+                self.hang = UnicodeWidthStr::width(marker.text.as_str());
+                spans.insert(0, marker);
+            }
+            None => pad += self.hang,
         }
-        if self.indent > 0 && !spans.is_empty() {
-            spans.insert(0, Span::new(Role::Plain, " ".repeat(self.indent)));
+        if pad > 0 && !spans.is_empty() {
+            spans.insert(0, Span::new(Role::Plain, " ".repeat(pad)));
         }
         if !spans.is_empty() {
             self.ctx.push_row(spans, self.line);
@@ -1225,6 +1239,35 @@ mod tests {
             plain_rows(&doc),
             vec!["▌ Important", "▌ • one", "▌ ", "▌ • two"]
         );
+    }
+
+    #[test]
+    fn a_soft_break_inside_a_list_item_hangs_under_the_text() {
+        // The source broke the line itself, so this is not a wrap and the
+        // layout never sees it. The row still owes the marker's width.
+        let doc = render("- first line\n  second line\n");
+        assert_eq!(
+            plain_rows(&doc),
+            vec!["\u{2022} first line", "  second line"]
+        );
+    }
+
+    #[test]
+    fn a_later_paragraph_in_a_list_item_hangs_too() {
+        let doc = render("- first paragraph\n\n  second paragraph\n");
+        assert_eq!(
+            plain_rows(&doc),
+            vec!["\u{2022} first paragraph", "  second paragraph"]
+        );
+    }
+
+    #[test]
+    fn a_footnote_definition_hangs_under_its_number() {
+        let doc = render("A[^a] claim.\n\n[^a]: first line\n    second line\n");
+        let rows = plain_rows(&doc);
+        let note = rows.iter().position(|row| row.starts_with("[1]")).unwrap();
+        assert_eq!(rows[note], "[1] first line");
+        assert_eq!(rows[note + 1], "    second line");
     }
 
     #[test]

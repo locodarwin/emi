@@ -199,6 +199,7 @@ const SLOTS: &[Role] = &[
     Role::CalloutTitle(CalloutKind::Warning),
     Role::CalloutTitle(CalloutKind::Caution),
     Role::Footnote,
+    Role::FootnoteDef,
     Role::Math,
     Role::ListBullet,
     Role::ListNumber,
@@ -245,6 +246,7 @@ fn slot(role: Role) -> Option<usize> {
         Role::Callout(kind) => Role::Callout(kind),
         Role::CalloutTitle(kind) => Role::CalloutTitle(kind),
         Role::Footnote => Role::Footnote,
+        Role::FootnoteDef => Role::FootnoteDef,
         Role::Math => Role::Math,
         Role::ListBullet => Role::ListBullet,
         Role::ListNumber => Role::ListNumber,
@@ -304,6 +306,7 @@ const MOCHA: &[Spec] = &[
     Spec::fg_bold(0xf9e2af),           // CalloutTitle Warning
     Spec::fg_bold(0xf38ba8),           // CalloutTitle Caution
     Spec::fg(0x9399b2),                // Footnote
+    Spec::fg(0x9399b2),                // FootnoteDef
     Spec::fg(0x94e2d5),                // Math
     Spec::fg(0x89b4fa),                // ListBullet
     Spec::fg(0x89b4fa),                // ListNumber
@@ -366,6 +369,7 @@ const LATTE: &[Spec] = &[
     Spec::fg_bold(0xdf8e1d),           // CalloutTitle Warning
     Spec::fg_bold(0xd20f39),           // CalloutTitle Caution
     Spec::fg(0x7c7f93),                // Footnote
+    Spec::fg(0x7c7f93),                // FootnoteDef
     Spec::fg(0x179299),                // Math
     Spec::fg(0x1e66f5),                // ListBullet
     Spec::fg(0x1e66f5),                // ListNumber
@@ -431,6 +435,7 @@ const MINIMAL: &[Spec] = &[
     Spec::bold(),               // CalloutTitle Warning
     Spec::bold(),               // CalloutTitle Caution
     Spec::plain(),              // Footnote
+    Spec::plain(),              // FootnoteDef
     Spec::italic(),             // Math
     Spec::plain(),              // ListBullet
     Spec::plain(),              // ListNumber

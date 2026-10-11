@@ -51,9 +51,13 @@ pub enum Role {
     Callout(CalloutKind),
     /// A callout's title row.
     CalloutTitle(CalloutKind),
-    /// A footnote's marker: `[1]` where it is referenced, and `[1]` again at
-    /// the head of its definition.
+    /// A footnote's `[1]` where it is referenced, inside the prose.
     Footnote,
+    /// A footnote's `[1]` at the head of its definition. The same text as a
+    /// reference, and the themes draw it the same, but it is a block's
+    /// opening marker rather than a word in a sentence, and the layout has
+    /// to tell those apart to hang the note's later rows under its text.
+    FootnoteDef,
     /// A math span, inline `$x$` or a display `$$...$$` block. One role for
     /// both: a terminal cannot typeset either, so nothing a reader needs is
     /// carried by telling them apart in color, and display math is already
@@ -113,6 +117,21 @@ impl Role {
     /// blank-row detection asks this rather than naming the roles itself.
     pub fn is_block_marker(self) -> bool {
         matches!(self, Role::BlockQuote | Role::Callout(_))
+    }
+
+    /// Whether this role is the one-off marker that opens a block: a list
+    /// bullet or number, a task checkbox, a footnote's number.
+    ///
+    /// Unlike a container marker it must not repeat - a bullet names one
+    /// item, and a second one would invent an item the document does not
+    /// have - but the width it takes belongs to every row of the block, so
+    /// the rows after the first hang under the text instead of starting back
+    /// at the margin.
+    pub fn is_hanging_marker(self) -> bool {
+        matches!(
+            self,
+            Role::ListBullet | Role::ListNumber | Role::TaskList | Role::FootnoteDef
+        )
     }
 }
 

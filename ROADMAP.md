@@ -347,6 +347,10 @@ And two in task 4's committed keybinding code, found the same way:
 - ~~Still needing human confirmation: the PDF export backend and the v1
   syntax-highlighting language set.~~ **Both settled 2026-10-10,** see
   milestone 6 tasks 6 and 7. Nothing in the plan now waits on a decision.
+- The paragraphs inside one list item run together with no spacer, even in a
+  loose list, because `render_item` turns spacing off for the whole item.
+  Deliberate for a tight list and wrong for a loose one, but it is the
+  spacing model that needs the distinction, not a patch at the call site.
 - ~~A wrapped row loses its container marker.~~ **Fixed 2026-10-10.**
   `split_prefix` already repeated a leading whitespace indent on every wrapped
   line; it now counts a blockquote's `> ` and a callout's `▌` as part of that
@@ -365,10 +369,15 @@ And two in task 4's committed keybinding code, found the same way:
     paragraph leaves the tail of every line unreachable. Pan was specified for
     code and tables, which are the fixed rows, so this is a gap in `z` rather
     than a regression: either `z` should pan, or it should say it cannot.
-  - Related, and a design question rather than a bug: a wrapped list item's
-    continuation rows start at column zero instead of hanging under the item's
-    text. The marker correctly does not repeat; what is missing is an indent in
-    its place.
+  - ~~A wrapped list item's continuation rows start at column zero instead of
+    hanging under the item's text.~~ **Fixed 2026-10-10.** A marker that opens
+    a block - a bullet, an ordered number, a task checkbox, a footnote's
+    number - is now drawn once and stood in for by its own width on every row
+    after it, both for a soft wrap and for a row the source broke itself. The
+    quote and callout markers still repeat verbatim, so a quoted list item
+    gets `> ` on every row and the bullet's column only once. Footnotes made
+    this a third affected construct and settled the design question: a note
+    whose text starts back at the margin reads as a new note.
 - **The overlay goldens prove less than they look like they do.** They paint
   onto an empty buffer, which is why three overlays shipped writing only their
   own characters and letting the document show through beside every short
