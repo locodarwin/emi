@@ -116,8 +116,9 @@ would rather look than remember.
 | `q` or `Esc` | quit |
 
 The mouse works too: the wheel scrolls whatever the pointer is over, a click
-focuses a window, and a click on the tab bar picks that tab. `mouse = false`
-in the config gives the terminal its own text selection back.
+follows a link or ticks a checkbox, and a click on a window or a tab focuses
+it. `mouse = false` in the config gives the terminal its own text selection
+back.
 
 ## Tabs, splits and files
 

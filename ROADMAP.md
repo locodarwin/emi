@@ -362,9 +362,13 @@ And two in task 4's committed keybinding code, found the same way:
    holds the mouse the terminal's own click-and-drag selection is emi's
    instead - Shift-drag still gets it back in most terminals, and `:copy` and
    `y` never needed the mouse.
-   Left: a click on a link, on a checkbox, and in the editor to place the
-   cursor (which needs the inverse of `edit::display_column`), and dragging a
-   split border. An overlay swallows the mouse entirely for now; clicking an
+   A click on a link follows it and a click on a checkbox ticks that one -
+   the one clicked, where `Space` has to take the first in view because the
+   reader has no cursor to mean "this one". A click on prose does nothing but
+   move the focus, deliberately: there is nothing a heading or a word of
+   prose can do, and inventing something would be a surprise.
+   Left: a click in the editor to place the cursor (which needs the inverse
+   of `edit::display_column`), and dragging a split border. An overlay swallows the mouse entirely for now; clicking an
    outline entry or a picker row to choose it is the obvious next thing after
    the document itself.
 2. Large files: lazy parse or re-lex watermark so a hundred-thousand-row file stays responsive; a damage-pass over premature rendering.

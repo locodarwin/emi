@@ -27,6 +27,25 @@ pub struct LayoutRow {
     pub blank: bool,
 }
 
+impl LayoutRow {
+    /// The span covering one screen column of this row.
+    ///
+    /// Columns, not characters: a wide character is two of the first and one
+    /// of the second, and a mouse lands on a column. The caller adds the pan
+    /// for a `fixed` row, which is the only kind that has one.
+    pub fn span_at(&self, column: usize) -> Option<&Span> {
+        let mut at = 0usize;
+        for span in &self.spans {
+            let width = UnicodeWidthStr::width(span.text.as_str());
+            if column < at + width {
+                return Some(span);
+            }
+            at += width;
+        }
+        None
+    }
+}
+
 /// A document laid out at one width.
 #[derive(Debug, Clone)]
 pub struct Layout {

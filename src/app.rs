@@ -1052,6 +1052,59 @@ impl App {
         self.clamp_view_scroll(index, view_height);
     }
 
+    /// What a left click in a window's content means: follow a link, tick a
+    /// checkbox, or nothing.
+    ///
+    /// Returns whether the click did something beyond moving the focus, so
+    /// the caller can leave a plain click as a plain focus change.
+    ///
+    /// Only these two, and deliberately: they are the things a reader can
+    /// point at that have an action attached. A click on a heading or a word
+    /// of prose has nothing to do, and inventing something for it - jumping,
+    /// selecting, placing a cursor the reader does not have - would be a
+    /// surprise rather than a feature.
+    fn click_in_document(&mut self, view_index: usize, area: Rect, column: u16, row: u16) -> bool {
+        let Some(view) = self.views.get(view_index) else {
+            return false;
+        };
+        let Some(offset) = row.checked_sub(area.y) else {
+            return false;
+        };
+        let display_row = view.scroll + offset as usize;
+        let Some(line) = view.layout.rows.get(display_row) else {
+            return false;
+        };
+        let line_source = line.source_line;
+        // A fixed row is panned, so the column clicked is further along the
+        // row than it is on the screen.
+        let within =
+            (column.saturating_sub(area.x)) as usize + if line.fixed { view.x_scroll } else { 0 };
+        let Some(span) = line.span_at(within) else {
+            return false;
+        };
+        match span.role {
+            Role::Link => {
+                // The span's text is the link's text, which is what pairs it
+                // with an entry: the model records a link by text and source
+                // line, not by the columns it was painted at.
+                let target = self
+                    .active_links()
+                    .iter()
+                    .find(|link| link.source_line == line_source && link.text == span.text)
+                    .map(|link| link.target.clone());
+                match target {
+                    Some(target) => {
+                        self.follow_target(&target, SplitMode::SameView);
+                        true
+                    }
+                    None => false,
+                }
+            }
+            Role::TaskList => self.toggle_task_on_line(line_source),
+            _ => false,
+        }
+    }
+
     /// Whether anything is covering the document: an overlay, a panel, a
     /// prompt or a confirmation.
     ///
@@ -2108,6 +2161,15 @@ impl App {
             self.status_message = Some("no task in view".to_string());
             return false;
         };
+        self.toggle_task_on_line(line)
+    }
+
+    /// Toggle the checkbox on one 1-based source line, and write the file.
+    ///
+    /// `Space` finds the first one in view because the reader has no cursor
+    /// to mean "this one". A click does mean this one, so the two share
+    /// everything below the choosing.
+    pub fn toggle_task_on_line(&mut self, line: usize) -> bool {
         let index = line - 1;
         let before = self.buffers[self.active_view().buffer].text.clone();
         let Some((after, cursor)) = edit::toggle_task_line(&before, index) else {
@@ -2821,10 +2883,20 @@ impl App {
         let Some(link) = self.active_links().get(self.link_selection).cloned() else {
             return;
         };
+        self.follow_target(&link.target, mode);
+    }
+
+    /// Follow one link target: open a file, copy an external URL, or offer
+    /// to create something that is not there yet.
+    ///
+    /// Taken out of `follow_link` so a click can name its own target instead
+    /// of writing it into `link_selection` first and pretending the list was
+    /// open.
+    fn follow_target(&mut self, target: &str, mode: SplitMode) {
         let current = self.active_buffer().path.clone();
         let root = self.root.clone();
         self.links_open = false;
-        match links::resolve(&current, &root, &link.target) {
+        match links::resolve(&current, &root, target) {
             Resolution::External(url) => {
                 self.copy_to_clipboard(&url);
             }
@@ -3596,8 +3668,16 @@ fn dispatch_mouse(app: &mut App, mouse: MouseEvent, leaves: &[(usize, Rect)], wi
                 }
                 return;
             }
-            if let Some(&(view, _)) = leaf_at(leaves, column, row) {
-                app.select_view(view);
+            let Some(&(view, area)) = leaf_at(leaves, column, row) else {
+                return;
+            };
+            // The focus moves first, so a link opens in the window that was
+            // clicked rather than in whichever one happened to be focused.
+            app.select_view(view);
+            // The status line is the window's last row and is not the
+            // document.
+            if row < area.y + area.height.saturating_sub(1) {
+                app.click_in_document(view, area, column, row);
             }
         }
         _ => {}
@@ -4915,6 +4995,78 @@ mod tests {
             80,
         );
         assert_eq!(app.active, 1);
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn a_click_on_a_checkbox_ticks_that_one() {
+        // `Space` ticks the first box in view because the reader has no
+        // cursor to mean "this one". A click does mean this one.
+        let source = "- [ ] first\n- [ ] second\n";
+        let (mut app, path) = open_one("clickbox", source);
+        let pane = vec![(0, Rect::new(0, 1, 40, 9))];
+        // Display row 1 is the second item; the tab bar is row 0.
+        dispatch_mouse(
+            &mut app,
+            mouse_at(MouseEventKind::Down(MouseButton::Left), 0, 2),
+            &pane,
+            40,
+        );
+        let text = &app.buffers[0].text;
+        assert!(
+            text.starts_with("- [ ] first"),
+            "the first box is untouched"
+        );
+        assert!(text.contains("- [x] second"), "got {text:?}");
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn a_click_on_a_link_follows_it() {
+        let dir = std::env::temp_dir().join(format!("emi-clicklink-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("dir");
+        std::fs::write(dir.join("other.md"), "# Other\n").expect("target");
+        let host = dir.join("host.md");
+        std::fs::write(&host, "See [other](other.md) here.\n").expect("host");
+
+        let mut app = App::open(&host).expect("open app");
+        let pane = vec![(0, Rect::new(0, 1, 40, 9))];
+        // `See ` is four columns, so the link starts at column 4.
+        dispatch_mouse(
+            &mut app,
+            mouse_at(MouseEventKind::Down(MouseButton::Left), 5, 1),
+            &pane,
+            40,
+        );
+        assert_eq!(app.buffers.len(), 2, "the target opened");
+        assert!(
+            app.active_buffer().path.ends_with("other.md"),
+            "got {:?}",
+            app.active_buffer().path
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_click_on_prose_or_a_status_line_only_moves_the_focus() {
+        // Nothing to do, and inventing something - a jump, a selection, a
+        // cursor the reader does not have - would be a surprise.
+        let source = "Just a paragraph of prose.\n";
+        let (mut app, path) = open_one("clickprose", source);
+        let before = app.buffers[0].text.clone();
+        let pane = vec![(0, Rect::new(0, 1, 40, 9))];
+        for (column, row) in [(5u16, 1u16), (5, 9)] {
+            dispatch_mouse(
+                &mut app,
+                mouse_at(MouseEventKind::Down(MouseButton::Left), column, row),
+                &pane,
+                40,
+            );
+        }
+        assert_eq!(app.buffers.len(), 1);
+        assert_eq!(app.buffers[0].text, before);
+        assert_eq!(app.active, 0);
         let _ = std::fs::remove_file(&path);
     }
 
