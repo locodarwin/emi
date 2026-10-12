@@ -43,8 +43,8 @@ use crate::core::stats::{self, ReadingStats};
 use crate::ui::kitty::{self, Placed};
 use crate::ui::{
     self, EditStatus, Theme, ansi_document, detect_depth, paint, paint_border, paint_browser,
-    paint_cursor, paint_diagnostics, paint_list_overlay, paint_outline, paint_picker, paint_prompt,
-    paint_selection, paint_stats, paint_status, paint_status_edit, paint_tabs,
+    paint_cursor, paint_diagnostics, paint_help, paint_list_overlay, paint_outline, paint_picker,
+    paint_prompt, paint_selection, paint_stats, paint_status, paint_status_edit, paint_tabs,
 };
 use crate::window::{Axis, Direction, Grow, Window};
 
@@ -105,8 +105,43 @@ pub fn resolve_args(args: &[String]) -> ArgsAction {
     ArgsAction::Open { paths, theme }
 }
 
-pub fn usage() -> &'static str {
-    "\
+/// The key tables, as `--help` prints them and as `Ctrl-?` shows them.
+pub const KEYS_HELP: &str = "\
+Everywhere:
+  Ctrl-Q quit    Ctrl-S save    F1 / Ctrl-P palette    : command line
+  Ctrl-? help (also Ctrl-/)    Esc close what is open
+  Ctrl-O open a file    Ctrl-B browse    Ctrl-G search every file
+  Ctrl-PgDn / Ctrl-PgUp next / previous tab    Alt-1..9 that tab
+  Ctrl-W close window    Alt-S / Alt-V split below / right
+  F6 / Shift-F6 next / previous window
+
+Reading:
+  arrows, PgUp/PgDn, Home/End scroll; Left/Right pan; Tab next tab
+  Enter / F2 / Ctrl-E edit    Ctrl-F find; F3 / Shift-F3 next / previous
+  Ctrl-T outline    Ctrl-L links    Ctrl-D problems    Ctrl-R replace
+  Alt-Up / Alt-Down headings    Alt-W wrap    Alt-F frontmatter
+  Alt-I image path    Space tick the first checkbox in view
+
+Editing:
+  type; Enter, Tab, Backspace, Delete; arrows, Ctrl-Left/Right by word,
+  Home/End, Ctrl-Home/End, PgUp/PgDn; Shift with any of those selects
+  Ctrl-A select all    Ctrl-C copy    Ctrl-X cut    Ctrl-V paste
+  Ctrl-K delete line    Ctrl-Z undo    Ctrl-Y redo    Ctrl-F find
+  Esc / F2 / Ctrl-E back to reading
+
+Commands (type `:` then the name, or pick one in the palette):
+  w / wall                 write this file / every changed file
+  q / q!                   quit (asking about changes) / quit regardless
+  copy plain|ansi|source   copy the rendered view, or the raw source
+  export-html / export-pdf standalone HTML, or a PDF through a converter
+  stats / footnote-jump    reading statistics / between a footnote and its note
+  theme-default / theme-light / theme-minimal   switch theme for this run
+  save-session / clear-session   remember or forget these files and windows
+";
+
+pub fn usage() -> String {
+    format!(
+        "\
 emi - read and write markdown in the terminal
 
 Usage: emi [--theme <name>] [file.md ...]
@@ -120,35 +155,8 @@ Options:
                           value otherwise ($XDG_CONFIG_HOME/emi/config.toml,
                           falling back to ~/.config/emi/config.toml)
 
-Keys, everywhere:
-  Ctrl-Q quit    Ctrl-S save    F1 / Ctrl-P palette    : command line
-  Ctrl-O open a file    Ctrl-B browse    Ctrl-G search every file
-  Ctrl-PgDn / Ctrl-PgUp next / previous tab    Alt-1..9 that tab
-  Ctrl-W close window    Alt-S / Alt-V split below / right
-  F6 / Shift-F6 next / previous window    Esc close what is open
-
-Keys, reading:
-  arrows, PgUp/PgDn, Home/End scroll; Left/Right pan; Tab next tab
-  Enter / F2 / Ctrl-E edit    Ctrl-F find; F3 / Shift-F3 next / previous
-  Ctrl-T outline    Ctrl-L links    Ctrl-D problems    Ctrl-R replace
-  Alt-Up / Alt-Down headings    Alt-W wrap    Alt-F frontmatter
-  Alt-I image path    Space tick the first checkbox in view
-
-Keys, editing:
-  type; Enter, Tab, Backspace, Delete; arrows, Ctrl-Left/Right by word,
-  Home/End, Ctrl-Home/End, PgUp/PgDn; Shift with any of those selects
-  Ctrl-A select all    Ctrl-C copy    Ctrl-X cut    Ctrl-V paste
-  Ctrl-K delete line    Ctrl-Z undo    Ctrl-Y redo    Ctrl-F find
-  Esc / F2 / Ctrl-E back to reading
-
-Commands (type `:` then the name, or pick one in the palette):
-  w / wall                 write this file / every changed file
-  q / q!                   quit (asking about changes) / quit regardless
-  copy plain|ansi|source   copy the rendered view, or the raw source
-  export-html / export-pdf standalone HTML, or a PDF through a converter
-  theme-default / theme-light / theme-minimal   switch theme for this run
-  save-session / clear-session   remember or forget these files and windows
-"
+{KEYS_HELP}"
+    )
 }
 
 /// The in-file search state.
@@ -590,6 +598,9 @@ pub struct App {
     /// enough to put the placeholder at the top.
     pub image_reveal: usize,
     pub stats_open: bool,
+    /// The help overlay, and how far it is scrolled.
+    pub help_open: bool,
+    pub help_scroll: usize,
     pub stats: ReadingStats,
     pub diag_open: bool,
     pub diag_selection: usize,
@@ -686,6 +697,8 @@ impl App {
             drag_border: None,
             image_reveal: 0,
             stats_open: false,
+            help_open: false,
+            help_scroll: 0,
             stats: ReadingStats {
                 words: 0,
                 chars: 0,
@@ -1155,6 +1168,7 @@ impl App {
             || self.replace.is_some()
             || self.links_open
             || self.stats_open
+            || self.help_open
             || self.diag_open
     }
 
@@ -1319,6 +1333,7 @@ impl App {
             || self.replace.is_some()
             || self.links_open
             || self.stats_open
+            || self.help_open
             || self.diag_open
             || self.outline_open
             || self.command.is_some()
@@ -1559,6 +1574,11 @@ impl App {
         let buffer_index = self.views[self.active].buffer;
         self.stats = stats::compute(&self.buffers[buffer_index].text);
         self.stats_open = true;
+    }
+
+    pub fn open_help(&mut self) {
+        self.help_open = true;
+        self.help_scroll = 0;
     }
 
     pub fn open_diagnostics(&mut self) {
@@ -4012,6 +4032,15 @@ fn run_loop(
                     frame.buffer_mut(),
                     None,
                 );
+            } else if app.help_open {
+                paint_help(
+                    theme,
+                    active_area,
+                    KEYS_HELP,
+                    app.help_scroll,
+                    frame.buffer_mut(),
+                    None,
+                );
             } else if app.stats_open {
                 paint_stats(
                     theme,
@@ -4302,6 +4331,9 @@ fn dispatch(app: &mut App, key: KeyCode, modifiers: KeyModifiers, height: usize)
     if app.links_open {
         return dispatch_links(app, key, modifiers);
     }
+    if app.help_open {
+        return dispatch_help(app, key, modifiers);
+    }
     if app.stats_open {
         return dispatch_stats(app, key);
     }
@@ -4360,6 +4392,10 @@ fn global_chord(app: &mut App, key: KeyCode, modifiers: KeyModifiers) -> bool {
             KeyCode::Char('l') => app.open_links(),
             KeyCode::Char('d') => app.open_diagnostics(),
             KeyCode::Char('e') => app.toggle_mode(),
+            // Ctrl-?: `?` under the kitty keyboard protocol, and from a
+            // terminal without it the same chord is Ctrl-/, which arrives
+            // as the control byte 0x1f, which crossterm calls Ctrl-7.
+            KeyCode::Char('?') | KeyCode::Char('/') | KeyCode::Char('7') => app.open_help(),
             KeyCode::Char('w') => return app.close_active(),
             KeyCode::PageDown => app.next_view(),
             KeyCode::PageUp => app.previous_view(),
@@ -4808,6 +4844,23 @@ fn dispatch_search(app: &mut App, key: KeyCode, modifiers: KeyModifiers) -> bool
         // Closing the bar keeps the query, the pattern and the matches, so
         // F3 can carry on from here; the highlight goes with the bar.
         KeyCode::Esc => app.active_view_mut().search.open = false,
+        _ => return global_chord(app, key, modifiers),
+    }
+    false
+}
+
+/// Keys over the help overlay: scroll it, or close it. Chords still work,
+/// so Ctrl-Q from the help quits.
+fn dispatch_help(app: &mut App, key: KeyCode, modifiers: KeyModifiers) -> bool {
+    let last = KEYS_HELP.lines().count().saturating_sub(1);
+    match key {
+        KeyCode::Esc => app.help_open = false,
+        KeyCode::Down => app.help_scroll = (app.help_scroll + 1).min(last),
+        KeyCode::Up => app.help_scroll = app.help_scroll.saturating_sub(1),
+        KeyCode::PageDown => app.help_scroll = (app.help_scroll + 10).min(last),
+        KeyCode::PageUp => app.help_scroll = app.help_scroll.saturating_sub(10),
+        KeyCode::Home => app.help_scroll = 0,
+        KeyCode::End => app.help_scroll = last,
         _ => return global_chord(app, key, modifiers),
     }
     false
@@ -5830,6 +5883,48 @@ After
         );
         assert!(!super::usage().contains("keymap"));
         assert!(super::usage().contains("Ctrl-Q"));
+    }
+
+    #[test]
+    fn ctrl_question_mark_opens_the_help_which_scrolls_and_closes() {
+        let mut app = open_app("help", "# Title\n");
+        for ch in ['?', '/', '7'] {
+            ctrl(&mut app, ch);
+            assert!(app.help_open, "Ctrl-{ch} opens the help");
+            assert_eq!(app.help_scroll, 0);
+            plain(&mut app, KeyCode::Down);
+            plain(&mut app, KeyCode::Down);
+            assert_eq!(app.help_scroll, 2);
+            plain(&mut app, KeyCode::PageDown);
+            assert_eq!(app.help_scroll, 12);
+            plain(&mut app, KeyCode::End);
+            assert_eq!(app.help_scroll, super::KEYS_HELP.lines().count() - 1);
+            plain(&mut app, KeyCode::Home);
+            assert_eq!(app.help_scroll, 0);
+            plain(&mut app, KeyCode::Esc);
+            assert!(!app.help_open);
+        }
+        // From the editor too, and Ctrl-Q from the help still quits.
+        app.set_mode(Mode::Edit);
+        ctrl(&mut app, '?');
+        assert!(app.help_open);
+        assert!(ctrl(&mut app, 'q'));
+    }
+
+    #[test]
+    fn the_help_names_every_key_the_command_table_has() {
+        for spec in Command::table() {
+            // `:q!` is a spelling on the command line, not a key.
+            if spec.keys.is_empty() || spec.keys.starts_with(':') {
+                continue;
+            }
+            assert!(
+                super::KEYS_HELP.contains(spec.keys),
+                "{} is on {} and the help does not say so",
+                spec.name,
+                spec.keys
+            );
+        }
     }
 
     #[test]

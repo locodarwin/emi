@@ -877,6 +877,21 @@ pub fn paint_stats(
     paint_overlay_lines(theme, area, &lines, buf, roles);
 }
 
+/// Paint the help overlay: the key tables, from `scroll`, under a title that
+/// says how to leave.
+pub fn paint_help(
+    theme: &Theme,
+    area: Rect,
+    text: &str,
+    scroll: usize,
+    buf: &mut Buffer,
+    roles: Option<&mut Vec<Vec<Role>>>,
+) {
+    let mut lines = vec!["Help  (Esc closes, arrows and PgUp/PgDn scroll)".to_string()];
+    lines.extend(text.lines().skip(scroll).map(String::from));
+    paint_overlay_lines(theme, area, &lines, buf, roles);
+}
+
 /// Paint the diagnostics overlay: one line per problem, selection active.
 pub fn paint_diagnostics(
     theme: &Theme,

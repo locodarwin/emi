@@ -11,7 +11,7 @@ a test fails if a command in emi's table is missing from this file.
 emi notes.md             # open a file
 emi a.md b.md c.md       # open several, one tab each; the last is focused
 emi                      # reopen the session saved by :save-session
-emi --help               # every key and command, briefly
+emi --help               # every key and command, briefly (Ctrl-? inside emi)
 emi --version            # or -V
 ```
 
@@ -84,6 +84,7 @@ something would surprise anyone who expected a viewer to behave like one.
 | `Alt-I` | reveal the next image's path |
 | `Space` | tick the first task checkbox in view, and save |
 | `:` | the command line |
+| `Ctrl-?` | help: every key, on screen (`Ctrl-/` is the same chord) |
 | `Esc` | close whatever is open; with nothing open, nothing |
 
 Reading statistics, the footnote jump, export and copying the rendered
@@ -373,6 +374,7 @@ to a key in the config file.
 | `:picker` | `Ctrl-O` | fuzzy file picker |
 | `:browser` | `Ctrl-B` | file browser |
 | `:cross-file-search` | `Ctrl-G` | search every file in the tree |
+| `:help` | `Ctrl-?` | every key, on screen |
 | `:edit` | `Enter` | edit the source |
 | `:read` | `Esc` | back to the rendered view |
 | `:undo`, `:redo` | `Ctrl-Z`, `Ctrl-Y` | undo, redo |

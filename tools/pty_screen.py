@@ -122,10 +122,18 @@ def main():
             seq = NAMED[token]
         elif len(token) > 2 and token[1] == "-" and token[0] in MOD_CODE and modified(token[0], token[2:]):
             seq = modified(token[0], token[2:])
+        elif token.startswith("C-") and len(token) == 3 and token[2] in "4567":
+            # Ctrl-4..7 are the control bytes 0x1c..0x1f; Ctrl-/ is Ctrl-7.
+            seq = chr(0x1C + int(token[2]) - 4)
         elif token.startswith("C-") and len(token) == 3:
             seq = chr(ord(token[2].lower()) - 96)
         elif token.startswith("A-") and len(token) == 3:
             seq = "\x1b" + token[2]
+        elif token.startswith("K:"):
+            # A kitty-keyboard-protocol key: K:<codepoint>:<modifiers+1>,
+            # as a terminal with the protocol on would send it.
+            _, cp, mods = token.split(":")
+            seq = "\x1b[" + cp + ";" + mods + "u"
         else:
             seq = token
         # The whole sequence in one write: an escape sequence sent a byte at

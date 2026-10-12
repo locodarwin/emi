@@ -83,6 +83,7 @@ pub enum Command {
     Picker,
     Browser,
     CrossFileSearch,
+    Help,
     // -- editing --
     EnterEdit,
     BackToReading,
@@ -393,6 +394,12 @@ pub const TABLE: &[Spec] = &[
         name: "cross-file-search",
         description: "Search every file in the tree",
         keys: "Ctrl-G",
+    },
+    Spec {
+        command: Command::Help,
+        name: "help",
+        description: "Every key, on screen",
+        keys: "Ctrl-?",
     },
     Spec {
         command: Command::EnterEdit,
@@ -712,6 +719,10 @@ impl Command {
                 app.open_file_search();
                 Outcome::Done
             }
+            Command::Help => {
+                app.open_help();
+                Outcome::Done
+            }
             Command::EnterEdit => {
                 app.set_mode(Mode::Edit);
                 Outcome::Done
@@ -866,6 +877,7 @@ mod tests {
         Command::Picker,
         Command::Browser,
         Command::CrossFileSearch,
+        Command::Help,
         Command::EnterEdit,
         Command::BackToReading,
         Command::Undo,

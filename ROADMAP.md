@@ -462,9 +462,9 @@ agenda.
 
 ### Milestone 8 - Deferred features, a dependency refresh, hardening
 
-**Complete, and awaiting Shawn's approval, 2026-10-11.** One thing in it
-only a kitty window can confirm: that the pictures look right. Everything
-else is tested, driven in a pty, or measured.
+**Complete, and approved by Shawn on 2026-10-11.** The pictures are his to
+look at in a kitty window; `samples/photo.md`, added with milestone 9's
+help key, is the file to open for that.
 
 **Started 2026-10-11**, the day milestone 7 was approved. The handoff offered
 four directions and Shawn took three: the features the plan deferred, the
@@ -774,6 +774,14 @@ approval.** What the build settled, beyond the table:
   been that. Fixed in `tools/pty_screen.py`, which also learned `S-`,
   `A-` and `C-` prefixes and the function keys. The milestone 8 caret walk
   over the family emoji was redone with the fixed driver and held.
+- **A help key, asked for by Shawn after the first build: `Ctrl-?`.**
+  The overlay shows the same key tables `--help` prints, from one
+  constant, and a test holds every key in the command table to it. The
+  chord is `?` under the kitty keyboard protocol; a terminal without it
+  encodes `Ctrl-?` as Backspace and `Ctrl-/` as the control byte 0x1f,
+  which crossterm reports as `Ctrl-7`, so all three open it.
+  `samples/photo.md`, with a real photograph beside it, was added at the
+  same time for Shawn's look at the pictures.
 - Checked in the pty, with the fixed driver: a run of letters in the
   reader moving nothing; `Down`, `End`, `Home`; `Enter`, typing, `Esc` and
   the rendered result; `Shift-Left` three times, `SELECT`, `Ctrl-X`,
