@@ -56,7 +56,10 @@ prefer.
   reach for, or a modeless keymap if you would not. Undo and redo per file,
   explicit saves.
 - **Getting around**: tabs, splits, an outline panel, a fuzzy file picker, a
-  file browser, search in one file or across all of them, and replace-all.
+  file browser, regex search in one file or literal search across all of
+  them, and replace-all.
+- **Problems**: unclosed fences, ragged tables, broken links and, with
+  hunspell or aspell installed, misspelled prose, in one jumpable list.
 - **Export** to one standalone HTML file, or to PDF through whichever
   converter your machine already has.
 - **Configurable** keymap, theme, wrap, tab width and keybindings, in one

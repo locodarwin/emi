@@ -36,6 +36,7 @@ use crate::core::model::{LinkEntry, RenderedDoc, Role};
 use crate::core::render_out;
 use crate::core::replace::{self, Occurrence};
 use crate::core::search::{Pattern, SearchMatch};
+use crate::core::spell::Spell;
 use crate::core::stats::{self, ReadingStats};
 use crate::ui::{
     self, EditStatus, Theme, ansi_document, detect_depth, paint, paint_border, paint_browser,
@@ -689,6 +690,8 @@ pub struct App {
     /// The resolved theme. Built once, at the terminal's color depth, so
     /// no style call has to reduce a color while painting.
     pub theme: Theme,
+    /// The spellchecker, its answers so far, and the user's own words.
+    pub spell: Spell,
 }
 
 impl App {
@@ -755,6 +758,11 @@ impl App {
             screen_height: 24,
             palette: None,
             theme: Theme::new(config.theme, detect_depth()),
+            spell: Spell::new(
+                config.spell,
+                config.spell_command.as_deref(),
+                config::words_path(),
+            ),
             bindings: config
                 .keys
                 .as_ref()
@@ -1844,9 +1852,40 @@ impl App {
             self.freshen(index);
         }
         let root = self.root.clone();
+        let spell = &mut self.spell;
         for buffer in &mut self.buffers {
             buffer.diagnostics =
                 diag::for_buffer(&buffer.text, &buffer.path, &root, &buffer.doc.links);
+            attach_spelling(spell, buffer);
+        }
+    }
+
+    /// Add the selected diagnostic's misspelled word to the word list, and
+    /// drop every problem it caused.
+    pub fn add_word_from_diagnostic(&mut self) {
+        let word = self
+            .active_buffer()
+            .diagnostics
+            .get(self.diag_selection)
+            .and_then(|diagnostic| diagnostic.word.clone());
+        let Some(word) = word else {
+            self.status_message = Some("not a spelling problem".to_string());
+            return;
+        };
+        match self.spell.add_word(&word) {
+            Ok(()) => {
+                self.rebuild_diagnostics();
+                let len = self.active_buffer().diagnostics.len();
+                self.diag_selection = self.diag_selection.min(len.saturating_sub(1));
+                let path = self
+                    .spell
+                    .words_path
+                    .as_deref()
+                    .map(file_name)
+                    .unwrap_or_else(|| "words".to_string());
+                self.status_message = Some(format!("added {word} to {path}"));
+            }
+            Err(err) => self.status_message = Some(err),
         }
     }
 
@@ -2769,6 +2808,7 @@ impl App {
             let buffer = &mut self.buffers[buffer_index];
             buffer.doc = md::render_in(&buffer.text, Some(buffer.embeds()));
             buffer.diagnostics = diag::for_buffer(&buffer.text, &path, &root, &buffer.doc.links);
+            attach_spelling(&mut self.spell, buffer);
             buffer.stale = false;
         }
         for view in self
@@ -3390,6 +3430,7 @@ fn run_loop(
         app.screen_width = size.width;
         app.screen_height = size.height;
         let tab_names = app.tab_names();
+        let spell_note = app.spell.label();
         let search_query: Option<Pattern> = {
             let view = app.active_view();
             if view.search.open {
@@ -3730,6 +3771,7 @@ fn run_loop(
                     active_area,
                     &active_buffer.diagnostics,
                     app.diag_selection,
+                    spell_note.as_deref(),
                     frame.buffer_mut(),
                     None,
                 );
@@ -4082,6 +4124,15 @@ fn search_line(search: &SearchState) -> String {
         ));
     }
     line
+}
+
+/// Add the spelling problems to a buffer's diagnostics, keeping line order.
+fn attach_spelling(spell: &mut Spell, buffer: &mut Buffer) {
+    let more = spell.check(&buffer.doc);
+    if !more.is_empty() {
+        buffer.diagnostics.extend(more);
+        buffer.diagnostics.sort_by_key(|diagnostic| diagnostic.line);
+    }
 }
 
 /// The byte range as text, clamped to the string.
@@ -4845,6 +4896,7 @@ fn dispatch_diagnostics(app: &mut App, key: KeyCode) -> bool {
             app.diag_selection = app.diag_selection.saturating_sub(1);
         }
         KeyCode::Enter => app.jump_to_diagnostic(),
+        KeyCode::Char('a') => app.add_word_from_diagnostic(),
         KeyCode::Esc | KeyCode::Char('q') => app.diag_open = false,
         _ => {}
     }

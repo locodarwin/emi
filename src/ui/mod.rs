@@ -875,6 +875,7 @@ pub fn paint_diagnostics(
     area: Rect,
     diagnostics: &[Diagnostic],
     selection: usize,
+    note: Option<&str>,
     buf: &mut Buffer,
     mut roles: Option<&mut Vec<Vec<Role>>>,
 ) {
@@ -895,13 +896,14 @@ pub fn paint_diagnostics(
     let drawn = lines.len().saturating_sub(start).min(avail);
     let occupied = if drawn == 0 { 1 } else { 2 + drawn };
     clear_overlay_rows(buf, area, occupied as u16);
-    buf.set_stringn(
-        area.x,
-        area.y,
-        format!("Problems ({})", diagnostics.len()),
-        area.width as usize,
-        title_style,
-    );
+    // The note says what the spellchecker is doing, or why it is not: a
+    // list with no spelling problems in it reads the same whether the words
+    // are right or nothing looked at them.
+    let title = match note {
+        Some(note) => format!("Problems ({}) \u{b7} {note}", diagnostics.len()),
+        None => format!("Problems ({})", diagnostics.len()),
+    };
+    buf.set_stringn(area.x, area.y, title, area.width as usize, title_style);
     mark_row(
         &mut roles,
         area.y as usize,

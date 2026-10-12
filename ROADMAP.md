@@ -528,6 +528,26 @@ two small features; then the one large one; then the hunt.
    diagnostics overlay appends the selected word to it. No squiggles, no
    suggestions: the question deferred was "which words are wrong", and that
    is what is answered.
+   **Done 2026-10-11.** `core::spell`: a tokenizer, a probe, a per-word
+   cache and the word list. Measured first: hunspell spawns in 13ms and
+   answers twenty thousand words in 52ms, so the cache is for the edit loop
+   rather than for the first pass. The tokenizer's skips are the design:
+   a whitespace chunk holding a digit, `/`, `\`, `@`, `:`, `_`, `#`, `&`,
+   `=` or a `.` with a letter after it is a path, a URL, a version, an
+   email or an identifier and is skipped whole; a word of one letter, all
+   capitals, or with a capital inside it is an acronym or a name and is
+   skipped too. The checker is asked about words, one per line, never
+   text, so what it reports is a word emi sent and can place on a line.
+   The problems list's title names the checker, or says `no hunspell or
+   aspell on PATH`, or carries the error a configured one produced: a
+   list with no spelling problems reads the same whether the words are
+   right or nothing looked at them. A checker that fails is reported once
+   and not asked again. Checked in a pty against the real hunspell: ten
+   problems on a planted file with the code, the URL, the math, the
+   acronym and the camel-cased name all left alone; `a` writing the word
+   list; `spell = false`; a `spell_command` that is not installed; a
+   dictionary that is (`-d en_GB`) and one that is not (`-d xx_YY`, whose
+   hunspell error lands in the title); and an empty `PATH`.
 4. Inline images, over the kitty graphics protocol. **Shawn's terminal
    speaks kitty's protocol**, settled 2026-10-11, so that is the one built;
    sixel and iTerm2 are a different transport behind the same reservation

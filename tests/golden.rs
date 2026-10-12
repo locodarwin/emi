@@ -458,6 +458,7 @@ fn golden_overlays_cover_the_document_under_them() {
             area,
             &diag::scan(&with_problems),
             0,
+            None,
             buf,
             Some(roles),
         );
@@ -545,6 +546,7 @@ fn golden_diagnostics_overlay() {
             Rect::new(0, 0, w, h),
             &diagnostics,
             1,
+            None,
             buf,
             Some(roles),
         );

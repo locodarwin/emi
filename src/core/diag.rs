@@ -18,6 +18,9 @@ pub struct Diagnostic {
     pub line: usize,
     pub severity: Severity,
     pub message: String,
+    /// The misspelled word, when this is a spelling problem: what `a` in
+    /// the diagnostics overlay adds to the word list.
+    pub word: Option<String>,
 }
 
 /// Every problem in one buffer, in the order a reader meets them: the
@@ -50,6 +53,7 @@ pub fn scan(text: &str) -> Vec<Diagnostic> {
             line,
             severity: Severity::Warning,
             message: format!("unclosed code fence (`{marker}` never closes)"),
+            word: None,
         });
     }
     scan_tables(&lines, &fenced, &mut out);
@@ -125,6 +129,7 @@ fn scan_tables(lines: &[&str], fenced: &[bool], out: &mut Vec<Diagnostic>) {
                         message: format!(
                             "table row has {cells} cells, delimiter row has {columns}"
                         ),
+                        word: None,
                     });
                 }
             }
@@ -214,6 +219,7 @@ pub fn broken_links(
                 line: link.source_line,
                 severity: Severity::Warning,
                 message: format!("broken link: {}", link.target),
+                word: None,
             });
         }
     }

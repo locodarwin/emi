@@ -16,6 +16,7 @@ keymap    = "vim"      # vim (default) or modeless
 theme     = "default"  # default, light or minimal
 wrap      = true       # whether a newly opened view soft-wraps; `z` still toggles one
 mouse     = true       # wheel scrolls, click focuses a window or picks a tab
+spell     = true       # misspelled prose shows up in the problems list (`D`)
 tab_width = 4          # cells a tab character is drawn across in the editor
 root      = "/home/shawn/notes"   # where the browser and picker start; "~/notes" works too
 ```
@@ -66,6 +67,28 @@ the act of choosing.
 
 The exported page carries the theme you are reading in, so a dark theme
 exports a dark page. `theme = "light"` is the one to export from for paper.
+
+## Spelling
+
+```toml
+spell         = true
+spell_command = "hunspell -d en_GB -l"
+```
+
+`D` lists misspelled words among the problems, found by the first checker on
+`PATH`: `hunspell -l`, then `aspell list`. Each reads words on stdin, one per
+line, and prints the ones it does not know, which is the whole contract;
+`spell_command` names any program that keeps it, split on whitespace like
+`pdf_command`, and like `pdf_command` one that is not installed is an error
+rather than a reason to fall back. The usual reason to set it is a
+dictionary: `hunspell -l` uses the locale's, and `-d en_GB` picks another.
+
+Your own words go in `words` beside this file, one per line, blank lines
+and `#` comments ignored. `a` on a spelling problem in the `D` list appends
+the word. A lowercase entry also covers the capitalized form that starts a
+sentence.
+
+`spell = false` turns the pass off entirely; nothing is spawned.
 
 ## Keybindings
 

@@ -157,10 +157,28 @@ message, cycling through the document's images.
 reading time at about 200 words a minute. Any key closes it.
 
 `D` lists the problems emi can see in the source: a code fence that never
-closes, a table row whose cell count disagrees with its delimiter row, and a
-link to a local file that does not exist. `j`/`k` move, `Enter` jumps to the
-line, `Esc` or `q` closes. Problems are listed in line order, and nothing
-inside a fenced code block is a problem.
+closes, a table row whose cell count disagrees with its delimiter row, a
+link to a local file that does not exist, and a word the spellchecker does
+not know. `j`/`k` move, `Enter` jumps to the line, `a` adds the selected
+misspelling to your word list, `Esc` or `q` closes. Problems are listed in
+line order, and nothing inside a fenced code block is a problem.
+
+### Spelling
+
+The spellchecker is a program on your `PATH`: `hunspell` if it is there,
+then `aspell`. With neither installed nothing is checked and the problems
+list's title says so. Only prose is checked - plain, emphasized, strong,
+struck and linked text, headings and table cells - and never code, math,
+URLs, paths, frontmatter, or the inside of an embed, whose problems belong
+to its own file. A word that is one letter, all capitals or has a capital
+inside it (an acronym, a name, an identifier) is left alone. The problems
+list's title names the checker, as `spelling: hunspell -l`.
+
+Your own words live in `words` beside the config file, one per line; `a` on
+a spelling problem appends to it. A lowercase word in the list also covers
+its capitalized form at the start of a sentence. `spell = false` in the
+config turns the pass off, and `spell_command` names a checker of your own,
+such as `hunspell -d en_GB -l`; see the configuration section.
 
 ## Files, tabs and windows
 
@@ -431,6 +449,8 @@ names the file.
 | `theme` | `"default"` | or `"light"`, or `"minimal"` (weight and style, no color); `"catppuccin"` is `"default"` |
 | `wrap` | `true` | whether a new view soft-wraps |
 | `mouse` | `true` | whether emi handles the mouse |
+| `spell` | `true` | whether prose is spellchecked into the problems list |
+| `spell_command` | unset | a checker that reads words on stdin and prints the misspelled ones; replaces the probe |
 | `tab_width` | `4` | columns a tab is drawn across, in the editor and in code blocks |
 | `root` | the first file's directory | the tree root; `~` expands |
 | `[export] pdf_command` | unset | a converter template with `{html}` and `{pdf}` |

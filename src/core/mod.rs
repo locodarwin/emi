@@ -13,5 +13,6 @@ pub mod model;
 pub mod render_out;
 pub mod replace;
 pub mod search;
+pub mod spell;
 pub mod stats;
 pub mod syntax;
