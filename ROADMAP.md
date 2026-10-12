@@ -20,7 +20,7 @@ is in scope; a few items carry a rider.
 
 - **Editing model** - edit the raw source in-UI via a view/edit toggle; rendered reading is the default mode.
 - **Heading outline / TOC** - H1-H6 outline panel; selecting a heading jumps the view to it.
-- **In-file search** - incremental, live highlight of every match, Enter cycles, `/` opens the prompt; regex later.
+- **In-file search** - incremental, live highlight of every match, Enter cycles, `/` opens the prompt; regex later. **Milestone 8:** the query is a regular expression.
 - **Cross-file search** - full-text over a directory of markdown files, results by file and line, hit opens at the match.
 - **Multiple files** - both tabs and splits.
 - **File browser** - directory tree over markdown files plus a fuzzy file picker (Ctrl-P style).
@@ -35,12 +35,12 @@ is in scope; a few items carry a rider.
 - **Undo/redo** - per-buffer linear history within a session, surviving view/edit toggles.
 - **Session persistence** - session file records open files, layout, and cursor positions; no-arg `emi` restores it; explicit save/clear commands.
 - **Frontmatter** - leading `---` YAML is detected and rendered as a distinct collapsible metadata block, editable in source mode.
-- **Images** - placeholder only in v1: alt text plus a reveal-path key; inline preview via terminal graphics revisited later.
+- **Images** - placeholder only in v1: alt text plus a reveal-path key; inline preview via terminal graphics revisited later. **Revisited in milestone 8:** drawn inline over the kitty graphics protocol.
 - **Math** - TeX (`$...$`, `$$...$$`) rendered as readable styled text; no external renderer.
 - **Footnotes** - definitions at the document end with bidirectional jump between reference and definition.
 - **Mouse** - wheel scroll, clicking links/checkboxes/tabs, dragging split borders; keyboard remains fully sufficient.
 - **Export** - standalone HTML in v1, and PDF by handing that HTML to a converter found on `PATH`.
-- **Diagnostics** - structural only: broken internal links, unclosed code fences, invalid tables, with a jumpable problem list. Spellcheck deferred.
+- **Diagnostics** - structural only: broken internal links, unclosed code fences, invalid tables, with a jumpable problem list. Spellcheck deferred. **Milestone 8:** spelling joins the list, through hunspell or aspell.
 - **Clipboard** - system clipboard in edit mode: paste, copy selection, copy the document.
 - **Callouts** - Obsidian-style `> [!type]` blockquotes render as distinct callout blocks.
 - **Embeds** - `![[note]]` and `![[note#heading]]` transclude inline, recursively, with a depth cap and a cycle guard.
@@ -569,6 +569,31 @@ two small features; then the one large one; then the hunt.
    says why, as an embed failure does. The goldens freeze the reservation
    rows and a unit test freezes the escape bytes; the picture itself can
    only be checked by eye in a kitty window, and was.
+   **Built 2026-10-11; the picture itself is for Shawn's kitty window to
+   confirm.** Three pieces. `core::images` decodes each file once, keyed by
+   path and mtime, to at most 1024 pixels a side; a PNG that needed no
+   scaling is kept as the file and sent as one, a quarter of the bytes of
+   its pixels. `core::layout::ImagePlan` is what the layout needs to
+   reserve rows - the cell size, a row cap, and each picture's pixel size
+   by target - and `Layout::build_with_images` puts empty `fixed` rows
+   under the placeholder, claiming its logical row and source line, so
+   every row below a picture is placed relative to it and the scroll
+   math, the search and the task toggle need nothing. `ui::kitty` is the
+   bytes: transmit by id in 4096-byte base64 chunks, place by id into a
+   column-and-row box the terminal scales into, crop by pixel rectangle
+   for the rows the scroll has taken, delete all placements and place
+   again only when the set of them changed. Base64 is twenty lines rather
+   than a crate.
+   The app reads the cell size from the window size before the layouts
+   that depend on it, which it did not at first: read after, the first
+   frame had no picture and the second did. A placement is skipped under
+   an overlay and cropped above a prompt row; the editor shows the source
+   and has none. The cost: the `image` crate with only its PNG and JPEG
+   decoders on, sixteen crates, and 480KB on the release binary
+   (2.29MB to 2.76MB) once the decoders are linked. Driven in a pty with
+   a pixel size set on the window: the first frame transmits and places,
+   a scroll re-places without re-sending, `D` deletes the placement and
+   `Esc` restores it, a split places the same id in both panes.
 5. Hardening. The three open items: a ZWJ emoji sequence occupies one
    cluster's width rather than one cell per member, by grapheme
    segmentation - `unicode-segmentation` is already in the tree through

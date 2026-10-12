@@ -160,6 +160,10 @@ pub struct Config {
     /// `hunspell -d en_GB -l`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub spell_command: Option<String>,
+    /// Whether pictures are drawn inline, for a terminal that can. `auto`
+    /// reads the environment for kitty, Ghostty, WezTerm or Konsole and says
+    /// no under tmux; `kitty` says yes regardless; `off` keeps placeholders.
+    pub images: Images,
     /// Columns a tab character occupies in the editor. A tab in the source is
     /// one character to the buffer and to every cursor position; this is how
     /// many cells it is drawn across.
@@ -185,12 +189,26 @@ impl Default for Config {
             mouse: true,
             spell: true,
             spell_command: None,
+            images: Images::Auto,
             tab_width: 4,
             root: None,
             keys: None,
             export: None,
         }
     }
+}
+
+/// Whether emi draws pictures inline over the kitty graphics protocol.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Images {
+    /// Decide from the environment.
+    #[default]
+    Auto,
+    /// Draw, whatever the environment says.
+    Kitty,
+    /// Placeholders only.
+    Off,
 }
 
 /// What the export commands do, for the parts that are a matter of taste or

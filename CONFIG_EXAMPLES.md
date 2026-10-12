@@ -17,6 +17,7 @@ theme     = "default"  # default, light or minimal
 wrap      = true       # whether a newly opened view soft-wraps; `z` still toggles one
 mouse     = true       # wheel scrolls, click focuses a window or picks a tab
 spell     = true       # misspelled prose shows up in the problems list (`D`)
+images    = "auto"     # draw pictures inline in a kitty-graphics terminal; "kitty" or "off"
 tab_width = 4          # cells a tab character is drawn across in the editor
 root      = "/home/shawn/notes"   # where the browser and picker start; "~/notes" works too
 ```
@@ -89,6 +90,18 @@ the word. A lowercase entry also covers the capitalized form that starts a
 sentence.
 
 `spell = false` turns the pass off entirely; nothing is spawned.
+
+## Pictures
+
+```toml
+images = "auto"
+```
+
+`auto` draws pictures inline when the environment says the terminal speaks
+the kitty graphics protocol (kitty, Ghostty, WezTerm, Konsole) and not under
+tmux. `kitty` draws regardless, for a terminal the environment does not name
+or a tmux with pass-through configured. `off` keeps the `[image: alt]`
+placeholders everywhere.
 
 ## Keybindings
 

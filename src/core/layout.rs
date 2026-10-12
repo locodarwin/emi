@@ -7,6 +7,8 @@
 //! tables, rules and frontmatter stay fixed and pan horizontally instead. The
 //! result is a flat list of display rows the viewport scrolls over.
 
+use std::collections::HashMap;
+
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 use crate::core::edit;
@@ -47,10 +49,59 @@ impl LayoutRow {
     }
 }
 
+/// What the layout needs to reserve rows for pictures: the terminal's cell
+/// size in pixels, the most rows one picture may take, and each image's
+/// pixel size by target. Without one, an image is its placeholder and
+/// nothing more.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ImagePlan {
+    pub cell: (u32, u32),
+    pub max_rows: usize,
+    pub sizes: HashMap<String, (u32, u32)>,
+}
+
+/// The rows reserved for one picture: the target it shows, where its rows
+/// start among the display rows, how many there are, and how many columns
+/// it is scaled into.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Placement {
+    pub target: String,
+    pub row: usize,
+    pub rows: usize,
+    pub cols: usize,
+}
+
+/// The cell box a picture of `px_w` by `px_h` pixels takes, at most `width`
+/// columns and `max_rows` rows, keeping its shape: as wide as the picture
+/// is, cut to the pane, and if that makes it too tall, as tall as allowed
+/// and narrower to match.
+pub fn fit(
+    px_w: u32,
+    px_h: u32,
+    cell: (u32, u32),
+    width: usize,
+    max_rows: usize,
+) -> Option<(usize, usize)> {
+    if px_w == 0 || px_h == 0 || cell.0 == 0 || cell.1 == 0 || width == 0 || max_rows == 0 {
+        return None;
+    }
+    let (cw, ch) = (f64::from(cell.0), f64::from(cell.1));
+    let (pw, ph) = (f64::from(px_w), f64::from(px_h));
+    let mut cols = (pw / cw).ceil().min(width as f64).max(1.0);
+    let mut rows = (cols * cw * ph / pw / ch).ceil().max(1.0);
+    if rows > max_rows as f64 {
+        rows = max_rows as f64;
+        cols = (rows * ch * pw / ph / cw).round().clamp(1.0, width as f64);
+    }
+    Some((cols as usize, rows as usize))
+}
+
 /// A document laid out at one width.
 #[derive(Debug, Clone)]
 pub struct Layout {
     pub rows: Vec<LayoutRow>,
+    /// The pictures this layout reserved rows for, in document order.
+    pub images: Vec<Placement>,
     /// For each logical row, the index of its first display row.
     first_display: Vec<usize>,
 }
@@ -68,7 +119,24 @@ impl Layout {
         collapse_frontmatter: bool,
         tab_width: usize,
     ) -> Layout {
+        Self::build_with_images(doc, width, wrap, collapse_frontmatter, tab_width, None)
+    }
+
+    /// [`Layout::build`], reserving rows under each image placeholder for
+    /// the picture itself when `plan` says how big one is. The reserved
+    /// rows are empty, claim the placeholder's logical row and source line,
+    /// and are `fixed` so nothing tries to wrap them; the placeholder row
+    /// stays above them as the caption.
+    pub fn build_with_images(
+        doc: &RenderedDoc,
+        width: usize,
+        wrap: bool,
+        collapse_frontmatter: bool,
+        tab_width: usize,
+        plan: Option<&ImagePlan>,
+    ) -> Layout {
         let mut rows: Vec<LayoutRow> = Vec::new();
+        let mut images: Vec<Placement> = Vec::new();
         let mut first_display: Vec<usize> = Vec::with_capacity(doc.rows.len());
         let fm_count = doc
             .rows
@@ -131,9 +199,37 @@ impl Layout {
                     first_display.push(rows.len() - 1);
                 }
             }
+            let Some(plan) = plan else {
+                continue;
+            };
+            for image in doc.images.iter().filter(|image| image.row == logical) {
+                let Some(&(px_w, px_h)) = plan.sizes.get(&image.target) else {
+                    continue;
+                };
+                let Some((cols, count)) = fit(px_w, px_h, plan.cell, width, plan.max_rows) else {
+                    continue;
+                };
+                let first = rows.len();
+                for _ in 0..count {
+                    rows.push(LayoutRow {
+                        logical,
+                        source_line: row.source_line,
+                        spans: Vec::new(),
+                        fixed: true,
+                        blank: false,
+                    });
+                }
+                images.push(Placement {
+                    target: image.target.clone(),
+                    row: first,
+                    rows: count,
+                    cols,
+                });
+            }
         }
         Layout {
             rows,
+            images,
             first_display,
         }
     }
@@ -898,5 +994,132 @@ mod tests {
         for row in &layout.rows {
             assert_eq!(row.spans[0].role, Role::BlockQuote);
         }
+    }
+}
+
+#[cfg(test)]
+mod image_tests {
+    use super::{ImagePlan, Layout, fit};
+    use crate::core::md::render;
+    use std::collections::HashMap;
+
+    fn plan(cell: (u32, u32), max_rows: usize, sizes: &[(&str, (u32, u32))]) -> ImagePlan {
+        ImagePlan {
+            cell,
+            max_rows,
+            sizes: sizes
+                .iter()
+                .map(|(target, size)| ((*target).to_string(), *size))
+                .collect::<HashMap<_, _>>(),
+        }
+    }
+
+    #[test]
+    fn a_picture_is_as_wide_as_it_is_and_as_tall_as_its_shape_says() {
+        // 400x300 pixels in 10x20 cells: 40 columns, and 40 columns are 400
+        // pixels wide, which at the picture's shape is 300 pixels tall, 15
+        // rows.
+        assert_eq!(fit(400, 300, (10, 20), 80, 50), Some((40, 15)));
+        // Cut to the pane: 20 columns is 200 pixels, so 150 tall, 8 rows.
+        assert_eq!(fit(400, 300, (10, 20), 20, 50), Some((20, 8)));
+        // Cut to the rows: 6 rows is 120 pixels tall, so 160 wide, 16 columns.
+        assert_eq!(fit(400, 300, (10, 20), 80, 6), Some((16, 6)));
+        // A tiny picture still takes a cell.
+        assert_eq!(fit(3, 3, (10, 20), 80, 50), Some((1, 1)));
+        // Nothing to go on: no cell size, no pane, no picture.
+        assert_eq!(fit(400, 300, (0, 20), 80, 50), None);
+        assert_eq!(fit(400, 300, (10, 20), 0, 50), None);
+        assert_eq!(fit(0, 300, (10, 20), 80, 50), None);
+        assert_eq!(fit(400, 300, (10, 20), 80, 0), None);
+    }
+
+    #[test]
+    fn rows_are_reserved_under_the_placeholder_and_nowhere_without_a_plan() {
+        let doc = render("Before\n\n![cute cat](cat.png)\n\nAfter\n");
+        let plain = Layout::build(&doc, 80, true, false, 4);
+        assert!(plain.images.is_empty());
+        let planned = Layout::build_with_images(
+            &doc,
+            80,
+            true,
+            false,
+            4,
+            Some(&plan((10, 20), 50, &[("cat.png", (400, 300))])),
+        );
+        assert_eq!(planned.rows.len(), plain.rows.len() + 15);
+        assert_eq!(planned.images.len(), 1);
+        let placement = &planned.images[0];
+        assert_eq!(placement.target, "cat.png");
+        assert_eq!((placement.cols, placement.rows), (40, 15));
+        // The reserved rows follow the placeholder row, are empty, claim
+        // its logical row and its source line, and do not wrap.
+        let caption = placement.row - 1;
+        assert!(
+            planned.rows[caption]
+                .spans
+                .iter()
+                .any(|span| span.text == "[image: cute cat]")
+        );
+        for row in &planned.rows[placement.row..placement.row + placement.rows] {
+            assert!(row.spans.is_empty());
+            assert!(row.fixed);
+            assert!(!row.blank);
+            assert_eq!(row.logical, planned.rows[caption].logical);
+            assert_eq!(row.source_line, 3);
+        }
+        // The rows after the picture are the rows after the placeholder,
+        // shifted: the display index of "After" moved by the reservation.
+        let after_logical = doc
+            .rows
+            .iter()
+            .position(|row| row.spans.iter().any(|span| span.text == "After"))
+            .unwrap();
+        assert_eq!(
+            planned.display_row_for_logical(after_logical),
+            plain
+                .display_row_for_logical(after_logical)
+                .map(|row| row + 15)
+        );
+    }
+
+    #[test]
+    fn a_picture_the_plan_does_not_know_stays_a_placeholder() {
+        let doc = render("![a](missing.png) and ![b](https://x.y/c.png)\n");
+        let planned = Layout::build_with_images(
+            &doc,
+            80,
+            true,
+            false,
+            4,
+            Some(&plan((10, 20), 50, &[("other.png", (10, 10))])),
+        );
+        assert!(planned.images.is_empty());
+        assert_eq!(
+            planned.rows.len(),
+            Layout::build(&doc, 80, true, false, 4).rows.len()
+        );
+    }
+
+    #[test]
+    fn two_pictures_in_one_paragraph_are_reserved_in_order() {
+        let doc = render("![a](a.png) then ![b](b.png)\n");
+        let planned = Layout::build_with_images(
+            &doc,
+            80,
+            true,
+            false,
+            4,
+            Some(&plan(
+                (10, 20),
+                50,
+                &[("a.png", (100, 100)), ("b.png", (200, 100))],
+            )),
+        );
+        assert_eq!(planned.images.len(), 2);
+        assert_eq!(planned.images[0].target, "a.png");
+        assert_eq!((planned.images[0].cols, planned.images[0].rows), (10, 5));
+        assert_eq!(planned.images[1].target, "b.png");
+        assert_eq!((planned.images[1].cols, planned.images[1].rows), (20, 5));
+        assert_eq!(planned.images[1].row, planned.images[0].row + 5);
     }
 }

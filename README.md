@@ -45,7 +45,8 @@ prefer.
 
 - **Rendering** of headings, emphasis, inline and fenced code, blockquotes,
   tables, task lists, strikethrough, autolinks, frontmatter, `> [!NOTE]`
-  callouts, `$x$` math, footnotes and image placeholders.
+  callouts, `$x$` math, footnotes and images, drawn inline in a terminal
+  that speaks the kitty graphics protocol and as placeholders elsewhere.
 - **Syntax highlighting** for AutoIt, C, C++, C#, Markdown, Python, Rust,
   shell, JSON, TOML and YAML, from a table per language. A fence naming
   anything else is left alone rather than lexed by the nearest guess.

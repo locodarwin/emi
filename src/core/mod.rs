@@ -5,6 +5,7 @@ pub mod diag;
 pub mod edit;
 pub mod export;
 pub mod files;
+pub mod images;
 pub mod keys;
 pub mod layout;
 pub mod links;

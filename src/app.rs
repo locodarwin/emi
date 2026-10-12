@@ -29,7 +29,8 @@ use crate::core::diag::{self, Diagnostic};
 use crate::core::edit::{self, Cursor, History};
 use crate::core::export;
 use crate::core::files::{self, Entry};
-use crate::core::layout::Layout;
+use crate::core::images::{self, ImageStore};
+use crate::core::layout::{ImagePlan, Layout};
 use crate::core::links::{self, Resolution};
 use crate::core::md;
 use crate::core::model::{LinkEntry, RenderedDoc, Role};
@@ -38,6 +39,7 @@ use crate::core::replace::{self, Occurrence};
 use crate::core::search::{Pattern, SearchMatch};
 use crate::core::spell::Spell;
 use crate::core::stats::{self, ReadingStats};
+use crate::ui::kitty::{self, Placed};
 use crate::ui::{
     self, EditStatus, Theme, ansi_document, detect_depth, paint, paint_border, paint_browser,
     paint_cursor, paint_diagnostics, paint_list_overlay, paint_outline, paint_picker, paint_prompt,
@@ -511,6 +513,10 @@ pub struct View {
     /// A half-typed vim key sequence, waiting for its second key.
     pub pending: Pending,
     layout_width: usize,
+    /// Whether `layout` was built with an image plan. A view is born
+    /// without one, because the terminal's cell size is not known until the
+    /// first frame, and is rebuilt once it is.
+    images_planned: bool,
 }
 
 impl View {
@@ -541,6 +547,7 @@ impl View {
             visual_linewise: false,
             pending: Pending::default(),
             layout_width: width,
+            images_planned: false,
         }
     }
 
@@ -551,18 +558,23 @@ impl View {
     /// `doc.source_lines`, which strips `\r` and drops a trailing empty line,
     /// so a round-trip through it would rewrite CRLF files and eat the final
     /// newline.
-    fn relayout(&mut self, doc: &RenderedDoc, source: &str, width: usize) {
+    fn relayout(
+        &mut self,
+        doc: &RenderedDoc,
+        source: &str,
+        width: usize,
+        plan: Option<&ImagePlan>,
+    ) {
         let width = width.max(1);
-        if self.layout_width == width {
-            return;
-        }
         self.layout_width = width;
-        self.layout = Layout::build(
+        self.images_planned = plan.is_some();
+        self.layout = Layout::build_with_images(
             doc,
             width,
             self.wrap,
             self.frontmatter_collapsed,
             self.tab_width,
+            plan,
         );
         self.source_layout = Layout::build(
             &edit::source_doc(source, self.tab_width),
@@ -692,6 +704,23 @@ pub struct App {
     pub theme: Theme,
     /// The spellchecker, its answers so far, and the user's own words.
     pub spell: Spell,
+    /// The pictures the documents name, decoded once each. Consulted only
+    /// when the terminal can draw them.
+    pub images: ImageStore,
+    /// Whether this terminal draws kitty graphics: the config's say, or the
+    /// environment's when the config says `auto`. Decided once at startup.
+    pub kitty: bool,
+    /// One terminal cell in pixels as of the last frame, and zero until the
+    /// terminal has said. With no pixel size there is no way to know how
+    /// many rows a picture needs, and it stays a placeholder.
+    pub cell_px: (u32, u32),
+    /// The most rows one picture may take, from the last frame's height.
+    pub image_rows_cap: usize,
+    /// The placements on screen as of the last frame, so a frame that moved
+    /// nothing writes nothing.
+    placed: Vec<Placed>,
+    /// Image ids the terminal already holds the pixels of.
+    transmitted: std::collections::HashSet<u32>,
 }
 
 impl App {
@@ -763,6 +792,16 @@ impl App {
                 config.spell_command.as_deref(),
                 config::words_path(),
             ),
+            images: ImageStore::default(),
+            kitty: match config.images {
+                config::Images::Off => false,
+                config::Images::Kitty => true,
+                config::Images::Auto => kitty::detect(|key| std::env::var(key).ok()),
+            },
+            cell_px: (0, 0),
+            image_rows_cap: 0,
+            placed: Vec::new(),
+            transmitted: std::collections::HashSet::new(),
             bindings: config
                 .keys
                 .as_ref()
@@ -1056,12 +1095,188 @@ impl App {
     /// Rebuild a view's layout for a new content width, if it changed.
     fn relayout_view(&mut self, index: usize, width: usize) {
         let width = width.max(1);
-        if self.views[index].layout_width == width {
+        let buffer_index = self.views[index].buffer;
+        // A layout at the right width is still stale if pictures can be
+        // drawn now and it was built before the cell size was known.
+        let wants_images = self.kitty
+            && self.cell_px.0 > 0
+            && !self.views[index].images_planned
+            && !self.buffers[buffer_index].doc.images.is_empty();
+        if self.views[index].layout_width == width && !wants_images {
             return;
         }
-        let buffer_index = self.views[index].buffer;
+        let plan = self.image_plan_for(buffer_index);
         let source = self.buffers[buffer_index].text.clone();
-        self.views[index].relayout(&self.buffers[buffer_index].doc, &source, width);
+        self.views[index].relayout(
+            &self.buffers[buffer_index].doc,
+            &source,
+            width,
+            plan.as_ref(),
+        );
+    }
+
+    /// The image plan for a buffer's layout: every picture the document
+    /// names, decoded (once) for its size. `None` when the terminal cannot
+    /// draw, has not said how big a cell is, or the document has no images.
+    fn image_plan_for(&mut self, buffer_index: usize) -> Option<ImagePlan> {
+        if !self.kitty || self.cell_px.0 == 0 || self.cell_px.1 == 0 {
+            return None;
+        }
+        let buffer = &self.buffers[buffer_index];
+        if buffer.doc.images.is_empty() {
+            return None;
+        }
+        let path = buffer.path.clone();
+        let targets: Vec<String> = buffer
+            .doc
+            .images
+            .iter()
+            .map(|image| image.target.clone())
+            .collect();
+        let mut sizes = std::collections::HashMap::new();
+        for target in targets {
+            if let Some(file) = images::locate(&path, &target)
+                && let Some(size) = self.images.size_of(&file)
+            {
+                sizes.insert(target, size);
+            }
+        }
+        Some(ImagePlan {
+            cell: self.cell_px,
+            max_rows: self.image_rows_cap.max(1),
+            sizes,
+        })
+    }
+
+    /// Take the terminal's word for its cell size and the body height, and
+    /// drop every layout if either changed: the rows a picture needs depend
+    /// on both.
+    pub fn update_cells(&mut self, cell: (u32, u32), body_height: usize) {
+        let cap = (body_height / 2).max(1);
+        if (cell, cap) == (self.cell_px, self.image_rows_cap) {
+            return;
+        }
+        self.cell_px = cell;
+        self.image_rows_cap = cap;
+        for view in &mut self.views {
+            view.invalidate_layout();
+        }
+    }
+
+    /// Every picture on screen this frame: each reader view's reservations
+    /// that the scroll leaves in view, cropped to what shows, and none
+    /// under an overlay or on the row a prompt is using.
+    pub fn image_placements(&self, leaves: &[(usize, Rect)]) -> Vec<Placed> {
+        let mut out = Vec::new();
+        for &(view_index, area) in leaves {
+            let view = &self.views[view_index];
+            if view.mode.is_edit() || view.layout.images.is_empty() {
+                continue;
+            }
+            let is_active = view_index == self.active;
+            if is_active && self.overlay_covers() {
+                continue;
+            }
+            let prompt = is_active
+                && (view.search.open
+                    || self.command.is_some()
+                    || self.status_message.is_some()
+                    || self.confirm_create.is_some()
+                    || self.confirm_quit
+                    || self.confirm_replace);
+            let content_h = (area.height as usize).saturating_sub(1);
+            let visible = content_h.saturating_sub(usize::from(prompt));
+            if visible == 0 {
+                continue;
+            }
+            let buffer = &self.buffers[view.buffer];
+            for placement in &view.layout.images {
+                let Some(file) = images::locate(&buffer.path, &placement.target) else {
+                    continue;
+                };
+                let Some(loaded) = self.images.loaded(&file) else {
+                    continue;
+                };
+                let first = placement.row;
+                let last = first + placement.rows;
+                let top = view.scroll;
+                let bottom = view.scroll + visible;
+                if last <= top || first >= bottom {
+                    continue;
+                }
+                let hidden_top = top.saturating_sub(first);
+                let hidden_bottom = last.saturating_sub(bottom);
+                let shown = placement.rows - hidden_top - hidden_bottom;
+                if shown == 0 {
+                    continue;
+                }
+                // The crop is the same fraction of the picture as the rows
+                // hidden are of the rows reserved.
+                let row_px = |rows: usize| (loaded.height as usize * rows / placement.rows) as u32;
+                let y = row_px(hidden_top);
+                let h = row_px(hidden_top + shown) - y;
+                out.push(Placed {
+                    id: loaded.id,
+                    col: area.x,
+                    row: area.y + (first.max(top) - top) as u16,
+                    cols: placement.cols.min(area.width as usize) as u16,
+                    rows: shown as u16,
+                    crop: (0, y, loaded.width, h.max(1)),
+                });
+            }
+        }
+        out
+    }
+
+    /// Something painted over the active window that a picture must not
+    /// cover. The outline is a panel beside the windows, not over them, and
+    /// a prompt takes one row, which `image_placements` leaves clear.
+    fn overlay_covers(&self) -> bool {
+        self.palette.is_some()
+            || self.picker.is_some()
+            || self.browser.is_some()
+            || self.file_search.is_some()
+            || self.replace.is_some()
+            || self.links_open
+            || self.stats_open
+            || self.diag_open
+    }
+
+    /// The bytes that bring the terminal's pictures in line with this
+    /// frame: pixels it has not been sent, pixels it should let go of, and
+    /// the placements, if they moved.
+    pub fn image_bytes(&mut self, leaves: &[(usize, Rect)]) -> Vec<u8> {
+        let wanted = self.image_placements(leaves);
+        let mut out = Vec::new();
+        for id in std::mem::take(&mut self.images.retired) {
+            if self.transmitted.remove(&id) {
+                kitty::delete_image(&mut out, id);
+            }
+        }
+        for placed in &wanted {
+            if self.transmitted.contains(&placed.id) {
+                continue;
+            }
+            if let Some(loaded) = self.images.by_id(placed.id) {
+                let (format, bytes) = match &loaded.data {
+                    images::Pixels::Rgba(bytes) => (kitty::Format::Rgba, bytes),
+                    images::Pixels::Png(bytes) => (kitty::Format::Png, bytes),
+                };
+                kitty::transmit(
+                    &mut out,
+                    loaded.id,
+                    format,
+                    loaded.width,
+                    loaded.height,
+                    bytes,
+                );
+                self.transmitted.insert(placed.id);
+            }
+        }
+        if kitty::frame(&mut out, &wanted, &self.placed) {
+            self.placed = wanted;
+        }
+        out
     }
 
     fn invalidate_layout(&mut self) {
@@ -1272,7 +1487,20 @@ impl App {
         } else {
             image.alt.as_str()
         };
-        self.status_message = Some(format!("{alt} -> {} ({}/{total})", image.target, index + 1));
+        // When the terminal could have drawn it and did not, say why.
+        let reason = if self.kitty {
+            let path = self.buffers[buffer_index].path.clone();
+            images::locate(&path, &image.target)
+                .and_then(|file| self.images.failure(&file).map(|why| format!("; {why}")))
+                .unwrap_or_default()
+        } else {
+            String::new()
+        };
+        self.status_message = Some(format!(
+            "{alt} -> {} ({}/{total}){reason}",
+            image.target,
+            index + 1
+        ));
         true
     }
 
@@ -3367,6 +3595,13 @@ fn run_loop(
         let (leaf_rects, border_rects) = app.tree.layout(tree_area);
 
         let active_view_index = app.active;
+        // The cell size and the height decide how many rows a picture
+        // takes, so they are read before the layouts that reserve them. Read
+        // after, the first frame laid out without pictures and the second
+        // one with, and a document opened on a picture showed it a key late.
+        if app.kitty {
+            app.update_cells(cell_size(), body_height);
+        }
         // Render whatever this frame is about to read, before the layouts
         // that are built from it.
         app.freshen_for_frame();
@@ -3817,6 +4052,15 @@ fn run_loop(
             }
         })?;
 
+        if app.kitty {
+            let bytes = app.image_bytes(&leaf_rects);
+            if !bytes.is_empty() {
+                let mut stdout = io::stdout();
+                io::Write::write_all(&mut stdout, &bytes)?;
+                io::Write::flush(&mut stdout)?;
+            }
+        }
+
         match event::read()? {
             Event::Key(key) => {
                 // A transient message lasts until the next key.
@@ -4124,6 +4368,19 @@ fn search_line(search: &SearchState) -> String {
         ));
     }
     line
+}
+
+/// One terminal cell in pixels, from the terminal's own report of its size
+/// in both units. Zero when it reports no pixels, as a pty with nothing
+/// behind it does.
+fn cell_size() -> (u32, u32) {
+    match crossterm::terminal::window_size() {
+        Ok(size) if size.columns > 0 && size.rows > 0 && size.width > 0 && size.height > 0 => (
+            u32::from(size.width / size.columns),
+            u32::from(size.height / size.rows),
+        ),
+        _ => (0, 0),
+    }
 }
 
 /// Add the spelling problems to a buffer's diagnostics, keeping line order.
@@ -5190,6 +5447,123 @@ mod tests {
             std::env::temp_dir().join(format!("emi-test-{}-{tag}-{n}.md", std::process::id()));
         std::fs::write(&path, body).expect("write temp markdown");
         path
+    }
+
+    /// A document naming a real PNG beside it, in an app whose terminal
+    /// draws pictures and has said how big a cell is.
+    fn open_with_picture(tag: &str, body: &str) -> App {
+        let path = temp_markdown(tag, body);
+        let png = path.with_file_name(format!("{tag}-pic.png"));
+        image::RgbaImage::from_pixel(400, 300, image::Rgba([1, 2, 3, 255]))
+            .save(&png)
+            .expect("write png");
+        let text = std::fs::read_to_string(&path)
+            .unwrap()
+            .replace("PIC", png.file_name().unwrap().to_str().unwrap());
+        std::fs::write(&path, text).unwrap();
+        let mut app = App::open_with(&path, Config::default()).expect("open app");
+        app.kitty = true;
+        app.update_cells((10, 20), 40);
+        app
+    }
+
+    #[test]
+    fn a_picture_is_placed_under_its_placeholder_and_cropped_by_the_scroll() {
+        let mut app = open_with_picture(
+            "pic",
+            "Before
+
+![cat](PIC)
+
+After
+",
+        );
+        let leaves = [(0usize, Rect::new(0, 1, 80, 40))];
+        app.relayout_view(0, 80);
+        let layout = &app.views[0].layout;
+        assert_eq!(layout.images.len(), 1);
+        assert_eq!((layout.images[0].cols, layout.images[0].rows), (40, 15));
+        let first = layout.images[0].row;
+        let placed = app.image_placements(&leaves);
+        assert_eq!(placed.len(), 1);
+        assert_eq!(placed[0].id, 1);
+        assert_eq!((placed[0].col, placed[0].row), (0, 1 + first as u16));
+        assert_eq!((placed[0].cols, placed[0].rows), (40, 15));
+        assert_eq!(placed[0].crop, (0, 0, 400, 300));
+        // Scrolled so the top three reserved rows are gone: the picture
+        // starts at the pane's first row and shows its lower four fifths.
+        app.views[0].scroll = first + 3;
+        let placed = app.image_placements(&leaves);
+        assert_eq!(placed[0].row, 1);
+        assert_eq!(placed[0].rows, 12);
+        assert_eq!(placed[0].crop, (0, 60, 400, 240));
+        // A short pane cuts the bottom: five rows show, the top third.
+        app.views[0].scroll = first;
+        let short = [(0usize, Rect::new(0, 1, 80, 6))];
+        let placed = app.image_placements(&short);
+        assert_eq!(placed[0].rows, 5);
+        assert_eq!(placed[0].crop, (0, 0, 400, 100));
+        // A status message takes the last content row, so one row fewer.
+        app.status_message = Some("hello".to_string());
+        assert_eq!(app.image_placements(&short)[0].rows, 4);
+        app.status_message = None;
+        // An overlay over the window hides the picture; the editor shows
+        // the source and has no picture to show.
+        app.diag_open = true;
+        assert!(app.image_placements(&leaves).is_empty());
+        app.diag_open = false;
+        app.set_mode(Mode::Normal);
+        assert!(app.image_placements(&leaves).is_empty());
+    }
+
+    #[test]
+    fn the_terminal_is_sent_each_picture_once_and_moves_only_when_the_screen_does() {
+        let mut app = open_with_picture(
+            "pic-bytes",
+            "![cat](PIC)
+",
+        );
+        let leaves = [(0usize, Rect::new(0, 1, 80, 40))];
+        app.relayout_view(0, 80);
+        let first = app.image_bytes(&leaves);
+        let text = String::from_utf8_lossy(&first);
+        assert!(
+            text.starts_with("\x1b_Ga=t,f=100,s=400,v=300,i=1,q=2,m=1;"),
+            "{}",
+            &text[..48]
+        );
+        assert!(text.contains("\x1b_Ga=d,q=2\x1b\\"));
+        assert!(text.contains("\x1b_Ga=p,i=1,c=40,r=15,"));
+        // The same frame again: nothing.
+        assert!(app.image_bytes(&leaves).is_empty());
+        // A scroll: a re-place and no second transmit.
+        app.views[0].scroll = 2;
+        let moved = String::from_utf8_lossy(&app.image_bytes(&leaves)).into_owned();
+        assert!(!moved.contains("a=t,"));
+        assert!(
+            moved.contains("\x1b_Ga=p,i=1,c=40,r=14,x=0,y=20,w=400,h=280,"),
+            "{moved}"
+        );
+    }
+
+    #[test]
+    fn a_picture_that_cannot_be_read_is_a_placeholder_and_m_says_why() {
+        let mut app = open_with_picture(
+            "pic-missing",
+            "![cat](PIC)
+
+![gone](nope.png)
+",
+        );
+        app.relayout_view(0, 80);
+        assert_eq!(app.views[0].layout.images.len(), 1);
+        app.reveal_image();
+        app.reveal_image();
+        let said = app.status_message.clone().unwrap_or_default();
+        assert!(
+            said.starts_with("gone -> nope.png (2/2); cannot read"),
+            "{said}"
+        );
     }
 
     fn open_one(tag: &str, body: &str) -> (App, PathBuf) {

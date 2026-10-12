@@ -151,6 +151,16 @@ Images render as `[image: alt text]` placeholders. `M` scrolls the next
 placeholder to the top of the window and shows its target in the status
 message, cycling through the document's images.
 
+In a terminal that draws kitty graphics - kitty, Ghostty, WezTerm, Konsole -
+the picture itself is drawn under its placeholder, as wide as it is up to
+the pane's width and at most half the pane tall, keeping its shape. It
+scrolls with the text and is cropped at the top of the pane. PNG and JPEG
+are decoded; a file that is missing or will not decode stays a placeholder,
+and `M` says why. A URL is never fetched. Nothing is drawn under tmux, which
+does not pass the pictures through by default, and `images = "off"` in the
+config keeps the placeholders everywhere; `images = "kitty"` draws even where
+the environment does not say the terminal can.
+
 ### Statistics and problems
 
 `S` shows the word count, character count, source line count and an estimated
@@ -451,6 +461,7 @@ names the file.
 | `mouse` | `true` | whether emi handles the mouse |
 | `spell` | `true` | whether prose is spellchecked into the problems list |
 | `spell_command` | unset | a checker that reads words on stdin and prints the misspelled ones; replaces the probe |
+| `images` | `"auto"` | `"kitty"` or `"off"`: whether pictures are drawn inline |
 | `tab_width` | `4` | columns a tab is drawn across, in the editor and in code blocks |
 | `root` | the first file's directory | the tree root; `~` expands |
 | `[export] pdf_command` | unset | a converter template with `{html}` and `{pdf}` |
@@ -501,6 +512,14 @@ as `tab_width` columns, the same width the editor gives it.
 every color to it: 24-bit where the terminal says so, else 256, else 16. The
 `minimal` theme uses no color at all, only bold, italic and underline, so it
 cannot clash with a terminal's own palette.
+
+**Pictures.** The kitty graphics protocol, decided from the environment:
+`TERM=xterm-kitty` or `xterm-ghostty`, `KITTY_WINDOW_ID`, `KONSOLE_VERSION`,
+or a `TERM_PROGRAM` of WezTerm or ghostty, and never with `TMUX` set. emi
+needs the terminal's cell size in pixels, which it reads from the window
+size; a terminal that reports none shows placeholders. Pictures are sent
+once each, at most 1024 pixels on the longer side, and placed again whenever
+the screen moves.
 
 **Wide characters.** CJK text, emoji and combining marks occupy the columns
 they take up. A ZWJ emoji sequence (a family, a flag) takes one cell per

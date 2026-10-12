@@ -18,6 +18,7 @@ use crate::core::model::{HeadingEntry, RenderedDoc, Role};
 use crate::core::search::Pattern;
 use crate::core::stats::ReadingStats;
 
+pub mod kitty;
 pub mod theme;
 
 pub use theme::{Theme, css as export_css, detect_depth};

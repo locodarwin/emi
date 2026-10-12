@@ -15,7 +15,7 @@ use emi::core::color::Depth;
 use emi::core::config::ThemeName;
 use emi::core::diag;
 use emi::core::edit::{Cursor, display_column, line_at, selection_columns, source_doc};
-use emi::core::layout::Layout;
+use emi::core::layout::{ImagePlan, Layout};
 use emi::core::md::{Embeds, render, render_in};
 use emi::core::model::Role;
 use emi::core::search::Pattern;
@@ -300,6 +300,42 @@ fn golden_embeds() {
             paint(&layout, &theme, area, 0, 0, None, buf, Some(roles));
         });
         emit("embeds", w, h, 0, &screen, &attr);
+    }
+}
+
+/// Pictures reserve rows under their placeholders when the layout is given a
+/// plan: the terminal's cell size and each picture's pixel size. The golden
+/// cannot hold the picture, which the terminal draws; it holds the rows the
+/// layout cleared for it, which is what every row below the picture is
+/// placed relative to.
+#[test]
+fn golden_image_reservations() {
+    let md = read_fixture("images");
+    let doc = render(&md);
+    let theme = Theme::default();
+    let plan = ImagePlan {
+        cell: (10, 20),
+        max_rows: 6,
+        sizes: [("cat.png", (400, 300)), ("inline.png", (50, 50))]
+            .into_iter()
+            .map(|(target, size)| (target.to_string(), size))
+            .collect(),
+    };
+    for &(w, h) in &[(60u16, 20u16), (40, 12)] {
+        let layout = Layout::build_with_images(
+            &doc,
+            w as usize,
+            true,
+            false,
+            DEFAULT_TAB_WIDTH,
+            Some(&plan),
+        );
+        assert_eq!(layout.images.len(), 2, "two pictures the plan knows");
+        let area = Rect::new(0, 0, w, h);
+        let (screen, attr) = capture_with(w, h, |buf, roles| {
+            paint(&layout, &theme, area, 0, 0, None, buf, Some(roles));
+        });
+        emit("images", w, h, 0, &screen, &attr);
     }
 }
 
