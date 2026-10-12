@@ -951,6 +951,22 @@ longer text.
 4. **Done when:** the gate is green, and in a pty the help opens as a box
    in the middle of a 100x30 screen and scrolls in a 60x16 one, `Ctrl-?`
    closes it, and `Alt-B` opens the browser.
+5. **Added 2026-10-12 after Shawn saw the window:** "Clean up the formatting
+   and arrangement of the help screen, it's still messy and written more
+   as paragraphs of text rather than as a clean reference. Window itself
+   looks good, though. Your idea of adding tabs for each of the types of
+   hotkeys makes sense." So: the help is pages - Everywhere, Reading,
+   Editing, Commands - with a tab strip under the title, `Left`/`Right`
+   (and `Tab`/`Shift-Tab`) switching, the scroll per page. Each page is
+   rows of one key (or a few that do one thing) in a column, and what it
+   does in the next, the key column padded to the page's widest key so the
+   two line up. One row, one meaning; no prose, no `;`-joined lists. The
+   Commands page is generated from the command table - every command with
+   no chord, `:name` and its description - so a command added there is in
+   the help without anyone remembering. `--help` prints the same pages as
+   text, one heading per page, the same columns. `KEYS_HELP` the constant
+   becomes `keys_help()` the function and `HELP_PAGES` the data; the test
+   that holds the table to the help holds it to the function.
 
 **Built 2026-10-12, the day it was asked for; awaiting Shawn's approval.**
 What the build settled:
@@ -975,6 +991,20 @@ What the build settled:
 - Checked in the pty: the box centered in 100x30 with the hint in its
   bottom edge; 60x16 scrolled to the end with `End`; `Ctrl-?` twice leaving
   the document; `Alt-B` opening the browser.
+- **Task 5, the same day.** The pages are `HELP_PAGES`, three by hand,
+  and the Commands page from `Command::table()`: every spec with no chord,
+  as `:name` and its description, after four alias rows (`:w`, `:wall`,
+  `:q`, `:q!`); `save-all` is skipped because `:wall` is its row. The
+  test that held the table to the help now also holds every chordless
+  command to the Commands page. `ui::HelpPage` carries a page and lays
+  its columns out (`lines()`), so `--help` and the window print the same
+  text. **One box for every page**: `help_box` takes the widest row and
+  the longest page over all four, so turning a page moves nothing; the
+  shorter pages end in blank rows, which is the price. `Left`/`Right` and
+  `Tab`/`Shift-Tab` turn the pages, wrapping, each from its top. Three
+  goldens replace the three: `help.80x24` (Everywhere), `help.commands`
+  at 60x16 scrolled, `help.editing` at 100x40. Checked in the pty: the
+  Editing page at 100x30, the Commands page at 60x16 scrolled with `End`.
 
 ### Milestone 12 - An Alt menu bar (planned, not started)
 

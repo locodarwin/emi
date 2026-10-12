@@ -106,39 +106,137 @@ pub fn resolve_args(args: &[String]) -> ArgsAction {
     ArgsAction::Open { paths, theme }
 }
 
-/// The key tables, as `--help` prints them and as `Ctrl-?` shows them.
-pub const KEYS_HELP: &str = "\
-Everywhere:
-  Ctrl-Q quit    Ctrl-S save    F1 / Ctrl-P palette    : command line
-  Ctrl-? help (also Ctrl-/)    Esc close what is open
-  Ctrl-O open a file    Alt-B browse    Ctrl-G search every file
-  Ctrl-PgDn / Ctrl-PgUp next / previous tab    Alt-1..9 that tab
-  Ctrl-W close window    Alt-S / Alt-V split below / right
-  F6 / Shift-F6 next / previous window
+/// The key tables, as `--help` prints them and as `Ctrl-?` shows them:
+/// three pages of keys, by hand, and a page of the `:` commands that have
+/// no chord, from the command table. One row, one meaning.
+const HELP_PAGES: &[(&str, &[(&str, &str)])] = &[
+    (
+        "Everywhere",
+        &[
+            ("Ctrl-Q", "quit, asking about unsaved changes"),
+            ("Ctrl-S", "save"),
+            ("F1, Ctrl-P", "command palette"),
+            (":", "command line, from the reader"),
+            ("Ctrl-?", "this help (Ctrl-/ is the same chord)"),
+            ("Esc", "close whatever is open"),
+            ("Ctrl-O", "open a file: the fuzzy picker"),
+            ("Alt-B", "file browser"),
+            ("Ctrl-G", "search every file"),
+            ("Ctrl-R", "find and replace"),
+            ("Ctrl-PgDn, Ctrl-PgUp", "next, previous tab"),
+            ("Alt-1 .. Alt-9", "that tab"),
+            ("Ctrl-W", "close the window"),
+            ("Alt-S, Alt-V", "split below, split to the right"),
+            ("F6, Shift-F6", "next, previous window"),
+        ],
+    ),
+    (
+        "Reading",
+        &[
+            ("Up, Down", "scroll a line"),
+            ("PgUp, PgDn", "scroll a page"),
+            ("Home, End", "top, bottom"),
+            ("Left, Right", "pan a wide row"),
+            ("Tab, Shift-Tab", "next, previous tab"),
+            ("Enter, F2, Ctrl-E", "edit the source at this line"),
+            ("Ctrl-F", "find"),
+            ("F3, Shift-F3", "next, previous match"),
+            ("Ctrl-T", "outline"),
+            ("Ctrl-L", "links"),
+            ("Ctrl-D", "problems"),
+            ("Alt-Up, Alt-Down", "previous, next heading"),
+            ("Alt-W", "wrap on or off"),
+            ("Alt-F", "frontmatter shown or hidden"),
+            ("Alt-I", "image path"),
+            ("Space", "tick the first checkbox in view"),
+        ],
+    ),
+    (
+        "Editing",
+        &[
+            ("typing", "inserts, replacing the selection"),
+            ("Enter", "break the line"),
+            ("Tab", "insert a tab"),
+            (
+                "Backspace, Delete",
+                "delete before, under the cursor, or the selection",
+            ),
+            ("arrows", "move"),
+            ("Ctrl-Left, Ctrl-Right", "move by word"),
+            ("Home, End", "start, end of the line"),
+            ("Ctrl-Home, Ctrl-End", "start, end of the file"),
+            ("PgUp, PgDn", "move a page"),
+            ("Shift + a movement", "select from where the cursor was"),
+            ("drag", "select"),
+            ("double-click", "select the word"),
+            ("triple-click", "select the line"),
+            ("Ctrl-A", "select all"),
+            ("Ctrl-C, Ctrl-X", "copy, cut the selection, or the line"),
+            ("Ctrl-V", "paste, replacing the selection"),
+            ("Ctrl-K", "delete the line"),
+            ("Ctrl-Z, Ctrl-Y", "undo, redo"),
+            ("Ctrl-F", "find in the source"),
+            ("Esc, F2, Ctrl-E", "back to the reader"),
+        ],
+    ),
+];
 
-Reading:
-  arrows, PgUp/PgDn, Home/End scroll; Left/Right pan; Tab next tab
-  Enter / F2 / Ctrl-E edit    Ctrl-F find; F3 / Shift-F3 next / previous
-  Ctrl-T outline    Ctrl-L links    Ctrl-D problems    Ctrl-R replace
-  Alt-Up / Alt-Down headings    Alt-W wrap    Alt-F frontmatter
-  Alt-I image path    Space tick the first checkbox in view
+/// The command-line spellings that are not command names.
+const HELP_COMMAND_ALIASES: &[(&str, &str)] = &[
+    (":w", "write this file"),
+    (":wall", "write every changed file"),
+    (":q", "quit, asking about unsaved changes"),
+    (":q!", "quit without writing"),
+];
 
-Editing:
-  type; Enter, Tab, Backspace, Delete; arrows, Ctrl-Left/Right by word,
-  Home/End, Ctrl-Home/End, PgUp/PgDn; Shift with any of those selects
-  Ctrl-A select all    Ctrl-C copy    Ctrl-X cut    Ctrl-V paste
-  Ctrl-K delete line    Ctrl-Z undo    Ctrl-Y redo    Ctrl-F find
-  Esc / F2 / Ctrl-E back to reading
+/// The help, page by page: the three hand-written pages and the Commands
+/// page, which lists every command the table holds with no chord, so a
+/// command added there is in the help without anyone remembering.
+pub fn help_pages() -> Vec<ui::HelpPage> {
+    let mut pages: Vec<ui::HelpPage> = HELP_PAGES
+        .iter()
+        .map(|(title, rows)| ui::HelpPage {
+            title: (*title).to_string(),
+            rows: rows
+                .iter()
+                .map(|(key, does)| ((*key).to_string(), (*does).to_string()))
+                .collect(),
+        })
+        .collect();
+    let mut rows: Vec<(String, String)> = HELP_COMMAND_ALIASES
+        .iter()
+        .map(|(name, does)| ((*name).to_string(), (*does).to_string()))
+        .collect();
+    rows.extend(
+        Command::table()
+            .iter()
+            // The aliases above cover these two.
+            .filter(|spec| spec.keys.is_empty() && !matches!(spec.name, "save-all"))
+            .map(|spec| (format!(":{}", spec.name), spec.description.to_string())),
+    );
+    pages.push(ui::HelpPage {
+        title: "Commands".to_string(),
+        rows,
+    });
+    pages
+}
 
-Commands (type `:` then the name, or pick one in the palette):
-  w / wall                 write this file / every changed file
-  q / q!                   quit (asking about changes) / quit regardless
-  copy plain|ansi|source   copy the rendered view, or the raw source
-  export-html / export-pdf standalone HTML, or a PDF through a converter
-  stats / footnote-jump    reading statistics / between a footnote and its note
-  theme-default / theme-light / theme-minimal   switch theme for this run
-  save-session / clear-session   remember or forget these files and windows
-";
+/// The help as text, for `--help`: one heading per page, the same two
+/// columns the window paints.
+pub fn keys_help() -> String {
+    let mut out = String::new();
+    for page in help_pages() {
+        out.push_str(&page.title);
+        out.push('\n');
+        for line in page.lines() {
+            out.push_str("  ");
+            out.push_str(&line);
+            out.push('\n');
+        }
+        out.push('\n');
+    }
+    out
+}
 
 pub fn usage() -> String {
     format!(
@@ -156,7 +254,8 @@ Options:
                           value otherwise ($XDG_CONFIG_HOME/emi/config.toml,
                           falling back to ~/.config/emi/config.toml)
 
-{KEYS_HELP}"
+{}",
+        keys_help()
     )
 }
 
@@ -609,6 +708,8 @@ pub struct App {
     /// How many rows of the key tables the help window showed in the last
     /// frame, so its scroll stops at the last page and not the last line.
     pub help_rows: usize,
+    /// Which page of the help is on show.
+    pub help_page: usize,
     pub help_scroll: usize,
     pub stats: ReadingStats,
     pub diag_open: bool,
@@ -709,6 +810,7 @@ impl App {
             stats_open: false,
             help_open: false,
             help_rows: 0,
+            help_page: 0,
             help_scroll: 0,
             stats: ReadingStats {
                 words: 0,
@@ -1689,6 +1791,7 @@ impl App {
     pub fn open_help(&mut self) {
         self.help_open = true;
         self.help_scroll = 0;
+        self.help_page = 0;
     }
 
     pub fn open_diagnostics(&mut self) {
@@ -3947,8 +4050,9 @@ fn run_loop(
         let buffers = &app.buffers;
         // The help window is centered on the whole screen, not in a pane,
         // and the dispatcher needs to know how much of the text it shows.
-        let help_box = ui::help_box(Rect::new(0, 0, size.width, size.height), KEYS_HELP);
-        app.help_rows = help_box.height.saturating_sub(2) as usize;
+        let help_pages = help_pages();
+        let help_box = ui::help_box(Rect::new(0, 0, size.width, size.height), &help_pages);
+        app.help_rows = help_box.height.saturating_sub(ui::HELP_FRAME_ROWS) as usize;
         terminal.draw(|frame| {
             let tab_area = Rect::new(0, 0, size.width, TAB_HEIGHT as u16);
             paint_tabs(
@@ -4150,7 +4254,8 @@ fn run_loop(
                 paint_help(
                     theme,
                     help_box,
-                    KEYS_HELP,
+                    &help_pages,
+                    app.help_page,
                     app.help_scroll,
                     frame.buffer_mut(),
                     None,
@@ -5021,21 +5126,34 @@ fn dispatch_search(app: &mut App, key: KeyCode, modifiers: KeyModifiers) -> bool
 /// Keys over the help overlay: scroll it, or close it. Chords still work,
 /// so Ctrl-Q from the help quits.
 fn dispatch_help(app: &mut App, key: KeyCode, modifiers: KeyModifiers) -> bool {
-    // As far as the last page, not the last line; before the window has
-    // been drawn once there is no page, and the last line will do.
-    let last = KEYS_HELP
-        .lines()
-        .count()
+    let pages = help_pages();
+    let count = pages.len();
+    app.help_page = app.help_page.min(count.saturating_sub(1));
+    // As far as the last page of rows, not the last row; before the window
+    // has been drawn once there is no page, and the last row will do.
+    let last = pages
+        .get(app.help_page)
+        .map_or(0, |page| page.rows.len())
         .saturating_sub(app.help_rows.max(1));
     let ctrl = modifiers.contains(KeyModifiers::CONTROL);
+    let scroll = app.help_scroll;
     match key {
         KeyCode::Esc => app.help_open = false,
         // The key that opened it closes it, in all three spellings.
         KeyCode::Char('?' | '/' | '7') if ctrl => app.help_open = false,
-        KeyCode::Down => app.help_scroll = (app.help_scroll + 1).min(last),
-        KeyCode::Up => app.help_scroll = app.help_scroll.saturating_sub(1),
-        KeyCode::PageDown => app.help_scroll = (app.help_scroll + 10).min(last),
-        KeyCode::PageUp => app.help_scroll = app.help_scroll.saturating_sub(10),
+        // The pages, wrapping at either end; each starts at its top.
+        KeyCode::Right | KeyCode::Tab => {
+            app.help_page = (app.help_page + 1) % count.max(1);
+            app.help_scroll = 0;
+        }
+        KeyCode::Left | KeyCode::BackTab => {
+            app.help_page = (app.help_page + count.max(1) - 1) % count.max(1);
+            app.help_scroll = 0;
+        }
+        KeyCode::Down => app.help_scroll = (scroll + 1).min(last),
+        KeyCode::Up => app.help_scroll = scroll.saturating_sub(1),
+        KeyCode::PageDown => app.help_scroll = (scroll + 10).min(last),
+        KeyCode::PageUp => app.help_scroll = scroll.saturating_sub(10),
         KeyCode::Home => app.help_scroll = 0,
         KeyCode::End => app.help_scroll = last,
         _ => return global_chord(app, key, modifiers),
@@ -6332,19 +6450,34 @@ After
     #[test]
     fn ctrl_question_mark_opens_the_help_which_scrolls_and_closes() {
         let mut app = open_app("help", "# Title\n");
+        let pages = super::help_pages();
         for ch in ['?', '/', '7'] {
             ctrl(&mut app, ch);
             assert!(app.help_open, "Ctrl-{ch} opens the help");
-            assert_eq!(app.help_scroll, 0);
+            assert_eq!((app.help_page, app.help_scroll), (0, 0));
             plain(&mut app, KeyCode::Down);
             plain(&mut app, KeyCode::Down);
             assert_eq!(app.help_scroll, 2);
             plain(&mut app, KeyCode::PageDown);
             assert_eq!(app.help_scroll, 12);
             plain(&mut app, KeyCode::End);
-            assert_eq!(app.help_scroll, super::KEYS_HELP.lines().count() - 1);
+            assert_eq!(app.help_scroll, pages[0].rows.len() - 1);
             plain(&mut app, KeyCode::Home);
             assert_eq!(app.help_scroll, 0);
+            // The pages: Right and Tab forward, Left and Shift-Tab back,
+            // wrapping, each page from its top.
+            plain(&mut app, KeyCode::End);
+            plain(&mut app, KeyCode::Right);
+            assert_eq!((app.help_page, app.help_scroll), (1, 0));
+            plain(&mut app, KeyCode::Tab);
+            assert_eq!(app.help_page, 2);
+            plain(&mut app, KeyCode::Left);
+            plain(&mut app, KeyCode::BackTab);
+            assert_eq!(app.help_page, 0);
+            plain(&mut app, KeyCode::Left);
+            assert_eq!(app.help_page, pages.len() - 1);
+            plain(&mut app, KeyCode::Right);
+            assert_eq!(app.help_page, 0);
             plain(&mut app, KeyCode::Esc);
             assert!(!app.help_open);
         }
@@ -6369,21 +6502,36 @@ After
         }
         ctrl(&mut app, '?');
         app.help_rows = 10;
+        let rows = super::help_pages()[0].rows.len();
         plain(&mut app, KeyCode::End);
-        assert_eq!(app.help_scroll, super::KEYS_HELP.lines().count() - 10);
+        assert_eq!(app.help_scroll, rows - 10);
         plain(&mut app, KeyCode::Down);
-        assert_eq!(app.help_scroll, super::KEYS_HELP.lines().count() - 10);
+        assert_eq!(app.help_scroll, rows - 10);
     }
 
     #[test]
     fn the_help_names_every_key_the_command_table_has() {
+        // And every command that has no key is on the Commands page, by
+        // its `:` name, which is where it is generated from.
+        let commands = &super::help_pages()[3];
+        assert_eq!(commands.title, "Commands");
         for spec in Command::table() {
+            if spec.keys.is_empty() && spec.name != "save-all" {
+                assert!(
+                    commands
+                        .rows
+                        .iter()
+                        .any(|(key, _)| key == &format!(":{}", spec.name)),
+                    "{} has no key and is not on the Commands page",
+                    spec.name
+                );
+            }
             // `:q!` is a spelling on the command line, not a key.
             if spec.keys.is_empty() || spec.keys.starts_with(':') {
                 continue;
             }
             assert!(
-                super::KEYS_HELP.contains(spec.keys),
+                super::keys_help().contains(spec.keys),
                 "{} is on {} and the help does not say so",
                 spec.name,
                 spec.keys

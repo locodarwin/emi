@@ -84,7 +84,7 @@ something would surprise anyone who expected a viewer to behave like one.
 | `Alt-I` | reveal the next image's path |
 | `Space` | tick the first task checkbox in view, and save |
 | `:` | the command line |
-| `Ctrl-?` | help: every key, in a window in the middle of the screen (`Ctrl-/` is the same chord; either closes it again) |
+| `Ctrl-?` | help: every key and command, in a window with a page each for the keys that work everywhere, reading, editing and the `:` commands; `Left`/`Right` turn the pages (`Ctrl-/` is the same chord; either closes it again) |
 | `Esc` | close whatever is open; with nothing open, nothing |
 
 Reading statistics, the footnote jump, export and copying the rendered
@@ -376,7 +376,7 @@ to a key in the config file.
 | `:picker` | `Ctrl-O` | fuzzy file picker |
 | `:browser` | `Alt-B` | file browser |
 | `:cross-file-search` | `Ctrl-G` | search every file in the tree |
-| `:help` | `Ctrl-?` | every key, in a window |
+| `:help` | `Ctrl-?` | every key and command, in a window of four pages |
 | `:edit` | `Enter` | edit the source |
 | `:read` | `Esc` | back to the rendered view |
 | `:undo`, `:redo` | `Ctrl-Z`, `Ctrl-Y` | undo, redo |

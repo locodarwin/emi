@@ -116,7 +116,7 @@ all of it.
 | `Alt-W` `Alt-F` `Alt-I` | wrap, frontmatter, reveal the next image's path |
 | `Space` | tick the first task checkbox in view, and save |
 | `Enter` `F2` `Ctrl-E` | edit the source |
-| `Ctrl-?` | help: every key, in a window |
+| `Ctrl-?` | help: every key and command, in a window of four pages |
 | `Ctrl-Q` | quit |
 
 The mouse works too: the wheel scrolls whatever the pointer is over, a click

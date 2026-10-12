@@ -877,62 +877,130 @@ pub fn paint_stats(
     paint_overlay_lines(theme, area, &lines, buf, roles);
 }
 
+/// One page of the help: a title for its tab and rows of a key, or the
+/// few keys that do one thing, and what it does.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HelpPage {
+    pub title: String,
+    pub rows: Vec<(String, String)>,
+}
+
+impl HelpPage {
+    /// The widest key on the page, which is the key column's width.
+    pub fn key_width(&self) -> usize {
+        self.rows
+            .iter()
+            .map(|(key, _)| UnicodeWidthStr::width(key.as_str()))
+            .max()
+            .unwrap_or(0)
+    }
+
+    /// The width of the widest row once its columns are laid out.
+    fn row_width(&self) -> usize {
+        let key_w = self.key_width();
+        self.rows
+            .iter()
+            .map(|(_, does)| key_w + 2 + UnicodeWidthStr::width(does.as_str()))
+            .max()
+            .unwrap_or(0)
+    }
+
+    /// The page's rows as text lines, the key column padded so the two
+    /// columns line up: what `--help` prints and what the window paints.
+    pub fn lines(&self) -> Vec<String> {
+        let key_w = self.key_width();
+        self.rows
+            .iter()
+            .map(|(key, does)| format!("{key:<key_w$}  {does}"))
+            .collect()
+    }
+}
+
 /// The widest a help box gets, border included. Past this the key tables
 /// are a ribbon across the screen rather than a window on it.
 const HELP_MAX_WIDTH: u16 = 84;
 
+/// The rows a help window spends on things other than a page's rows: the
+/// border above and below, the tab strip and the rule under it.
+pub const HELP_FRAME_ROWS: u16 = 4;
+
+/// The hint in the window's bottom edge.
+const HELP_HINT: &str = " Left/Right page \u{b7} Up/Down scroll \u{b7} Esc closes ";
+
+/// The tab strip: every title with a space each side, so the active one can
+/// be painted as a block.
+fn help_tabs(pages: &[HelpPage]) -> Vec<String> {
+    pages
+        .iter()
+        .map(|page| format!(" {} ", page.title))
+        .collect()
+}
+
 /// Where the help window goes: a box centered in `screen`, as wide as the
-/// longest line of `text` plus a column of padding each side and the
-/// border, cut to the screen less a two-column margin and to
-/// `HELP_MAX_WIDTH`; as tall as the text plus the border, cut to the screen
-/// less a row above and below. Computed before the frame is drawn, as every
-/// overlay's geometry is, so the app can know how many rows the box shows.
-pub fn help_box(screen: Rect, text: &str) -> Rect {
-    let longest = text.lines().map(UnicodeWidthStr::width).max().unwrap_or(0) as u16;
-    let lines = text.lines().count() as u16;
-    let width = (longest + 4)
+/// widest row of any page (or the tab strip, or the hint) plus a column of
+/// padding each side and the border, cut to the screen less a two-column
+/// margin and to `HELP_MAX_WIDTH`; as tall as the longest page plus the
+/// frame rows, cut to the screen less a row above and below. The same box
+/// for every page, so switching pages moves nothing. Computed before the
+/// frame is drawn, as every overlay's geometry is, so the app can know how
+/// many rows the box shows.
+pub fn help_box(screen: Rect, pages: &[HelpPage]) -> Rect {
+    let tabs: usize = help_tabs(pages)
+        .iter()
+        .map(|t| t.chars().count())
+        .sum::<usize>()
+        + 1;
+    let widest = pages
+        .iter()
+        .map(HelpPage::row_width)
+        .max()
+        .unwrap_or(0)
+        .max(tabs)
+        .max(HELP_HINT.chars().count()) as u16;
+    let longest = pages.iter().map(|page| page.rows.len()).max().unwrap_or(0) as u16;
+    let width = (widest + 4)
         .min(HELP_MAX_WIDTH)
         .min(screen.width.saturating_sub(4))
         .max(screen.width.min(4));
-    let height = (lines + 2)
+    let height = (longest + HELP_FRAME_ROWS)
         .min(screen.height.saturating_sub(2))
-        .max(screen.height.min(3));
+        .max(screen.height.min(HELP_FRAME_ROWS + 1));
     let x = screen.x + (screen.width.saturating_sub(width)) / 2;
     let y = screen.y + (screen.height.saturating_sub(height)) / 2;
     Rect::new(x, y, width, height)
 }
 
 /// Paint the help window into `area`, the box `help_box` gave: a border
-/// with `Help` set into its top edge, the key tables from `scroll` inside a
-/// column of padding, and a hint in the bottom edge that says how to leave,
-/// and how to scroll when there is more than fits.
+/// with `Help` set into its top edge and the hint in its bottom edge, the
+/// tab strip with page `page` lit, a rule, and that page's rows from
+/// `scroll` inside a column of padding.
+#[allow(clippy::too_many_arguments)]
 pub fn paint_help(
     theme: &Theme,
     area: Rect,
-    text: &str,
+    pages: &[HelpPage],
+    page: usize,
     scroll: usize,
     buf: &mut Buffer,
     mut roles: Option<&mut Vec<Vec<Role>>>,
 ) {
-    if area.width < 3 || area.height < 3 {
+    if area.width < 4 || area.height < HELP_FRAME_ROWS + 1 {
         return;
     }
-    let rows = area.height as usize - 2;
-    let lines: Vec<&str> = text.lines().collect();
-    let hint = if lines.len() > rows {
-        " arrows and PgUp/PgDn scroll \u{b7} Esc closes "
-    } else {
-        " Esc closes "
-    };
     clear_overlay_rows(buf, area, area.height);
     let border = theme.style(Role::OutlineItem);
+    let lit = theme.style(Role::StatusLine);
+    let plain = theme.style(Role::Plain);
     let right = area.x + area.width - 1;
     let bottom = area.y + area.height - 1;
+    let rule_y = area.y + 2;
     for y in area.y..=bottom {
         let (left_glyph, right_glyph, fill) = if y == area.y {
             ("\u{250c}", "\u{2510}", "\u{2500}")
         } else if y == bottom {
             ("\u{2514}", "\u{2518}", "\u{2500}")
+        } else if y == rule_y {
+            ("\u{251c}", "\u{2524}", "\u{2500}")
         } else {
             ("\u{2502}", "\u{2502}", " ")
         };
@@ -949,12 +1017,12 @@ pub fn paint_help(
             Role::OutlineItem,
         );
     }
-    // The title in the top edge and the hint in the bottom one, each cut to
-    // the edge less its corners.
+    // The title in the top edge and the hint in the bottom one, each
+    // centered between the corners.
     let inner = area.width as usize - 2;
     let title = " Help ";
-    let title_x = area.x + 1 + ((inner.saturating_sub(title.len())) / 2) as u16;
-    buf.set_stringn(title_x, area.y, title, inner, theme.style(Role::StatusLine));
+    let title_x = area.x + 1 + (inner.saturating_sub(title.len()) / 2) as u16;
+    buf.set_stringn(title_x, area.y, title, inner, lit);
     mark_row(
         &mut roles,
         area.y as usize,
@@ -962,15 +1030,34 @@ pub fn paint_help(
         title.len().min(inner),
         Role::StatusLine,
     );
-    let hint_len = hint.chars().count().min(inner);
-    let hint_x = area.x + 1 + (inner - hint_len) as u16 / 2;
-    buf.set_stringn(hint_x, bottom, hint, inner, border);
-    // The text, one column in from the border on each side.
+    let hint_len = HELP_HINT.chars().count().min(inner);
+    let hint_x = area.x + 1 + ((inner - hint_len) / 2) as u16;
+    buf.set_stringn(hint_x, bottom, HELP_HINT, inner, border);
+    // The tab strip, one column in: the page on show is lit.
     let text_x = area.x + 2;
     let text_w = area.width as usize - 4;
-    let plain = theme.style(Role::Plain);
-    for (i, line) in lines.iter().skip(scroll).take(rows).enumerate() {
-        let y = area.y + 1 + i as u16;
+    let mut x = text_x;
+    for (index, tab) in help_tabs(pages).iter().enumerate() {
+        let len = tab.chars().count();
+        if (x - text_x) as usize + len > text_w {
+            break;
+        }
+        let (style, role) = if index == page {
+            (lit, Role::StatusLine)
+        } else {
+            (plain, Role::Plain)
+        };
+        buf.set_stringn(x, area.y + 1, tab, len, style);
+        mark_row(&mut roles, area.y as usize + 1, x as usize, len, role);
+        x += len as u16 + 1;
+    }
+    // The page's rows, key column and action column already lined up.
+    let rows = area.height as usize - HELP_FRAME_ROWS as usize;
+    let Some(page) = pages.get(page) else {
+        return;
+    };
+    for (i, line) in page.lines().iter().skip(scroll).take(rows).enumerate() {
+        let y = rule_y + 1 + i as u16;
         buf.set_stringn(text_x, y, line, text_w, plain);
         mark_row(&mut roles, y as usize, text_x as usize, text_w, Role::Plain);
     }
