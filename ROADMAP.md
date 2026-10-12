@@ -904,6 +904,79 @@ What the build settled:
 - **Found in the docs on the way**: README's config example still said `z`
   toggles wrap, a vim key milestone 9 removed. It says `Alt-W`.
 
+### Milestone 11 - The help is a window, and the browser leaves Ctrl-B
+
+**Started 2026-10-12**, from Shawn, on using the binary with milestone 10
+in it: "the shortcuts/help screen (CTRL-?) is a complete mess. It needs to
+be a modal thing that pops up centered in the middle of the screen as its
+own window. Fix that. Also the 'Browse' hotkey conflicts with herdr's prefix
+key - let's find some other way to do that. Maybe we need an ALT-based menu
+system for this app." Offered four ways to take the second half, he chose
+the browser on `Alt-B` now and an Alt menu bar as the next milestone;
+offered the modal as a bordered box centered on the screen, titled, sized
+to its text, scrolling when the terminal is short, closed by `Esc` or
+`Ctrl-?`, he took it as described.
+
+What was wrong: the help was the key tables painted as plain rows from the
+top of the focused window, full width, no border, a title row that read
+`Help  (Esc closes, arrows and PgUp/PgDn scroll)`, and the document showing
+through under the last line. It was the stats overlay's painter with a
+longer text.
+
+1. The modal. `ui::help_box(screen, text)` is the geometry: a box centered
+   in the whole screen, tab bar included, as wide as the longest line plus
+   a column of padding each side and the border, cut to the screen less a
+   two-column margin and to 84 columns; as tall as the text plus the border,
+   cut to the screen less a row above and below. `ui::paint_help` takes that
+   box: clears it, draws a single-line border with the title `Help` set into
+   the top edge, the text from `scroll` inside the padding, and a hint in
+   the bottom edge - `Esc closes` when it all fits, `arrows and PgUp/PgDn
+   scroll · Esc closes` when it does not. The border takes the theme's
+   `OutlineItem` style (the accent), the title `StatusLine`; no new theme
+   slot, since the three palettes are positional and a slot is a change in
+   every one.
+   `App::help_rows` records the rows the box shows, set before `draw` the
+   way every overlay's geometry is precomputed, so `dispatch_help` clamps
+   the scroll to the last page rather than to the last line.
+   `image_placements` skips every window while the help is open, not only
+   the focused one: the box spans windows, and a picture draws above text.
+   `Ctrl-?` (and `Ctrl-/`, `Ctrl-7`) with the help open closes it.
+   Two goldens: `help.80x24`, which fits, and `help.60x16`, which scrolls.
+2. The browser on `Alt-B`. `Ctrl-B` is the prefix of herdr, the multiplexer
+   Shawn runs emi under, so it never reaches emi there. One arm moves from
+   the `Ctrl` match to the `Alt` match in `global_chord`; the command
+   table, `KEYS_HELP`, MANUAL, README and the rebinding test follow. `Ctrl-B`
+   does nothing afterwards, as a key the multiplexer will eat should not.
+3. Docs: MANUAL's help and browser rows, README, HANDOFF, this file.
+4. **Done when:** the gate is green, and in a pty the help opens as a box
+   in the middle of a 100x30 screen and scrolls in a 60x16 one, `Ctrl-?`
+   closes it, and `Alt-B` opens the browser.
+
+### Milestone 12 - An Alt menu bar (planned, not started)
+
+**Chosen by Shawn on 2026-10-12** with milestone 11, as the way to reach
+every command without a chord table in one's head, and the answer to the
+next chord a multiplexer eats. Planned here in outline; the details are to
+be settled with Shawn before any code, as every milestone's are.
+
+- A menu bar as the screen's top row, above the tab bar: `File  Edit
+  View  Go  Window  Help`, each with one letter underlined. `F10` or
+  `Alt-<letter>` opens that menu as a drop-down box under its name;
+  `Left`/`Right` move between menus, `Up`/`Down` within one, `Enter` runs
+  the item, `Esc` closes. Each item shows its command and its chord, so the
+  menu teaches the keys. A menu is a list of `command::Spec` names, so
+  anything added to the command table can be put in a menu by name, and
+  the manual test can hold every menu item to the table.
+- The `Alt` letters the menus take - `F`, `E`, `V`, `G`, `W`, `H` - move
+  their current commands: `Alt-F` frontmatter, `Alt-V` split right, `Alt-W`
+  wrap go to other chords or live only in the menus. To be settled with
+  Shawn: which, and whether `Alt-S` (split below) stays.
+- The bar costs a row. A `menu = false` config key keeps the row and the
+  `Alt` letters for whoever has no use for them.
+- The mouse: a click on a menu name opens it, on an item runs it.
+- Out of scope: nested submenus, a menu per overlay, accelerator letters
+  inside an open menu beyond `Up`/`Down`/`Enter`.
+
 ## Open items
 
 - Parser: **comrak, settled during Milestone 1.** comrak 0.56.0 with `default-features = false` (the default features drag in a CLI, syntect-onig — a C regex build — and bon; none needed). Its AST has source positions on every node plus alerts/callouts, wiki links and math nodes that later milestones use. ratatui pinned to the 0.29 series for its stable, classic API; the 0.30 rewrite (no_std core, Termina) is a future upgrade item.
