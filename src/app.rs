@@ -8,6 +8,7 @@
 
 use std::io;
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 use crossterm::event::{
     self, DisableMouseCapture, EnableMouseCapture, Event, KeyCode, KeyModifiers,
@@ -588,10 +589,15 @@ pub struct App {
     pub status_message: Option<String>,
     pub outline_open: bool,
     pub outline_selection: usize,
-    /// The border being dragged, as an index into the window tree's border
-    /// list. Held across events because the pointer leaves the border's own
-    /// column the moment it starts moving it.
-    pub drag_border: Option<usize>,
+    /// What the left button is holding between a press and its release: a
+    /// split border or the text of an editor. Held across events because
+    /// the pointer leaves the border's own column, or the cell it pressed,
+    /// the moment it starts moving.
+    pub drag: Option<Drag>,
+    /// The last press: when, where, and how many presses in a row have
+    /// landed on that cell, since a terminal reports presses and never
+    /// counts them.
+    pub last_click: Option<Click>,
     /// Which image `M` reveals next. Walking the list needs somewhere to
     /// keep its place: deriving it from the scroll position stalls on an
     /// image near the end of a document, where the pane cannot scroll far
@@ -694,7 +700,8 @@ impl App {
             quit_save_all: false,
             outline_open: false,
             outline_selection: 0,
-            drag_border: None,
+            drag: None,
+            last_click: None,
             image_reveal: 0,
             stats_open: false,
             help_open: false,
@@ -1256,9 +1263,6 @@ impl App {
         let Some(offset) = row.checked_sub(area.y) else {
             return false;
         };
-        if view.mode.is_edit() {
-            return self.click_in_editor(view_index, area, column, offset);
-        }
         let display_row = view.scroll + offset as usize;
         let Some(line) = view.layout.rows.get(display_row) else {
             return false;
@@ -1294,29 +1298,128 @@ impl App {
         }
     }
 
-    /// Put the cursor where the editor was clicked.
+    /// Put the cursor where the editor was clicked, and select by the
+    /// click: one press places the cursor and drops any selection, a second
+    /// on the same cell takes the word under it, a third the line, and a
+    /// press with `Shift` held extends the selection to the click as
+    /// `Shift` with an arrow does. Returns the cursor the click left, which
+    /// is where a drag that follows it starts from.
     ///
     /// Source rows are one per line, so the display row is the line. The
     /// column is translated through `char_at_column`, the inverse of the
     /// `display_column` the caret is painted with, so clicking either half
     /// of a wide character or anywhere inside a tab lands on that character.
     ///
-    /// The window clicked is already focused by the time this runs, which is
-    /// what makes `set_cursor` - which moves the focused view's cursor - the
-    /// right thing to call with a view index in hand.
-    fn click_in_editor(&mut self, view_index: usize, area: Rect, column: u16, offset: u16) -> bool {
+    /// The window clicked is already focused by the time this runs.
+    fn click_in_editor(
+        &mut self,
+        view_index: usize,
+        area: Rect,
+        column: u16,
+        offset: u16,
+        shift: bool,
+        clicks: u8,
+    ) -> Option<Cursor> {
         let view = &self.views[view_index];
         let line = view.scroll + offset as usize;
-        if line >= edit::line_count(&self.buffers[view.buffer].text) {
-            return false;
+        let text = &self.buffers[view.buffer].text;
+        if line >= edit::line_count(text) {
+            return None;
         }
         // Every editor row is fixed, so the pan always applies.
         let within = (column.saturating_sub(area.x)) as usize + view.x_scroll;
         let tab_width = view.tab_width;
-        let text = &self.buffers[view.buffer].text;
         let col = edit::char_at_column(edit::line_at(text, line), within, tab_width);
-        self.set_cursor(Cursor::new(line, col));
-        true
+        let target = Cursor::new(line, col);
+        let (anchor, cursor) = if shift {
+            (view.anchor.or(Some(view.cursor)), target)
+        } else {
+            match clicks {
+                2 => {
+                    let (from, to) = edit::word_bounds(text, target);
+                    (Some(from), to)
+                }
+                // The line with its newline, so cutting a triple-click
+                // takes the line out whole rather than leaving a blank one.
+                3 => (
+                    Some(Cursor::new(line, 0)),
+                    Cursor::new(line + 1, 0).clamp(text),
+                ),
+                _ => (None, target),
+            }
+        };
+        let view = &mut self.views[view_index];
+        view.anchor = anchor;
+        view.cursor = cursor;
+        // A click says where the cursor goes, which is also where vertical
+        // motion should aim from now; `set_cursor` would keep an older,
+        // further goal.
+        view.goal_col = cursor.col;
+        Some(cursor)
+    }
+
+    /// Count a press: how many in a row have landed on this cell within the
+    /// double-click interval, wrapping after three so a fourth starts over.
+    /// The time is an argument so a test can hand one in.
+    pub fn register_click(&mut self, column: u16, row: u16, now: Instant) -> u8 {
+        let count = match self.last_click {
+            Some(last)
+                if last.column == column
+                    && last.row == row
+                    && now.duration_since(last.at) <= DOUBLE_CLICK =>
+            {
+                last.count % 3 + 1
+            }
+            _ => 1,
+        };
+        self.last_click = Some(Click {
+            at: now,
+            column,
+            row,
+            count,
+        });
+        count
+    }
+
+    /// Move the cursor to the pointer during a text drag, growing the
+    /// selection from the cursor the press left. A pointer above the pane
+    /// means the row above the scroll and one below it the row below the
+    /// last, so the pane follows a drag past its edge for as long as the
+    /// pointer keeps moving, which is for as long as a terminal reports a
+    /// drag.
+    ///
+    /// The anchor is set the first time the pointer leaves the press cell
+    /// and dropped if it comes back, so a press that never moved selects
+    /// nothing and the status line does not say `SELECT` over an empty
+    /// span. An anchor that was already somewhere else - a `Shift` press
+    /// or a double-click put it there - is kept and extended from.
+    fn drag_text(&mut self, view_index: usize, origin: Cursor, area: Rect, column: u16, row: u16) {
+        let height = content_height(area).max(1);
+        let width = (area.width as usize).max(1);
+        let view = &self.views[view_index];
+        let text = &self.buffers[view.buffer].text;
+        let line = if row < area.y {
+            view.scroll.saturating_sub(1)
+        } else if (row - area.y) as usize >= height {
+            view.scroll + height
+        } else {
+            view.scroll + (row - area.y) as usize
+        }
+        .min(edit::line_count(text).saturating_sub(1));
+        let within = if column < area.x {
+            view.x_scroll.saturating_sub(1)
+        } else {
+            (column - area.x) as usize + view.x_scroll
+        };
+        let col = edit::char_at_column(edit::line_at(text, line), within, view.tab_width);
+        let cursor = Cursor::new(line, col);
+        let view = &mut self.views[view_index];
+        if view.anchor.is_none_or(|anchor| anchor == origin) {
+            view.anchor = (cursor != origin).then_some(origin);
+        }
+        view.cursor = cursor;
+        view.goal_col = col;
+        self.ensure_cursor_visible(height, width);
     }
 
     /// Whether anything is covering the document: an overlay, a panel, a
@@ -4138,14 +4241,21 @@ struct Frame<'a> {
 
 /// Route a mouse event. A mouse cannot quit emi, so this returns nothing.
 fn dispatch_mouse(app: &mut App, mouse: MouseEvent, frame: &Frame) {
+    dispatch_mouse_at(app, mouse, frame, Instant::now());
+}
+
+/// `dispatch_mouse` with the clock as an argument, so a test can decide
+/// whether two presses were a double-click.
+fn dispatch_mouse_at(app: &mut App, mouse: MouseEvent, frame: &Frame, now: Instant) {
     // While an overlay or a confirmation is up, the mouse does nothing. The
     // document underneath is not what the keys are talking to either, and a
     // click that moved the focus behind an overlay would be a change with
     // nothing on screen to show it.
     if app.overlay_open() {
         // Including any drag in progress: an overlay opening mid-drag means
-        // the border the pointer was holding is no longer on screen.
-        app.drag_border = None;
+        // the border or the text the pointer was holding is no longer on
+        // screen.
+        app.drag = None;
         return;
     }
     let (column, row) = (mouse.column, mouse.row);
@@ -4173,7 +4283,7 @@ fn dispatch_mouse(app: &mut App, mouse: MouseEvent, frame: &Frame) {
             // thing on screen that is not part of a window, so there is
             // nothing else this could have meant.
             if let Some(index) = border_at(frame.borders, column, row) {
-                app.drag_border = Some(index);
+                app.drag = Some(Drag::Border(index));
                 return;
             }
             let Some(&(view, area)) = leaf_at(frame.leaves, column, row) else {
@@ -4184,19 +4294,65 @@ fn dispatch_mouse(app: &mut App, mouse: MouseEvent, frame: &Frame) {
             app.select_view(view);
             // The status line is the window's last row and is not the
             // document.
-            if row < area.y + area.height.saturating_sub(1) {
+            if row >= area.y + area.height.saturating_sub(1) {
+                return;
+            }
+            if app.views[view].mode.is_edit() {
+                let shift = mouse.modifiers.contains(KeyModifiers::SHIFT);
+                let clicks = app.register_click(column, row, now);
+                if let Some(origin) =
+                    app.click_in_editor(view, area, column, row - area.y, shift, clicks)
+                {
+                    app.drag = Some(Drag::Text { view, origin });
+                }
+            } else {
                 app.click_in_document(view, area, column, row);
             }
         }
-        MouseEventKind::Drag(MouseButton::Left) => {
-            if let Some(index) = app.drag_border {
+        MouseEventKind::Drag(MouseButton::Left) => match app.drag {
+            Some(Drag::Border(index)) => {
                 app.tree.set_border(frame.tree, index, column);
             }
-        }
-        MouseEventKind::Up(MouseButton::Left) => app.drag_border = None,
+            Some(Drag::Text { view, origin }) => {
+                // A key between the press and now may have closed the
+                // window or moved the focus; the drag was over the window
+                // it focused and goes with it.
+                let area = frame.leaves.iter().find(|(index, _)| *index == view);
+                match area {
+                    Some(&(_, area)) if app.active == view && app.views[view].mode.is_edit() => {
+                        app.drag_text(view, origin, area, column, row);
+                    }
+                    _ => app.drag = None,
+                }
+            }
+            None => {}
+        },
+        MouseEventKind::Up(MouseButton::Left) => app.drag = None,
         _ => {}
     }
 }
+
+/// What the left button is holding between a press and its release.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Drag {
+    /// A split border, as an index into the window tree's border list.
+    Border(usize),
+    /// The text of an editor: the view, and the cursor the press left,
+    /// which becomes the anchor once the pointer moves off it.
+    Text { view: usize, origin: Cursor },
+}
+
+/// A press, for counting the ones that follow it on the same cell.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Click {
+    pub at: Instant,
+    pub column: u16,
+    pub row: u16,
+    pub count: u8,
+}
+
+/// How long after a press a second one on the same cell is a double-click.
+const DOUBLE_CLICK: Duration = Duration::from_millis(400);
 
 /// The border under a screen position, as an index into the frame's border
 /// list.
@@ -4919,8 +5075,8 @@ mod tests {
     use super::PaletteState;
     use super::SplitMode;
     use super::dispatch;
-    use super::dispatch_mouse;
     use super::resolve_args;
+    use super::{Drag, dispatch_mouse, dispatch_mouse_at};
     use crate::core::config;
     use crate::core::config::{Config, Session, SessionView, ThemeName};
     use crate::core::edit::Cursor;
@@ -5338,7 +5494,7 @@ After
             mouse_at(MouseEventKind::Down(MouseButton::Left), 40, 4),
             &only,
         );
-        assert_eq!(app.drag_border, Some(0));
+        assert_eq!(app.drag, Some(Drag::Border(0)));
         let before = app.tree.rects(only.tree)[0].1.width;
         dispatch_mouse(
             &mut app,
@@ -5354,7 +5510,7 @@ After
             mouse_at(MouseEventKind::Up(MouseButton::Left), 20, 4),
             &only,
         );
-        assert_eq!(app.drag_border, None);
+        assert_eq!(app.drag, None);
         dispatch_mouse(
             &mut app,
             mouse_at(MouseEventKind::Drag(MouseButton::Left), 60, 4),
@@ -5372,7 +5528,7 @@ After
         app.split(SplitMode::Split(Direction::SideBySide));
         let (panes, borders) = two_panes();
         let only = frame(&panes, &borders, 80);
-        app.drag_border = Some(0);
+        app.drag = Some(Drag::Border(0));
         dispatch_mouse(
             &mut app,
             mouse_at(MouseEventKind::Drag(MouseButton::Left), 0, 4),
@@ -5421,6 +5577,273 @@ After
         );
         assert_eq!(app.views[1].scroll, 0);
         assert_eq!(app.active, 0);
+        let _ = std::fs::remove_file(&path);
+    }
+
+    // -- milestone 10: the mouse selects text ---------------------------------
+
+    /// A pane of forty columns from row 1, nine rows tall: eight of content
+    /// and a status line, as the editor tests above use it.
+    fn editor_pane() -> Vec<(usize, Rect)> {
+        vec![(0, Rect::new(0, 1, 40, 9))]
+    }
+
+    /// A press that is never a double-click: each one is dated ten seconds
+    /// after the last, since two real presses in one test land well inside
+    /// the double-click interval.
+    fn press(app: &mut App, frame: &super::Frame, column: u16, row: u16) {
+        static PRESSES: AtomicUsize = AtomicUsize::new(0);
+        let spaced = std::time::Instant::now()
+            + std::time::Duration::from_secs(10 * PRESSES.fetch_add(1, Ordering::SeqCst) as u64);
+        dispatch_mouse_at(
+            app,
+            mouse_at(MouseEventKind::Down(MouseButton::Left), column, row),
+            frame,
+            spaced,
+        );
+    }
+
+    fn drag(app: &mut App, frame: &super::Frame, column: u16, row: u16) {
+        dispatch_mouse(
+            app,
+            mouse_at(MouseEventKind::Drag(MouseButton::Left), column, row),
+            frame,
+        );
+    }
+
+    fn release(app: &mut App, frame: &super::Frame, column: u16, row: u16) {
+        dispatch_mouse(
+            app,
+            mouse_at(MouseEventKind::Up(MouseButton::Left), column, row),
+            frame,
+        );
+    }
+
+    fn selected(app: &App) -> Option<String> {
+        app.selection_range()
+            .filter(|range| !range.is_empty())
+            .map(|range| app.active_buffer().text[range.from..range.to].to_string())
+    }
+
+    #[test]
+    fn a_drag_in_the_editor_selects_from_the_press_to_the_pointer() {
+        let (mut app, path) = open_one("dragselect", "first line\nsecond line\nthird\n");
+        app.set_mode(Mode::Edit);
+        let pane = editor_pane();
+        let only = frame(&pane, &[], 40);
+        press(&mut app, &only, 2, 1);
+        assert_eq!(app.active_view().cursor, Cursor::new(0, 2));
+        assert_eq!(
+            app.drag,
+            Some(Drag::Text {
+                view: 0,
+                origin: Cursor::new(0, 2)
+            })
+        );
+        drag(&mut app, &only, 4, 2);
+        assert_eq!(app.active_view().anchor, Some(Cursor::new(0, 2)));
+        assert_eq!(app.active_view().cursor, Cursor::new(1, 4));
+        assert_eq!(selected(&app).as_deref(), Some("rst line\nseco"));
+        assert_eq!(app.edit_status().mode, "SELECT");
+        // Dragging back above the press turns the selection around.
+        drag(&mut app, &only, 0, 1);
+        assert_eq!(selected(&app).as_deref(), Some("fi"));
+        // Releasing ends the drag and leaves the selection standing for the
+        // next key, and a later drag with nothing held moves nothing.
+        release(&mut app, &only, 0, 1);
+        assert_eq!(app.drag, None);
+        assert_eq!(selected(&app).as_deref(), Some("fi"));
+        drag(&mut app, &only, 8, 2);
+        assert_eq!(selected(&app).as_deref(), Some("fi"));
+        // Typing replaces it, as it does a selection drawn with Shift.
+        dispatch(&mut app, KeyCode::Char('X'), KeyModifiers::SHIFT, 8);
+        assert!(app.active_buffer().text.starts_with("Xrst line\n"));
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn a_press_that_never_moves_selects_nothing() {
+        // The anchor is set when the pointer leaves the press cell and
+        // dropped if it comes back, so a click is a click and the status
+        // line never says SELECT over an empty span.
+        let (mut app, path) = open_one("dragstill", "first line\nsecond line\n");
+        app.set_mode(Mode::Edit);
+        let pane = editor_pane();
+        let only = frame(&pane, &[], 40);
+        press(&mut app, &only, 3, 1);
+        release(&mut app, &only, 3, 1);
+        assert_eq!(app.active_view().anchor, None);
+        assert_eq!(app.edit_status().mode, "EDIT");
+        press(&mut app, &only, 3, 1);
+        drag(&mut app, &only, 3, 1);
+        assert_eq!(app.active_view().anchor, None);
+        drag(&mut app, &only, 6, 1);
+        assert_eq!(selected(&app).as_deref(), Some("st "));
+        drag(&mut app, &only, 3, 1);
+        assert_eq!(app.active_view().anchor, None);
+        assert_eq!(app.edit_status().mode, "EDIT");
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn a_plain_click_drops_a_selection_and_a_shift_click_extends_it() {
+        // Found while planning milestone 10: the click went through
+        // `set_cursor`, which leaves the anchor alone, so a click with a
+        // selection standing extended it rather than dropping it.
+        let (mut app, path) = open_one("clickdrop", "first line\nsecond line\n");
+        app.set_mode(Mode::Edit);
+        let pane = editor_pane();
+        let only = frame(&pane, &[], 40);
+        for _ in 0..3 {
+            dispatch(&mut app, KeyCode::Right, KeyModifiers::SHIFT, 8);
+        }
+        assert_eq!(selected(&app).as_deref(), Some("fir"));
+        press(&mut app, &only, 7, 1);
+        assert_eq!(app.active_view().anchor, None);
+        assert_eq!(app.active_view().cursor, Cursor::new(0, 7));
+        // The goal column follows the click, so Down aims at column 7 and
+        // not at wherever the cursor had been furthest.
+        assert_eq!(app.active_view().goal_col, 7);
+
+        let shifted = |column, row| MouseEvent {
+            kind: MouseEventKind::Down(MouseButton::Left),
+            column,
+            row,
+            modifiers: KeyModifiers::SHIFT,
+        };
+        dispatch_mouse(&mut app, shifted(3, 2), &only);
+        assert_eq!(app.active_view().anchor, Some(Cursor::new(0, 7)));
+        assert_eq!(selected(&app).as_deref(), Some("ine\nsec"));
+        // A second shifted click keeps the anchor and moves the far end.
+        dispatch_mouse(&mut app, shifted(1, 1), &only);
+        assert_eq!(app.active_view().anchor, Some(Cursor::new(0, 7)));
+        assert_eq!(selected(&app).as_deref(), Some("irst l"));
+        // And a drag from a shifted press extends from that anchor, not
+        // from the press.
+        drag(&mut app, &only, 9, 1);
+        assert_eq!(selected(&app).as_deref(), Some("in"));
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn a_double_click_selects_the_word_and_a_triple_click_the_line() {
+        let (mut app, path) = open_one("dblclick", "first line\nsecond.word here\nlast\n");
+        app.set_mode(Mode::Edit);
+        let pane = editor_pane();
+        let only = frame(&pane, &[], 40);
+        let t0 = std::time::Instant::now();
+        let at = |app: &mut App, column, row, ms| {
+            dispatch_mouse_at(
+                app,
+                mouse_at(MouseEventKind::Down(MouseButton::Left), column, row),
+                &only,
+                t0 + std::time::Duration::from_millis(ms),
+            );
+        };
+        at(&mut app, 3, 2, 0);
+        assert_eq!(app.active_view().anchor, None);
+        at(&mut app, 3, 2, 150);
+        assert_eq!(selected(&app).as_deref(), Some("second"));
+        assert_eq!(app.active_view().cursor, Cursor::new(1, 6));
+        at(&mut app, 3, 2, 300);
+        assert_eq!(selected(&app).as_deref(), Some("second.word here\n"));
+        assert_eq!(app.active_view().cursor, Cursor::new(2, 0));
+        // A fourth press starts over as a plain click.
+        at(&mut app, 3, 2, 450);
+        assert_eq!(app.active_view().anchor, None);
+        assert_eq!(app.active_view().cursor, Cursor::new(1, 3));
+        // A slow second press is a first press.
+        at(&mut app, 3, 2, 2000);
+        assert_eq!(app.active_view().anchor, None);
+        // And so is a quick one somewhere else.
+        at(&mut app, 8, 2, 2100);
+        assert_eq!(app.active_view().anchor, None);
+        at(&mut app, 8, 2, 2200);
+        // Column 8 is inside `word`; the punctuation is its own run.
+        assert_eq!(selected(&app).as_deref(), Some("word"));
+        at(&mut app, 6, 2, 3000);
+        at(&mut app, 6, 2, 3100);
+        assert_eq!(selected(&app).as_deref(), Some("."));
+        // A drag after a double-click grows from the word's start.
+        drag(&mut app, &only, 13, 2);
+        assert_eq!(selected(&app).as_deref(), Some(".word h"));
+        // Cutting a triple-click takes the line out whole.
+        at(&mut app, 0, 3, 5000);
+        at(&mut app, 0, 3, 5100);
+        at(&mut app, 0, 3, 5200);
+        assert_eq!(selected(&app).as_deref(), Some("last\n"));
+        dispatch(&mut app, KeyCode::Char('x'), KeyModifiers::CONTROL, 8);
+        assert_eq!(app.active_buffer().text, "first line\nsecond.word here\n");
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn a_drag_past_the_edge_of_the_pane_scrolls_it() {
+        // The pointer below the pane means the row below the last one
+        // shown, and `ensure_cursor_visible` turns that into a scroll; above
+        // it, the row above the first. A terminal reports a drag only while
+        // the pointer moves, so each report is one row.
+        let lines: String = (1..=30).map(|n| format!("line {n}\n")).collect();
+        let (mut app, path) = open_one("dragscroll", &lines);
+        app.set_mode(Mode::Edit);
+        let pane = editor_pane();
+        let only = frame(&pane, &[], 40);
+        press(&mut app, &only, 0, 1);
+        // Row 9 is the status line, row 12 is past the pane altogether.
+        drag(&mut app, &only, 0, 12);
+        assert_eq!(app.active_view().cursor, Cursor::new(8, 0));
+        assert_eq!(app.active_view().scroll, 1);
+        drag(&mut app, &only, 3, 12);
+        assert_eq!(app.active_view().cursor, Cursor::new(9, 3));
+        assert_eq!(app.active_view().scroll, 2);
+        // Nine whole lines of seven bytes and `lin` of the tenth.
+        assert_eq!(selected(&app).as_deref().map(str::len), Some(66));
+        drag(&mut app, &only, 0, 0);
+        assert_eq!(app.active_view().cursor, Cursor::new(1, 0));
+        assert_eq!(app.active_view().scroll, 1);
+        // Off the bottom of the text it stops at the last line.
+        app.active_view_mut().scroll = 25;
+        drag(&mut app, &only, 0, 20);
+        assert_eq!(app.active_view().cursor.line, 30);
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn a_drag_in_the_reader_does_nothing() {
+        // The reader has no cursor to drag and nothing to select; the text
+        // is the editor's.
+        let (mut app, path) = open_one("dragreader", "Just a paragraph of prose.\n");
+        let pane = editor_pane();
+        let only = frame(&pane, &[], 40);
+        press(&mut app, &only, 2, 1);
+        assert_eq!(app.drag, None);
+        drag(&mut app, &only, 10, 1);
+        assert_eq!(app.active_view().anchor, None);
+        assert_eq!(app.active_view().cursor, Cursor::new(0, 0));
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn a_text_drag_ends_when_the_window_is_no_longer_what_it_held() {
+        // An overlay opening, the focus moving or the editor closing between
+        // the press and the next report: the drag was over the window it
+        // focused and goes with it rather than selecting in another.
+        let (mut app, path) = open_one("dragends", "first line\nsecond line\n");
+        app.set_mode(Mode::Edit);
+        let pane = editor_pane();
+        let only = frame(&pane, &[], 40);
+        press(&mut app, &only, 2, 1);
+        app.stats_open = true;
+        drag(&mut app, &only, 6, 1);
+        assert_eq!(app.drag, None);
+        assert_eq!(app.active_view().anchor, None);
+        app.stats_open = false;
+
+        press(&mut app, &only, 2, 1);
+        app.set_mode(Mode::Reading);
+        drag(&mut app, &only, 6, 1);
+        assert_eq!(app.drag, None);
+        assert_eq!(app.active_view().anchor, None);
         let _ = std::fs::remove_file(&path);
     }
 

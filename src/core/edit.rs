@@ -261,6 +261,31 @@ pub fn word_start(text: &str, cursor: Cursor) -> Cursor {
     Cursor::new(cursor.line, i)
 }
 
+/// The run of one `word_class` around the cursor, as a start and an
+/// exclusive end on the cursor's line: what a double-click selects. On
+/// whitespace it is the whitespace, on `..` the punctuation, so it carves
+/// the line the way `word_start` and `word_prev` do. Past the end of the
+/// line it is empty.
+pub fn word_bounds(text: &str, cursor: Cursor) -> (Cursor, Cursor) {
+    let cursor = cursor.clamp(text);
+    let line = chars_of(text, cursor.line);
+    let n = line.len();
+    let i = cursor.col.min(n);
+    if i >= n {
+        return (cursor, cursor);
+    }
+    let class = word_class(line[i]);
+    let mut from = i;
+    while from > 0 && word_class(line[from - 1]) == class {
+        from -= 1;
+    }
+    let mut to = i + 1;
+    while to < n && word_class(line[to]) == class {
+        to += 1;
+    }
+    (Cursor::new(cursor.line, from), Cursor::new(cursor.line, to))
+}
+
 /// `b`: the start of the previous word.
 pub fn word_prev(text: &str, cursor: Cursor) -> Cursor {
     let cursor = cursor.clamp(text);
@@ -779,10 +804,26 @@ mod tests {
         Cursor, History, Range, backspace, char_at_column, delete_char_at, delete_forward,
         delete_lines, delete_range, display_column, document_end, document_start, insert_text,
         is_task_line, line_at, line_count, move_left, move_line_end, move_line_start, move_right,
-        move_vertical, selection_columns, source_doc, toggle_task_line, word_last, word_prev,
-        word_start,
+        move_vertical, selection_columns, source_doc, toggle_task_line, word_bounds, word_last,
+        word_prev, word_start,
     };
     use crate::core::model::Role;
+
+    #[test]
+    fn word_bounds_is_the_run_of_one_class_around_the_cursor() {
+        let text = "foo.bar  baz\n";
+        let at = |col| word_bounds(text, Cursor::new(0, col));
+        assert_eq!(at(1), (Cursor::new(0, 0), Cursor::new(0, 3)));
+        assert_eq!(at(0), (Cursor::new(0, 0), Cursor::new(0, 3)));
+        assert_eq!(at(3), (Cursor::new(0, 3), Cursor::new(0, 4)));
+        assert_eq!(at(5), (Cursor::new(0, 4), Cursor::new(0, 7)));
+        // Whitespace is a run too, so a double-click between words takes
+        // the gap rather than nothing.
+        assert_eq!(at(8), (Cursor::new(0, 7), Cursor::new(0, 9)));
+        // Past the end of the line there is nothing to take.
+        assert_eq!(at(12), (Cursor::new(0, 12), Cursor::new(0, 12)));
+        assert_eq!(at(40), (Cursor::new(0, 12), Cursor::new(0, 12)));
+    }
 
     #[test]
     fn line_count_treats_a_trailing_newline_as_an_empty_last_line() {

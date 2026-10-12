@@ -15,7 +15,10 @@ character typed as is, or one of: Enter Esc Tab Backspace Space Comma Up Down
 Left Right Home End PgUp PgDn, C-x for control-x, or a longer word typed
 literally; F1..F8; S-, A- and C- before a cursor key, a page key, Delete or
 F1..F8 for Shift, Alt and Ctrl (`S-Right`, `C-PgDn`, `S-F3`), A-x for Alt-x.
-A token `~N` sleeps N tenths of a second. The screen is
+A token `~N` sleeps N tenths of a second. `M:<kind>:<col>:<row>` is the
+mouse, as SGR 1006 encodes it, with the cell counted from zero as emi
+counts it: the kind is `press`, `drag`, `release` or `shift` (a press with
+Shift held), or `up`/`down` for the wheel. The screen is
 reconstructed with pyte, so what is printed is the grid, not the stream.
 """
 import os, pty, select, sys, time, fcntl, termios, struct
@@ -39,6 +42,10 @@ NAMED = {
 CURSOR_FINAL = {"Up": "A", "Down": "B", "Right": "C", "Left": "D", "Home": "H", "End": "F"}
 TILDE_CODE = {"PgUp": "5", "PgDn": "6", "Delete": "3", "F5": "15", "F6": "17", "F7": "18", "F8": "19"}
 MOD_CODE = {"S": "2", "A": "3", "C": "5"}
+# SGR 1006 mouse: button code, then whether the final byte is a press (M)
+# or a release (m). A drag is the button with the motion bit, 32.
+MOUSE = {"press": (0, "M"), "drag": (32, "M"), "release": (0, "m"), "shift": (4, "M"),
+         "up": (64, "M"), "down": (65, "M")}
 
 def modified(prefix, name):
     code = MOD_CODE[prefix]
@@ -129,6 +136,10 @@ def main():
             seq = chr(ord(token[2].lower()) - 96)
         elif token.startswith("A-") and len(token) == 3:
             seq = "\x1b" + token[2]
+        elif token.startswith("M:"):
+            _, kind, col, row = token.split(":")
+            button, final = MOUSE[kind]
+            seq = "\x1b[<%d;%d;%d%s" % (button, int(col) + 1, int(row) + 1, final)
         elif token.startswith("K:"):
             # A kitty-keyboard-protocol key: K:<codepoint>:<modifiers+1>,
             # as a terminal with the protocol on would send it.
