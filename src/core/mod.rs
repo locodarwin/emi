@@ -1,7 +1,6 @@
 pub mod clipboard;
 pub mod color;
 pub mod config;
-pub mod diag;
 pub mod edit;
 pub mod export;
 pub mod files;
@@ -14,6 +13,5 @@ pub mod model;
 pub mod render_out;
 pub mod replace;
 pub mod search;
-pub mod spell;
 pub mod stats;
 pub mod syntax;

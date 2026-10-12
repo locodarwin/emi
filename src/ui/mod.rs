@@ -13,7 +13,6 @@ use ratatui::style::{Color, Modifier, Style};
 use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
 
-use crate::core::diag::Diagnostic;
 use crate::core::layout::Layout;
 use crate::core::model::{HeadingEntry, RenderedDoc, Role};
 use crate::core::search::Pattern;
@@ -1060,74 +1059,6 @@ pub fn paint_help(
         let y = rule_y + 1 + i as u16;
         buf.set_stringn(text_x, y, line, text_w, plain);
         mark_row(&mut roles, y as usize, text_x as usize, text_w, Role::Plain);
-    }
-}
-
-/// Paint the diagnostics overlay: one line per problem, selection active.
-pub fn paint_diagnostics(
-    theme: &Theme,
-    area: Rect,
-    diagnostics: &[Diagnostic],
-    selection: usize,
-    note: Option<&str>,
-    buf: &mut Buffer,
-    mut roles: Option<&mut Vec<Vec<Role>>>,
-) {
-    let lines: Vec<String> = diagnostics
-        .iter()
-        .map(|diag| format!("L{}: {}", diag.line, diag.message))
-        .collect();
-    let height = area.height as usize;
-    let avail = height.saturating_sub(2);
-    let selection = selection.min(diagnostics.len().saturating_sub(1));
-    let start = selection
-        .saturating_sub(avail.saturating_sub(1))
-        .min(diagnostics.len().saturating_sub(avail));
-    let width = area.width as usize;
-    let title_style = theme.style(Role::StatusLine);
-    // The title, the gap row under it and the item rows, but no further: the
-    // document below the list is meant to show through.
-    let drawn = lines.len().saturating_sub(start).min(avail);
-    let occupied = if drawn == 0 { 1 } else { 2 + drawn };
-    clear_overlay_rows(buf, area, occupied as u16);
-    // The note says what the spellchecker is doing, or why it is not: a
-    // list with no spelling problems in it reads the same whether the words
-    // are right or nothing looked at them.
-    let title = match note {
-        Some(note) => format!("Problems ({}) \u{b7} {note}", diagnostics.len()),
-        None => format!("Problems ({})", diagnostics.len()),
-    };
-    buf.set_stringn(area.x, area.y, title, area.width as usize, title_style);
-    mark_row(
-        &mut roles,
-        area.y as usize,
-        area.x as usize,
-        width,
-        Role::StatusLine,
-    );
-    for (i, start_i) in (start..).enumerate().take(avail) {
-        let Some(line) = lines.get(start_i) else {
-            break;
-        };
-        let active = start_i == selection;
-        let role = if active {
-            Role::OutlineActive
-        } else {
-            Role::Diagnostic
-        };
-        let style = theme.style(role);
-        let y = area.y + 2 + i as u16;
-        for x in 0..width {
-            buf[(area.x + x as u16, y)].set_style(style);
-        }
-        buf.set_stringn(area.x, y, line, area.width as usize, style);
-        mark_row(
-            &mut roles,
-            area.y as usize + 2 + i,
-            area.x as usize,
-            width,
-            role,
-        );
     }
 }
 

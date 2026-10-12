@@ -14,7 +14,6 @@ use std::path::{Path, PathBuf};
 use emi::app::help_pages;
 use emi::core::color::Depth;
 use emi::core::config::ThemeName;
-use emi::core::diag;
 use emi::core::edit::{Cursor, display_column, line_at, selection_columns, source_doc};
 use emi::core::layout::{ImagePlan, Layout};
 use emi::core::md::{Embeds, render, render_in};
@@ -22,9 +21,9 @@ use emi::core::model::Role;
 use emi::core::search::Pattern;
 use emi::core::stats;
 use emi::ui::{
-    EditStatus, Theme, help_box, paint, paint_border, paint_browser, paint_cursor,
-    paint_diagnostics, paint_help, paint_list_overlay, paint_outline, paint_picker, paint_prompt,
-    paint_selection, paint_stats, paint_status, paint_status_edit, paint_tabs,
+    EditStatus, Theme, help_box, paint, paint_border, paint_browser, paint_cursor, paint_help,
+    paint_list_overlay, paint_outline, paint_picker, paint_prompt, paint_selection, paint_stats,
+    paint_status, paint_status_edit, paint_tabs,
 };
 use emi::window::{Direction, Window};
 use ratatui::Terminal;
@@ -483,24 +482,6 @@ fn golden_overlays_cover_the_document_under_them() {
     emit("overlay.stats-over-document", w, h, 0, &screen, &attr);
 
     // Two problems, so the overlay has two rows to cover the document with.
-    // The table has to sit outside the fence to be a table at all.
-    let problems = "| a | b |\n|---|---|\n| x | y | extra |\n\n```rust\nfn main() {}\n";
-    let with_problems = format!("{problems}\n{LONG_DOCUMENT}");
-    let pdoc = render(&with_problems);
-    let players = Layout::build(&pdoc, w as usize, true, false, DEFAULT_TAB_WIDTH);
-    let (screen, attr) = capture_with(w, h, |buf, roles| {
-        paint(&players, &theme, area, 0, 0, None, buf, Some(roles));
-        paint_diagnostics(
-            &theme,
-            area,
-            &diag::scan(&with_problems),
-            0,
-            None,
-            buf,
-            Some(roles),
-        );
-    });
-    emit("overlay.diagnostics-over-document", w, h, 0, &screen, &attr);
 
     // The search bar takes the pane's last content row, which the document
     // has already filled. The `/` is the caller's, the way the app passes it.
@@ -609,30 +590,6 @@ fn golden_help_window() {
         });
         emit(key, w, h, scroll, &screen, &attr);
     }
-}
-
-#[test]
-fn golden_diagnostics_overlay() {
-    // Two real problems, in document order: a table whose body row has a
-    // cell too many, and a fence that never closes. The table used to sit
-    // *inside* the unclosed fence, where it is a picture of a table and no
-    // longer reported at all.
-    let md = "| a | b |\n|---|---|\n| x | y | extra |\n\n```rust\nfn main() {}\n";
-    let diagnostics = diag::scan(md);
-    let theme = Theme::default();
-    let (w, h) = (60u16, 6u16);
-    let (screen, attr) = capture_with(w, h, |buf, roles| {
-        paint_diagnostics(
-            &theme,
-            Rect::new(0, 0, w, h),
-            &diagnostics,
-            1,
-            None,
-            buf,
-            Some(roles),
-        );
-    });
-    emit("diag.overlay", w, h, 0, &screen, &attr);
 }
 
 #[test]

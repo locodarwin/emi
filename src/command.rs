@@ -74,7 +74,6 @@ pub enum Command {
     PreviousHeading,
     Search,
     Stats,
-    Diagnostics,
     Links,
     Replace,
     ToggleTask,
@@ -351,12 +350,6 @@ pub const TABLE: &[Spec] = &[
         name: "stats",
         description: "Reading statistics",
         keys: "",
-    },
-    Spec {
-        command: Command::Diagnostics,
-        name: "diagnostics",
-        description: "Problems in this document",
-        keys: "Ctrl-D",
     },
     Spec {
         command: Command::Links,
@@ -692,10 +685,6 @@ impl Command {
                 app.open_stats();
                 Outcome::Done
             }
-            Command::Diagnostics => {
-                app.open_diagnostics();
-                Outcome::Done
-            }
             Command::Links => {
                 app.open_links();
                 Outcome::Done
@@ -874,7 +863,6 @@ mod tests {
         Command::FindNext,
         Command::FindPrevious,
         Command::Stats,
-        Command::Diagnostics,
         Command::Links,
         Command::Replace,
         Command::ToggleTask,

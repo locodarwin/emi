@@ -1,7 +1,7 @@
 //! The application shell: argument handling, the multi-buffer workspace, and
 //! the event loop that owns the terminal.
 //!
-//! A [`Buffer`] is a file plus its parsed render and diagnostics. A [`View`] is
+//! A [`Buffer`] is a file plus its parsed render. A [`View`] is
 //! a pane onto one buffer with its own scroll, wrap, collapse and search state.
 //! Milestone 3 opens one view per buffer (tabs); the window tree that adds
 //! splits sits on top of the same view state.
@@ -27,7 +27,6 @@ use crate::command::{Command, Outcome};
 use crate::core::clipboard;
 use crate::core::config;
 use crate::core::config::{Config, Session, SessionView, SessionWindow, ThemeName};
-use crate::core::diag::{self, Diagnostic};
 use crate::core::edit::{self, Cursor, History};
 use crate::core::export;
 use crate::core::files::{self, Entry};
@@ -39,13 +38,12 @@ use crate::core::model::{LinkEntry, RenderedDoc, Role};
 use crate::core::render_out;
 use crate::core::replace::{self, Occurrence};
 use crate::core::search::{Pattern, SearchMatch};
-use crate::core::spell::Spell;
 use crate::core::stats::{self, ReadingStats};
 use crate::ui::kitty::{self, Placed};
 use crate::ui::{
     self, EditStatus, Theme, ansi_document, detect_depth, paint, paint_border, paint_browser,
-    paint_cursor, paint_diagnostics, paint_help, paint_list_overlay, paint_outline, paint_picker,
-    paint_prompt, paint_selection, paint_stats, paint_status, paint_status_edit, paint_tabs,
+    paint_cursor, paint_help, paint_list_overlay, paint_outline, paint_picker, paint_prompt,
+    paint_selection, paint_stats, paint_status, paint_status_edit, paint_tabs,
 };
 use crate::window::{Axis, Direction, Grow, Window};
 
@@ -142,7 +140,6 @@ const HELP_PAGES: &[(&str, &[(&str, &str)])] = &[
             ("F3, Shift-F3", "next, previous match"),
             ("Ctrl-T", "outline"),
             ("Ctrl-L", "links"),
-            ("Ctrl-D", "problems"),
             ("Alt-Up, Alt-Down", "previous, next heading"),
             ("Alt-W", "wrap on or off"),
             ("Alt-F", "frontmatter shown or hidden"),
@@ -383,14 +380,13 @@ impl Mode {
 }
 
 /// A file loaded into the workspace: its path, canonical identity, raw text,
-/// parsed render and diagnostics. Viewing state lives on [`View`].
+/// parsed render. Viewing state lives on [`View`].
 pub struct Buffer {
     pub path: PathBuf,
     /// Canonical path used to detect that a file is already open.
     pub key: PathBuf,
     pub text: String,
     pub doc: RenderedDoc,
-    pub diagnostics: Vec<Diagnostic>,
     /// The text as it was last read from or written to disk. The buffer is
     /// modified exactly when `text` differs from this, which is a fact about
     /// the bytes rather than a counter that undo could get wrong.
@@ -405,7 +401,7 @@ pub struct Buffer {
     pub history: History,
     /// The tree an embed's bare name is searched in.
     root: PathBuf,
-    /// Set by an edit: `doc`, `diagnostics` and every reader layout on this
+    /// Set by an edit: `doc` and every reader layout on this
     /// buffer describe an older `text`. Cleared by `App::freshen`, which is
     /// called when something is about to read them.
     ///
@@ -436,7 +432,6 @@ impl Buffer {
         let text = std::fs::read_to_string(path)
             .map_err(|err| format!("cannot read {}: {err}", path.display()))?;
         let doc = md::render_in(&text, Some(embeds_for(path, root)));
-        let diagnostics = diag::scan(&text);
         let key = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
         Ok(Self {
             path: path.to_path_buf(),
@@ -446,7 +441,6 @@ impl Buffer {
             saved: text.clone(),
             text,
             doc,
-            diagnostics,
             modified: false,
             history: History::new(),
         })
@@ -471,7 +465,6 @@ impl Buffer {
         let text = std::fs::read_to_string(&self.path)
             .map_err(|err| format!("cannot read {}: {err}", self.path.display()))?;
         self.doc = md::render_in(&text, Some(self.embeds()));
-        self.diagnostics = diag::scan(&text);
         self.text = text.clone();
         self.saved = text;
         self.modified = false;
@@ -687,8 +680,6 @@ pub struct App {
     pub help_page: usize,
     pub help_scroll: usize,
     pub stats: ReadingStats,
-    pub diag_open: bool,
-    pub diag_selection: usize,
     /// A command awaiting its argument line, typed after `:`.
     pub command: Option<Command>,
     /// The text typed after the `:` prefix.
@@ -712,8 +703,6 @@ pub struct App {
     /// The resolved theme. Built once, at the terminal's color depth, so
     /// no style call has to reduce a color while painting.
     pub theme: Theme,
-    /// The spellchecker, its answers so far, and the user's own words.
-    pub spell: Spell,
     /// The pictures the documents name, decoded once each. Consulted only
     /// when the terminal can draw them.
     pub images: ImageStore,
@@ -791,8 +780,6 @@ impl App {
                 lines: 0,
                 read_minutes: 0,
             },
-            diag_open: false,
-            diag_selection: 0,
             command: None,
             command_text: String::new(),
             clipboard: None,
@@ -801,11 +788,6 @@ impl App {
             screen_width: 80,
             screen_height: 24,
             theme: Theme::new(config.theme, detect_depth()),
-            spell: Spell::new(
-                config.spell,
-                config.spell_command.as_deref(),
-                config::words_path(),
-            ),
             images: ImageStore::default(),
             kitty: match config.images {
                 config::Images::Off => false,
@@ -824,13 +806,13 @@ impl App {
             config,
         })
         .map(|mut app| {
-            // `wrap` is the default for newly opened views; `z` still toggles
-            // any individual view afterwards.
+            // `wrap` is the default for newly opened views; `Alt-W` still
+            // toggles any individual view afterwards.
             if !app.config.wrap {
                 app.views[0].wrap = false;
                 app.views[0].invalidate_layout();
             }
-            app.rebuild_diagnostics();
+            app.freshen_all();
             app
         })
     }
@@ -950,7 +932,7 @@ impl App {
         }
         let buffer = Buffer::open_in(path, &self.root)?;
         self.buffers.push(buffer);
-        self.rebuild_diagnostics();
+        self.freshen_all();
         Ok(self.buffers.len() - 1)
     }
 
@@ -1256,7 +1238,6 @@ impl App {
             || self.links_open
             || self.stats_open
             || self.help_open
-            || self.diag_open
     }
 
     /// The bytes that bring the terminal's pictures in line with this
@@ -1516,7 +1497,6 @@ impl App {
             || self.links_open
             || self.stats_open
             || self.help_open
-            || self.diag_open
             || self.outline_open
             || self.command.is_some()
             || self.confirm_quit
@@ -1762,28 +1742,6 @@ impl App {
         self.help_open = true;
         self.help_scroll = 0;
         self.help_page = 0;
-    }
-
-    pub fn open_diagnostics(&mut self) {
-        self.diag_open = true;
-        self.diag_selection = 0;
-    }
-
-    fn jump_to_diagnostic(&mut self) {
-        let buffer_index = self.views[self.active].buffer;
-        let line = self.buffers[buffer_index]
-            .diagnostics
-            .get(self.diag_selection)
-            .map(|diag| diag.line);
-        if let Some(line) = line {
-            self.diag_open = false;
-            if let Some(display) = self.views[self.active]
-                .layout
-                .display_row_for_source_line(line)
-            {
-                self.views[self.active].scroll = display;
-            }
-        }
     }
 
     // -- file browser -------------------------------------------------------
@@ -2183,7 +2141,7 @@ impl App {
                 }
             }
         }
-        self.rebuild_diagnostics();
+        self.freshen_all();
         self.replace = None;
         if replaced > 0 {
             self.status_message = Some(format!(
@@ -2205,49 +2163,10 @@ impl App {
         }
     }
 
-    /// Recompute every buffer's diagnostics: the structural scan plus broken
-    /// internal links resolved against the current tree.
-    fn rebuild_diagnostics(&mut self) {
-        // The links come from the rendered document, so a stale buffer's
-        // would be an older text's.
+    /// Bring every buffer's rendered document up to date with its text.
+    fn freshen_all(&mut self) {
         for index in 0..self.buffers.len() {
             self.freshen(index);
-        }
-        let root = self.root.clone();
-        let spell = &mut self.spell;
-        for buffer in &mut self.buffers {
-            buffer.diagnostics =
-                diag::for_buffer(&buffer.text, &buffer.path, &root, &buffer.doc.links);
-            attach_spelling(spell, buffer);
-        }
-    }
-
-    /// Add the selected diagnostic's misspelled word to the word list, and
-    /// drop every problem it caused.
-    pub fn add_word_from_diagnostic(&mut self) {
-        let word = self
-            .active_buffer()
-            .diagnostics
-            .get(self.diag_selection)
-            .and_then(|diagnostic| diagnostic.word.clone());
-        let Some(word) = word else {
-            self.status_message = Some("not a spelling problem".to_string());
-            return;
-        };
-        match self.spell.add_word(&word) {
-            Ok(()) => {
-                self.rebuild_diagnostics();
-                let len = self.active_buffer().diagnostics.len();
-                self.diag_selection = self.diag_selection.min(len.saturating_sub(1));
-                let path = self
-                    .spell
-                    .words_path
-                    .as_deref()
-                    .map(file_name)
-                    .unwrap_or_else(|| "words".to_string());
-                self.status_message = Some(format!("added {word} to {path}"));
-            }
-            Err(err) => self.status_message = Some(err),
         }
     }
 
@@ -2969,7 +2888,7 @@ impl App {
             self.active = leaves.first().copied().unwrap_or(0);
         }
         self.clamp_cursor();
-        self.rebuild_diagnostics();
+        self.freshen_all();
         missing
     }
 
@@ -3109,7 +3028,7 @@ impl App {
         view.goal_col = view.goal_col.max(view.cursor.col);
     }
 
-    /// Re-render a buffer's document and diagnostics from its in-memory text,
+    /// Re-render a buffer's document from its in-memory text,
     /// then hand the new source to every view onto it.
     ///
     /// This is the rule that keeps the reader honest: the rendered view is
@@ -3137,19 +3056,15 @@ impl App {
         }
     }
 
-    /// Bring a buffer's rendered document, diagnostics and reader layouts up
+    /// Bring a buffer's rendered document and reader layouts up
     /// to date with its text, if an edit has left them behind.
     fn freshen(&mut self, buffer_index: usize) {
         if !self.buffers[buffer_index].stale {
             return;
         }
-        let root = self.root.clone();
-        let path = self.buffers[buffer_index].path.clone();
         {
             let buffer = &mut self.buffers[buffer_index];
             buffer.doc = md::render_in(&buffer.text, Some(buffer.embeds()));
-            buffer.diagnostics = diag::for_buffer(&buffer.text, &path, &root, &buffer.doc.links);
-            attach_spelling(&mut self.spell, buffer);
             buffer.stale = false;
         }
         for view in self
@@ -3782,7 +3697,6 @@ fn run_loop(
         app.screen_width = size.width;
         app.screen_height = size.height;
         let tab_names = app.tab_names();
-        let spell_note = app.spell.label();
         let search_query: Option<Pattern> = {
             let view = app.active_view();
             if view.search.open {
@@ -4111,16 +4025,6 @@ fn run_loop(
                     frame.buffer_mut(),
                     None,
                 );
-            } else if app.diag_open {
-                paint_diagnostics(
-                    theme,
-                    active_area,
-                    &active_buffer.diagnostics,
-                    app.diag_selection,
-                    spell_note.as_deref(),
-                    frame.buffer_mut(),
-                    None,
-                );
             } else if app.help_open {
                 paint_help(
                     theme,
@@ -4406,15 +4310,6 @@ fn cell_size() -> (u32, u32) {
     }
 }
 
-/// Add the spelling problems to a buffer's diagnostics, keeping line order.
-fn attach_spelling(spell: &mut Spell, buffer: &mut Buffer) {
-    let more = spell.check(&buffer.doc);
-    if !more.is_empty() {
-        buffer.diagnostics.extend(more);
-        buffer.diagnostics.sort_by_key(|diagnostic| diagnostic.line);
-    }
-}
-
 /// The byte range as text, clamped to the string.
 fn slice(text: &str, range: edit::Range) -> String {
     let from = floor_boundary(text, range.from.min(text.len()));
@@ -4477,9 +4372,6 @@ fn dispatch(app: &mut App, key: KeyCode, modifiers: KeyModifiers, height: usize)
     if app.stats_open {
         return dispatch_stats(app, key);
     }
-    if app.diag_open {
-        return dispatch_diagnostics(app, key, modifiers);
-    }
     if app.outline_open {
         return dispatch_outline(app, key, modifiers);
     }
@@ -4528,7 +4420,6 @@ fn global_chord(app: &mut App, key: KeyCode, modifiers: KeyModifiers) -> bool {
             KeyCode::Char('r') => app.open_replace(),
             KeyCode::Char('t') => app.outline_open = !app.outline_open,
             KeyCode::Char('l') => app.open_links(),
-            KeyCode::Char('d') => app.open_diagnostics(),
             KeyCode::Char('e') => app.toggle_mode(),
             // Ctrl-?: `?` under the kitty keyboard protocol, and from a
             // terminal without it the same chord is Ctrl-/, which arrives
@@ -4990,26 +4881,6 @@ fn dispatch_stats(app: &mut App, _key: KeyCode) -> bool {
     false
 }
 
-fn dispatch_diagnostics(app: &mut App, key: KeyCode, modifiers: KeyModifiers) -> bool {
-    let ctrl = modifiers.contains(KeyModifiers::CONTROL);
-    match key {
-        KeyCode::Down => {
-            let len = app.active_buffer().diagnostics.len();
-            app.diag_selection = (app.diag_selection + 1).min(len.saturating_sub(1));
-        }
-        KeyCode::Up => {
-            app.diag_selection = app.diag_selection.saturating_sub(1);
-        }
-        KeyCode::Enter => app.jump_to_diagnostic(),
-        // Ctrl-A: add the word. In the editor the same chord selects all,
-        // but the list is over the window and owns the key while it is.
-        KeyCode::Char('a') if ctrl => app.add_word_from_diagnostic(),
-        KeyCode::Esc => app.diag_open = false,
-        _ => return global_chord(app, key, modifiers),
-    }
-    false
-}
-
 fn dispatch_outline(app: &mut App, key: KeyCode, modifiers: KeyModifiers) -> bool {
     match key {
         KeyCode::Down => {
@@ -5178,9 +5049,9 @@ After
         app.status_message = None;
         // An overlay over the window hides the picture; the editor shows
         // the source and has no picture to show.
-        app.diag_open = true;
+        app.stats_open = true;
         assert!(app.image_placements(&leaves).is_empty());
-        app.diag_open = false;
+        app.stats_open = false;
         app.set_mode(Mode::Edit);
         assert!(app.image_placements(&leaves).is_empty());
     }
@@ -5980,7 +5851,7 @@ After
                 Mode::Reading,
                 "{ch:?} must not edit"
             );
-            assert!(!app.outline_open && !app.diag_open && !app.links_open && !app.stats_open);
+            assert!(!app.outline_open && !app.links_open && !app.stats_open);
             assert!(app.command.is_none() && !app.active_view().search.open);
         }
         assert!(!plain(&mut app, KeyCode::Esc));
@@ -6013,9 +5884,6 @@ After
             assert!(!app.outline_open);
             ctrl(&mut app, 'l');
             assert!(app.links_open);
-            plain(&mut app, KeyCode::Esc);
-            ctrl(&mut app, 'd');
-            assert!(app.diag_open);
             plain(&mut app, KeyCode::Esc);
             ctrl(&mut app, 'o');
             assert!(app.picker.is_some());
@@ -6231,7 +6099,6 @@ After
         )
         .unwrap();
         let mut app = App::open_with(&path, Config::default()).expect("open");
-        app.spell = crate::core::spell::Spell::off();
         // The links list: Down moves, Alt-V follows into a split.
         ctrl(&mut app, 'l');
         plain(&mut app, KeyCode::Down);
@@ -6246,14 +6113,6 @@ After
         plain(&mut app, KeyCode::Left);
         assert_ne!(app.browser.as_ref().unwrap().dir, dir_shown);
         plain(&mut app, KeyCode::Esc);
-        // The problems list: Enter jumps; a letter does nothing.
-        ctrl(&mut app, 'w');
-        ctrl(&mut app, 'd');
-        assert!(app.diag_open);
-        plain(&mut app, KeyCode::Char('q'));
-        assert!(app.diag_open, "q is not a close key");
-        plain(&mut app, KeyCode::Esc);
-        assert!(!app.diag_open);
     }
 
     #[test]
@@ -7931,61 +7790,6 @@ After
         app.replace_move(1);
         app.replace_toggle();
         assert_eq!(app.replace_checked_count(), 1);
-        let _ = std::fs::remove_dir_all(root);
-    }
-
-    #[test]
-    fn broken_internal_links_appear_as_diagnostics() {
-        let root = temp_tree(&["a.md", "b.md"]);
-        std::fs::write(
-            root.join("a.md"),
-            "# A\n\n[there](b.md) and [nowhere](gone.md).\n",
-        )
-        .expect("write");
-        let app = App::open(&root.join("a.md")).expect("open a");
-        let found: Vec<(usize, String)> = app
-            .active_buffer()
-            .diagnostics
-            .iter()
-            .map(|diag| (diag.line, diag.message.clone()))
-            .collect();
-        assert_eq!(found, vec![(3, "broken link: gone.md".to_string())]);
-        let _ = std::fs::remove_dir_all(root);
-    }
-
-    #[test]
-    fn wikilinks_and_external_urls_are_not_broken_link_diagnostics() {
-        let root = temp_tree(&["a.md", "Deep Note.md"]);
-        std::fs::write(
-            root.join("a.md"),
-            "# A\n\n[[deep note]] and <https://example.com>\n",
-        )
-        .expect("write");
-        let app = App::open(&root.join("a.md")).expect("open a");
-        assert!(
-            app.active_buffer().diagnostics.is_empty(),
-            "found {:?}",
-            app.active_buffer().diagnostics
-        );
-        let _ = std::fs::remove_dir_all(root);
-    }
-
-    #[test]
-    fn creating_a_missing_target_clears_its_diagnostic() {
-        let root = temp_tree(&["a.md"]);
-        std::fs::write(root.join("a.md"), "# A\n\n[[Brand New]]\n").expect("write");
-        let mut app = App::open(&root.join("a.md")).expect("open a");
-        assert_eq!(app.active_buffer().diagnostics.len(), 1);
-
-        app.open_links();
-        app.follow_link(super::SplitMode::SameView);
-        app.confirm_create_file();
-
-        assert_eq!(
-            app.buffers[0].diagnostics.len(),
-            0,
-            "the target now exists, so the link resolves"
-        );
         let _ = std::fs::remove_dir_all(root);
     }
 }

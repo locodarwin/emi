@@ -116,17 +116,6 @@ pub struct Config {
     /// Shift-drag, and `:copy` and `y` do not need the mouse, but anyone who
     /// selects with the mouse by habit can have it back with `mouse = false`.
     pub mouse: bool,
-    /// Whether prose is spellchecked into the diagnostics. On by default;
-    /// with no checker on `PATH` it quietly does nothing and `D` says so.
-    pub spell: bool,
-    /// A command that replaces the checker probe: a program that reads words
-    /// on stdin, one per line, and prints the ones it does not know. The
-    /// first word is the program and the rest are its arguments, split on
-    /// whitespace and nothing else. Set when the probe picks a tool you did
-    /// not want, or when the one you want needs a dictionary named:
-    /// `hunspell -d en_GB -l`.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub spell_command: Option<String>,
     /// Whether pictures are drawn inline, for a terminal that can. `auto`
     /// reads the environment for kitty, Ghostty, WezTerm or Konsole and says
     /// no under tmux; `kitty` says yes regardless; `off` keeps placeholders.
@@ -153,8 +142,6 @@ impl Default for Config {
             // Milestone 2 settled wrap on by default.
             wrap: true,
             mouse: true,
-            spell: true,
-            spell_command: None,
             images: Images::Auto,
             tab_width: 4,
             root: None,
@@ -312,12 +299,6 @@ impl std::error::Error for SessionError {}
 /// The session file path, beside the config file.
 pub fn session_path_from(xdg: Option<PathBuf>, home: Option<PathBuf>) -> Option<PathBuf> {
     config_path_from(xdg, home).map(|config| config.with_file_name("session.toml"))
-}
-
-/// The user's own words for the spellchecker, beside the config file:
-/// `words`, one per line.
-pub fn words_path() -> Option<PathBuf> {
-    config_path().map(|config| config.with_file_name("words"))
 }
 
 /// Where sessions live, resolved from the environment.

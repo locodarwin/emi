@@ -6,19 +6,19 @@ Tw│  Everywhere   Reading   Editing   Commands                               �
   ├──────────────────────────────────────────────────────────────────────────┤  
 Te│ Ctrl-Q                quit, asking about unsaved changes                 │  
   │ Ctrl-S                save                                               │  
-Th│ F1, Ctrl-P            command palette                                    │  
+Th│ F1, Ctrl-?            this help (Ctrl-/ is the same chord)               │  
   │ :                     command line, from the reader                      │  
-Fo│ Ctrl-?                this help (Ctrl-/ is the same chord)               │  
-  │ Esc                   close whatever is open                             │  
-Fi│ Ctrl-O                open a file: the fuzzy picker                      │  
-  │ Alt-B                 file browser                                       │  
-Si│ Ctrl-G                search every file                                  │  
-  │ Ctrl-R                find and replace                                   │  
+Fo│ Esc                   close whatever is open                             │  
+  │ Ctrl-O                open a file: the fuzzy picker                      │  
+Fi│ Alt-B                 file browser                                       │  
+  │ Ctrl-G                search every file                                  │  
+Si│ Ctrl-R                find and replace                                   │  
   │ Ctrl-PgDn, Ctrl-PgUp  next, previous tab                                 │  
   │ Alt-1 .. Alt-9        that tab                                           │  
   │ Ctrl-W                close the window                                   │  
   │ Alt-S, Alt-V          split below, split to the right                    │  
   │ F6, Shift-F6          next, previous window                              │  
+  │                                                                          │  
   │                                                                          │  
   │                                                                          │  
   │                                                                          │  
@@ -43,7 +43,7 @@ ATTRS:
 ..oo........................................................................oo..
 ..oo........................................................................oo..
 ..oo........................................................................oo..
-..oo........................................................................oo..
+..oooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo..
 ..oooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo..
 ..oooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo..
 ..oooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo..

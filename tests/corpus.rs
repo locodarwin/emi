@@ -11,7 +11,7 @@
 //! ```
 //!
 //! Every file is parsed, laid out at several widths with wrap on and off,
-//! painted at a few scroll positions, scanned for diagnostics and statistics,
+//! painted at a few scroll positions, scanned for statistics,
 //! searched, exported to HTML, and opened as editor source. A failure names
 //! the file and the stage, and the test keeps going so one run lists them all.
 
@@ -21,7 +21,6 @@ use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use emi::core::config::ThemeName;
-use emi::core::diag;
 use emi::core::edit::source_doc;
 use emi::core::export;
 use emi::core::layout::{ImagePlan, Layout};
@@ -29,7 +28,6 @@ use emi::core::md::{Embeds, render_in};
 use emi::core::model::Role;
 use emi::core::search::Pattern;
 use emi::core::search::find_in_lines;
-use emi::core::spell;
 use emi::core::stats;
 use emi::ui::{Theme, export_css, paint};
 use ratatui::Terminal;
@@ -184,13 +182,7 @@ fn exercise(path: &Path, text: &str, root: &Path) -> Vec<String> {
         }
     }
 
-    if let Err(e) = stage("diag", || diag::for_buffer(text, path, root, &doc.links)) {
-        problems.push(e);
-    }
     if let Err(e) = stage("stats", || stats::compute(text)) {
-        problems.push(e);
-    }
-    if let Err(e) = stage("spell words", || spell::words_of(&doc)) {
         problems.push(e);
     }
     // A picture plan that knows every image the document names, so the
