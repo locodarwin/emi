@@ -756,6 +756,19 @@ fn modifier_code(modifier: Modifier) -> Option<u16> {
 
 /// Paint the outline panel: a title bar plus the headings, indented by level,
 /// with the selection kept visible.
+/// The first heading the outline panel shows, so that the selection is on
+/// screen: the list scrolls only as far as it must. Shared with the mouse,
+/// which has to know which heading a row is.
+pub fn outline_start(len: usize, selection: usize, avail: usize) -> usize {
+    if len == 0 || avail == 0 {
+        return 0;
+    }
+    selection
+        .min(len - 1)
+        .saturating_sub(avail - 1)
+        .min(len.saturating_sub(avail))
+}
+
 pub fn paint_outline(
     theme: &Theme,
     area: Rect,
@@ -793,9 +806,7 @@ pub fn paint_outline(
         return;
     }
     let selection = selection.min(headings.len() - 1);
-    let start = selection
-        .saturating_sub(avail - 1)
-        .min(headings.len().saturating_sub(avail));
+    let start = outline_start(headings.len(), selection, avail);
     for (i, heading) in headings.iter().enumerate().skip(start).take(avail) {
         let row_y = i - start;
         let indent = (heading.level as usize).saturating_sub(1) * 2;

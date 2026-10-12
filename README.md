@@ -109,9 +109,8 @@ all of it.
 | --- | --- |
 | arrows, `PgUp` `PgDn`, `Home` `End` | scroll; `Left` `Right` pan code and tables |
 | `Ctrl-F` | find; `F3` `Shift-F3` next and previous |
-| `Ctrl-T` | outline panel; `Alt-Up` `Alt-Down` step through headings |
+| `Ctrl-T` | hide or show the outline panel, on the right from the start; `F6` puts the keys in it; `Alt-Up` `Alt-Down` step through headings |
 | `Ctrl-L` | the document's links |
-| `Ctrl-D` | problems found in the document, spelling included |
 | `Ctrl-R` | replace across every open file |
 | `Alt-W` `Alt-F` `Alt-I` | wrap, frontmatter, reveal the next image's path |
 | `Space` | tick the first task checkbox in view, and save |
@@ -185,6 +184,7 @@ is optional.
 theme     = "default"            # or "light", or "minimal" (weight, no color)
 wrap      = true                 # soft wrap new views; Alt-W still toggles one
 mouse     = true                 # wheel scrolls; click focuses; drag selects in the editor
+outline   = true                 # the heading outline is showing at startup
 tab_width = 4
 root      = "/home/you/notes"    # where the picker and browser start
 

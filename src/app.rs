@@ -666,6 +666,9 @@ pub struct App {
     /// Transient feedback shown in the focused window until the next key.
     pub status_message: Option<String>,
     pub outline_open: bool,
+    /// Whether the keys are the outline's: `Up`/`Down` move its selection and
+    /// `Enter` jumps. Reached with `F6`, left with `Esc` or `Enter`.
+    pub outline_focused: bool,
     pub outline_selection: usize,
     /// What the left button is holding between a press and its release: a
     /// split border or the text of an editor. Held across events because
@@ -775,7 +778,8 @@ impl App {
             confirm_quit: false,
             quit_names: Vec::new(),
             quit_save_all: false,
-            outline_open: false,
+            outline_open: config.outline,
+            outline_focused: false,
             outline_selection: 0,
             drag: None,
             last_click: None,
@@ -1042,14 +1046,31 @@ impl App {
     pub fn focus_window(&mut self, dir: i32) {
         let mut leaves = Vec::new();
         self.tree.leaves(&mut leaves);
-        if leaves.len() < 2 {
+        // The outline panel is the last stop in the cycle while it is open,
+        // so `F6` reaches it from the last window and `Shift-F6` from the
+        // first.
+        let slots = leaves.len() + usize::from(self.outline_open);
+        if slots < 2 {
             return;
         }
-        let Some(position) = leaves.iter().position(|view| *view == self.active) else {
-            return;
+        let position = if self.outline_focused {
+            leaves.len()
+        } else {
+            let Some(position) = leaves.iter().position(|view| *view == self.active) else {
+                return;
+            };
+            position
         };
-        let next = (position as i32 + dir).rem_euclid(leaves.len() as i32) as usize;
-        self.active = leaves[next];
+        let next = (position as i32 + dir).rem_euclid(slots as i32) as usize;
+        if next == leaves.len() {
+            self.outline_focused = true;
+            if let Some(current) = self.current_heading() {
+                self.outline_selection = current;
+            }
+        } else {
+            self.outline_focused = false;
+            self.active = leaves[next];
+        }
     }
 
     /// Close every window except the focused one, dropping the other views.
@@ -1508,7 +1529,6 @@ impl App {
             || self.links_open
             || self.stats_open
             || self.help_open
-            || self.outline_open
             || self.command.is_some()
             || self.confirm_quit
             || self.confirm_replace
@@ -2957,10 +2977,30 @@ impl App {
         self.invalidate_layout();
     }
 
-    /// Open the heading outline.
-    pub fn open_outline(&mut self) {
-        self.outline_open = true;
-        self.outline_selection = 0;
+    /// Show or hide the heading outline. Hiding it while the keys are its
+    /// gives them back to the document.
+    pub fn toggle_outline(&mut self) {
+        self.outline_open = !self.outline_open;
+        if !self.outline_open {
+            self.outline_focused = false;
+        }
+    }
+
+    /// The heading the focused view is reading: the last one at or above the
+    /// top of the window, which is what the outline marks while the keys
+    /// are the document's.
+    pub fn current_heading(&self) -> Option<usize> {
+        let view = self.active_view();
+        let headings = &self.buffers[view.buffer].doc.headings;
+        let mut current = None;
+        for (index, heading) in headings.iter().enumerate() {
+            match view.layout.display_row_for_logical(heading.row_index) {
+                Some(row) if row <= view.scroll => current = Some(index),
+                Some(_) => break,
+                None => {}
+            }
+        }
+        current.or_else(|| (!headings.is_empty()).then_some(0))
     }
 
     /// Switch theme for this session. The config file is not rewritten; the
@@ -3654,14 +3694,30 @@ fn run_loop(
         } else {
             0
         };
-        // Windows live in the whole body; an open outline panel takes the left
-        // edge of the screen and the window tree takes what is left.
+        // Windows live in the whole body; an open outline panel takes the
+        // right edge of the screen and the window tree takes what is left.
         let tree_area = Rect::new(
-            panel_w as u16,
+            0,
             TAB_HEIGHT as u16,
             (width.saturating_sub(panel_w)).max(1) as u16,
             body_height as u16,
         );
+        let panel_area = app.outline_open.then(|| {
+            Rect::new(
+                tree_area.width,
+                TAB_HEIGHT as u16,
+                panel_w as u16,
+                body_height as u16,
+            )
+        });
+        // While the keys are the document's, the outline marks the heading
+        // being read; while they are the outline's, it marks its own cursor.
+        if app.outline_open
+            && !app.outline_focused
+            && let Some(current) = app.current_heading()
+        {
+            app.outline_selection = current;
+        }
         let (leaf_rects, border_rects) = app.tree.layout(tree_area);
 
         let active_view_index = app.active;
@@ -3878,9 +3934,7 @@ fn run_loop(
                 paint_border(theme, *border, frame.buffer_mut(), None);
             }
 
-            if app.outline_open {
-                let panel_area =
-                    Rect::new(0, TAB_HEIGHT as u16, panel_w as u16, body_height as u16);
+            if let Some(panel_area) = panel_area {
                 let headings = &buffers[views[active].buffer].doc.headings;
                 paint_outline(
                     theme,
@@ -4113,6 +4167,7 @@ fn run_loop(
                     tree: tree_area,
                     leaves: &leaf_rects,
                     borders: &border_rects,
+                    outline: panel_area,
                 };
                 dispatch_mouse(app, mouse, &frame);
             }
@@ -4139,6 +4194,8 @@ struct Frame<'a> {
     tree: Rect,
     leaves: &'a [(usize, Rect)],
     borders: &'a [Rect],
+    /// The outline panel, while it is open.
+    outline: Option<Rect>,
 }
 
 /// Route a mouse event. A mouse cannot quit emi, so this returns nothing.
@@ -4178,6 +4235,25 @@ fn dispatch_mouse_at(app: &mut App, mouse: MouseEvent, frame: &Frame, now: Insta
                     ui::tab_at(&app.tab_names(), frame.width as usize, column as usize)
                 {
                     app.select_view(tab);
+                }
+                return;
+            }
+            // A press on an outline entry jumps to its heading, and leaves
+            // the keys where they were.
+            if let Some(panel) = frame.outline
+                && column >= panel.x
+                && column < panel.x + panel.width
+                && row >= panel.y
+                && row < panel.y + panel.height
+            {
+                let avail = panel.height.saturating_sub(1) as usize;
+                if row > panel.y && avail > 0 {
+                    let len = app.active_buffer().doc.headings.len();
+                    let start = ui::outline_start(len, app.outline_selection, avail);
+                    let index = start + (row - panel.y - 1) as usize;
+                    if index < len {
+                        app.jump_to_heading(index);
+                    }
                 }
                 return;
             }
@@ -4383,7 +4459,7 @@ fn dispatch(app: &mut App, key: KeyCode, modifiers: KeyModifiers, height: usize)
     if app.stats_open {
         return dispatch_stats(app, key);
     }
-    if app.outline_open {
+    if app.outline_focused {
         return dispatch_outline(app, key, modifiers);
     }
     // The search bar, in the reader or over the editor.
@@ -4429,7 +4505,7 @@ fn global_chord(app: &mut App, key: KeyCode, modifiers: KeyModifiers) -> bool {
             KeyCode::Char('o') => app.open_picker(),
             KeyCode::Char('g') => app.open_file_search(),
             KeyCode::Char('r') => app.open_replace(),
-            KeyCode::Char('t') => app.outline_open = !app.outline_open,
+            KeyCode::Char('t') => app.toggle_outline(),
             KeyCode::Char('l') => app.open_links(),
             KeyCode::Char('e') => app.toggle_mode(),
             // Ctrl-?: `?` under the kitty keyboard protocol, and from a
@@ -4918,20 +4994,24 @@ fn dispatch_stats(app: &mut App, _key: KeyCode) -> bool {
     false
 }
 
+/// Keys while the outline panel has them: the selection moves, `Enter`
+/// jumps and gives the keys back to the document, `Esc` only gives them
+/// back. The panel stays either way; `Ctrl-T` is what hides it.
 fn dispatch_outline(app: &mut App, key: KeyCode, modifiers: KeyModifiers) -> bool {
+    let len = app.active_buffer().doc.headings.len();
+    let last = len.saturating_sub(1);
     match key {
-        KeyCode::Down => {
-            let len = app.active_buffer().doc.headings.len();
-            app.outline_selection = (app.outline_selection + 1).min(len.saturating_sub(1));
-        }
-        KeyCode::Up => {
-            app.outline_selection = app.outline_selection.saturating_sub(1);
-        }
+        KeyCode::Down => app.outline_selection = (app.outline_selection + 1).min(last),
+        KeyCode::Up => app.outline_selection = app.outline_selection.saturating_sub(1),
+        KeyCode::PageDown => app.outline_selection = (app.outline_selection + 10).min(last),
+        KeyCode::PageUp => app.outline_selection = app.outline_selection.saturating_sub(10),
+        KeyCode::Home => app.outline_selection = 0,
+        KeyCode::End => app.outline_selection = last,
         KeyCode::Enter => {
             app.jump_to_heading(app.outline_selection);
-            app.outline_open = false;
+            app.outline_focused = false;
         }
-        KeyCode::Esc => app.outline_open = false,
+        KeyCode::Esc => app.outline_focused = false,
         _ => return global_chord(app, key, modifiers),
     }
     false
@@ -5165,6 +5245,7 @@ After
             tree: Rect::new(0, 1, width, 9),
             leaves,
             borders,
+            outline: None,
         }
     }
 
@@ -5888,7 +5969,7 @@ After
                 Mode::Reading,
                 "{ch:?} must not edit"
             );
-            assert!(!app.outline_open && !app.links_open && !app.stats_open);
+            assert!(!app.outline_focused && !app.links_open && !app.stats_open);
             assert!(app.command.is_none() && !app.active_view().search.open);
         }
         assert!(!plain(&mut app, KeyCode::Esc));
@@ -5915,10 +5996,17 @@ After
             if editing {
                 app.set_mode(Mode::Edit);
             }
+            // The outline is open from the start; Ctrl-T hides and shows
+            // it, and F6 is what puts the keys in it.
+            assert!(app.outline_open && !app.outline_focused);
+            ctrl(&mut app, 't');
+            assert!(!app.outline_open);
             ctrl(&mut app, 't');
             assert!(app.outline_open);
+            plain(&mut app, KeyCode::F(6));
+            assert!(app.outline_focused);
             plain(&mut app, KeyCode::Esc);
-            assert!(!app.outline_open);
+            assert!(app.outline_open && !app.outline_focused);
             ctrl(&mut app, 'l');
             assert!(app.links_open);
             plain(&mut app, KeyCode::Esc);
@@ -6102,7 +6190,9 @@ After
         assert_eq!(app.active, 1);
         plain(&mut app, KeyCode::BackTab);
         assert_eq!(app.active, 0);
-        // A split, the window keys, and closing.
+        // A split, the window keys, and closing. The outline is hidden so
+        // the cycle is the two windows.
+        ctrl(&mut app, 't');
         alt(&mut app, KeyCode::Char('v'));
         assert_eq!(app.tree.leaves_len(), 2);
         let focused = app.active;
@@ -6264,6 +6354,46 @@ After
         assert_eq!(app.tree.rects(area)[0].1.width, before);
         alt(&mut app, KeyCode::Char('o'));
         assert_eq!(app.tree.leaves_len(), 1);
+    }
+
+    #[test]
+    fn the_outline_marks_the_heading_being_read_and_a_click_jumps() {
+        let body = "# One\n\n".to_string() + &"text\n\n".repeat(10) + "# Two\n\ntext\n\n# Three\n";
+        let (mut app, path) = open_one("outline-follow", &body);
+        assert!(app.outline_open);
+        assert_eq!(app.current_heading(), Some(0));
+        // Scrolled to the second heading's row, that heading is current.
+        let two = app.active_buffer().doc.headings[1].row_index;
+        let row = app
+            .active_view()
+            .layout
+            .display_row_for_logical(two)
+            .unwrap();
+        app.active_view_mut().scroll = row;
+        assert_eq!(app.current_heading(), Some(1));
+        app.active_view_mut().scroll = row + 1;
+        assert_eq!(app.current_heading(), Some(1));
+        app.active_view_mut().scroll = 0;
+        // A click on the panel's third entry jumps there without taking
+        // the keys.
+        let panel = Rect::new(60, 1, 20, 9);
+        let pane = vec![(0, Rect::new(0, 1, 60, 9))];
+        let mut only = frame(&pane, &[], 80);
+        only.outline = Some(panel);
+        press(&mut app, &only, 62, 4);
+        assert_eq!(app.outline_selection, 2);
+        assert!(app.active_view().scroll > row);
+        assert!(!app.outline_focused);
+        // F6 into the panel starts at the heading being read.
+        app.active_view_mut().scroll = 0;
+        plain(&mut app, KeyCode::F(6));
+        assert!(app.outline_focused);
+        assert_eq!(app.outline_selection, 0);
+        plain(&mut app, KeyCode::Down);
+        plain(&mut app, KeyCode::Enter);
+        assert!(!app.outline_focused);
+        assert_eq!(app.active_view().scroll, row);
+        let _ = std::fs::remove_file(&path);
     }
 
     #[test]
@@ -7247,6 +7377,7 @@ After
         // matched on the file would always land on the first of them.
         let only = temp_markdown("sess-focus", "# One\n\nalpha\n\nbeta\n");
         let mut app = App::open(&only).expect("open");
+        app.outline_open = false;
         app.split(SplitMode::SameView);
         assert_eq!(app.views.len(), 2);
         // A split leaves focus where it was, so move into the new pane; the
@@ -7531,11 +7662,27 @@ After
         let a = temp_markdown("a", "# A\n");
         let mut app = App::open(&a).expect("open a");
         app.split(SplitMode::Split(crate::window::Direction::SideBySide));
+        app.outline_open = false;
         app.focus_window(1);
         assert_eq!(app.active, 1);
         app.focus_window(1);
         assert_eq!(app.active, 0, "wraps around");
         app.focus_window(-1);
+        assert_eq!(app.active, 1);
+        // With the outline open it is the last stop: from the last window
+        // F6 reaches it, F6 again comes back round to the first, and
+        // Shift-F6 from the first goes into it.
+        app.outline_open = true;
+        app.focus_window(1);
+        assert!(app.outline_focused);
+        assert_eq!(app.active, 1, "the document focus is kept underneath");
+        app.focus_window(1);
+        assert!(!app.outline_focused);
+        assert_eq!(app.active, 0);
+        app.focus_window(-1);
+        assert!(app.outline_focused);
+        app.focus_window(-1);
+        assert!(!app.outline_focused);
         assert_eq!(app.active, 1);
         let _ = std::fs::remove_file(a);
     }

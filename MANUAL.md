@@ -74,7 +74,7 @@ something would surprise anyone who expected a viewer to behave like one.
 | `Left`, `Right` | pan code and tables sideways (see below) |
 | `Enter`, `F2`, `Ctrl-E` | edit the source, at the line at the top of the window |
 | `Ctrl-F` | find in this file; `F3` and `Shift-F3` next and previous |
-| `Ctrl-T` | the outline panel |
+| `Ctrl-T` | hide or show the outline panel |
 | `Alt-Up`, `Alt-Down` | previous and next heading |
 | `Ctrl-L` | the document's links |
 | `Ctrl-D` | problems in this document |
@@ -122,11 +122,15 @@ look-around are not supported.
 
 ### The outline
 
-`Ctrl-T` opens a panel of every heading down the left of the screen, indented
-by level, with the heading nearest the top of the focused window marked. The
-arrows move, `Enter` jumps to that heading and closes the panel, `Ctrl-T` or
-`Esc` close it without moving. `Alt-Up` and `Alt-Down` step through headings
-without opening the panel.
+A panel of every heading, indented by level, stands down the right of the
+screen from the start, with the heading at the top of the focused window
+marked as you read. `Ctrl-T` hides and shows it (`outline = false` in the
+config file starts without it). The panel is the last stop in the window
+cycle: `F6` from the last window puts the keys in it, where the arrows,
+`PgUp`/`PgDn`, `Home`/`End` move, `Enter` jumps to that heading and gives the
+keys back to the document, and `Esc` gives them back without moving. A click
+on an entry jumps too. `Alt-Up` and `Alt-Down` step through headings without
+touching the panel.
 
 ### Links
 
@@ -362,7 +366,7 @@ to a key in the config file.
 | `:top`, `:bottom` | `Home`, `End` | go to the top, the end |
 | `:toggle-wrap` | `Alt-W` | soft wrap on or off for this view |
 | `:toggle-frontmatter` | `Alt-F` | collapse or expand the frontmatter |
-| `:outline` | `Ctrl-T` | the heading outline |
+| `:outline` | `Ctrl-T` | hide or show the heading outline |
 | `:footnote-jump` | `Alt-J` | between a footnote and its definition |
 | `:image-path` | `Alt-I` | reveal the next image's path |
 | `:next-heading`, `:previous-heading` | `Alt-Down`, `Alt-Up` | jump to a heading |
@@ -457,8 +461,7 @@ names the file.
 | `theme` | `"default"` | or `"light"`, or `"minimal"` (weight and style, no color); `"catppuccin"` is `"default"` |
 | `wrap` | `true` | whether a new view soft-wraps |
 | `mouse` | `true` | whether emi handles the mouse |
-| `spell` | `true` | whether prose is spellchecked into the problems list |
-| `spell_command` | unset | a checker that reads words on stdin and prints the misspelled ones; replaces the probe |
+| `outline` | `true` | whether the heading outline is showing at startup |
 | `images` | `"auto"` | `"kitty"` or `"off"`: whether pictures are drawn inline |
 | `tab_width` | `4` | columns a tab is drawn across, in the editor and in code blocks |
 | `root` | the first file's directory | the tree root; `~` expands |

@@ -666,7 +666,7 @@ impl Command {
                 Outcome::Done
             }
             Command::Outline => {
-                app.open_outline();
+                app.toggle_outline();
                 Outcome::Done
             }
             Command::FootnoteJump => {

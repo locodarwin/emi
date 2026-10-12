@@ -116,6 +116,10 @@ pub struct Config {
     /// Shift-drag, and `:copy` and `y` do not need the mouse, but anyone who
     /// selects with the mouse by habit can have it back with `mouse = false`.
     pub mouse: bool,
+    /// Whether the heading outline is showing when emi starts. On by
+    /// default since milestone 12, on the right; `Ctrl-T` hides and shows
+    /// it either way.
+    pub outline: bool,
     /// Whether pictures are drawn inline, for a terminal that can. `auto`
     /// reads the environment for kitty, Ghostty, WezTerm or Konsole and says
     /// no under tmux; `kitty` says yes regardless; `off` keeps placeholders.
@@ -142,6 +146,7 @@ impl Default for Config {
             // Milestone 2 settled wrap on by default.
             wrap: true,
             mouse: true,
+            outline: true,
             images: Images::Auto,
             tab_width: 4,
             root: None,
