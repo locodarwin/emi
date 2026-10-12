@@ -635,9 +635,8 @@ pub fn paint_list_overlay(
         return;
     }
     let width = inner.width as usize;
-    // Keep the selection visible by centering it on the list viewport.
     let list_height = inner.height as usize;
-    let visible_start = selection.saturating_sub(list_height / 2);
+    let visible_start = list_start(selection, list_height);
     for (offset, (index, (row, row_role))) in rows
         .iter()
         .enumerate()
@@ -660,6 +659,13 @@ pub fn paint_list_overlay(
             used_role,
         );
     }
+}
+
+/// The first row a list overlay shows: the selection is kept at the middle
+/// of the viewport, so the list scrolls around it. One arithmetic for the
+/// painter and for a click on a row, as `outline_start` is for the outline.
+pub fn list_start(selection: usize, list_height: usize) -> usize {
+    selection.saturating_sub(list_height / 2)
 }
 
 /// The fuzzy file picker overlay: the query is the box's title, matches follow.
@@ -1085,6 +1091,26 @@ fn help_tabs(pages: &[HelpPage]) -> Vec<String> {
         .iter()
         .map(|page| format!(" {} ", page.title))
         .collect()
+}
+
+/// The help tab under `column` on the strip row of the box `area`, laid out
+/// as `paint_help` lays it out: one column of padding inside the border,
+/// each tab its title with a space either side, a space between tabs.
+pub fn help_tab_at(pages: &[HelpPage], area: Rect, column: u16) -> Option<usize> {
+    let text_x = area.x + 2;
+    let text_w = area.width.saturating_sub(4) as usize;
+    let mut x = text_x;
+    for (index, tab) in help_tabs(pages).iter().enumerate() {
+        let len = tab.chars().count();
+        if (x - text_x) as usize + len > text_w {
+            break;
+        }
+        if column >= x && ((column - x) as usize) < len {
+            return Some(index);
+        }
+        x += len as u16 + 1;
+    }
+    None
 }
 
 /// Where the help window goes: a box centered in `screen`, as wide as the

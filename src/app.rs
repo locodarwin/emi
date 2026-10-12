@@ -4330,6 +4330,7 @@ fn run_loop(
                     borders: &border_rects,
                     outline: panel_area,
                     menu: menu_open.as_ref().map(|(_, _, area)| *area),
+                    overlay: app.overlay_box(active_area, help_box),
                 };
                 dispatch_mouse(app, mouse, &frame);
             }
@@ -4360,6 +4361,9 @@ struct Frame<'a> {
     outline: Option<Rect>,
     /// The open menu's box, while one is.
     menu: Option<Rect>,
+    /// The open overlay's box, while one is: the focused window for the
+    /// lists and the stats, `help_box` for the help.
+    overlay: Option<Rect>,
 }
 
 /// Route a mouse event. A mouse cannot quit emi, so this returns nothing.
@@ -4404,15 +4408,12 @@ fn dispatch_mouse_at(app: &mut App, mouse: MouseEvent, frame: &Frame, now: Insta
     } else if app.menu.is_some() {
         return;
     }
-    // While an overlay or a confirmation is up, the mouse does nothing. The
-    // document underneath is not what the keys are talking to either, and a
-    // click that moved the focus behind an overlay would be a change with
-    // nothing on screen to show it.
+    // While an overlay is up the mouse talks to it, as the keys do. The
+    // document underneath is not what either is talking to, and a click
+    // that moved the focus behind an overlay would be a change with nothing
+    // on screen to show it.
     if app.overlay_open() {
-        // Including any drag in progress: an overlay opening mid-drag means
-        // the border or the text the pointer was holding is no longer on
-        // screen.
-        app.drag = None;
+        overlay_mouse(app, mouse, frame);
         return;
     }
     match mouse.kind {
@@ -4513,6 +4514,231 @@ fn dispatch_mouse_at(app: &mut App, mouse: MouseEvent, frame: &Frame, now: Insta
         },
         MouseEventKind::Up(MouseButton::Left) => app.drag = None,
         _ => {}
+    }
+}
+
+/// The mouse while an overlay is up. A press on a list row selects it and a
+/// press on the selected row activates it; a press on a help tab opens that
+/// page; a press outside the box closes the overlay, as `Esc` would and as
+/// a press outside a menu closes the menu; the stats close on any press,
+/// as on any key. The wheel moves the list's selection or scrolls the help,
+/// wherever the pointer is: the overlay has the keys, so it has the wheel.
+/// A confirmation and the `:` line ignore the mouse, because a question
+/// needs an answer and a line of text has no rows.
+fn overlay_mouse(app: &mut App, mouse: MouseEvent, frame: &Frame) {
+    // Including any drag in progress: an overlay opening mid-drag means the
+    // border or the text the pointer was holding is no longer on screen.
+    app.drag = None;
+    if app.command.is_some()
+        || app.confirm_quit
+        || app.confirm_replace
+        || app.confirm_create.is_some()
+    {
+        return;
+    }
+    let Some(area) = frame.overlay else {
+        return;
+    };
+    let (column, row) = (mouse.column, mouse.row);
+    match mouse.kind {
+        MouseEventKind::Down(MouseButton::Left) => {
+            if app.stats_open {
+                app.stats_open = false;
+                return;
+            }
+            if app.help_open {
+                if !within(area, column, row) {
+                    app.help_open = false;
+                } else if row == area.y + 1
+                    && let Some(page) = ui::help_tab_at(&help_pages(), area, column)
+                {
+                    app.help_page = page;
+                    app.help_scroll = 0;
+                }
+                return;
+            }
+            let Some(list) = app.open_list() else {
+                return;
+            };
+            if !within(area, column, row) {
+                app.close_list(list);
+                return;
+            }
+            // The box is the overlay's edge and holds no row.
+            let inner = ui::inner(area);
+            if !within(inner, column, row) {
+                return;
+            }
+            let (len, selection) = app.list_state(list);
+            let index = ui::list_start(selection, inner.height as usize) + (row - inner.y) as usize;
+            if index >= len {
+                return;
+            }
+            // A click in the replace list hands the keys to the list, as
+            // `Enter` from a field does.
+            if list == ListOverlay::Replace {
+                app.replace_set_field(ReplaceField::List);
+            }
+            if index == selection {
+                app.activate_list_row(list);
+            } else {
+                app.set_list_selection(list, index);
+            }
+        }
+        MouseEventKind::ScrollDown | MouseEventKind::ScrollUp => {
+            let down = mouse.kind == MouseEventKind::ScrollDown;
+            if app.help_open {
+                app.help_scroll = if down {
+                    (app.help_scroll + 1).min(app.help_last_row())
+                } else {
+                    app.help_scroll.saturating_sub(1)
+                };
+            } else if let Some(list) = app.open_list() {
+                // A row per notch, stopping at the ends: a wheel that jumps
+                // from the last row to the first has lost the user, where
+                // the arrow keys wrapping is a convenience.
+                let (len, selection) = app.list_state(list);
+                let next = if down {
+                    (selection + 1).min(len.saturating_sub(1))
+                } else {
+                    selection.saturating_sub(1)
+                };
+                app.set_list_selection(list, next);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Whether the cell is inside the rectangle.
+fn within(area: Rect, column: u16, row: u16) -> bool {
+    column >= area.x && column < area.x + area.width && row >= area.y && row < area.y + area.height
+}
+
+/// The list overlays, in the order the frame paints them, which is the
+/// order `overlay_open` reads them in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ListOverlay {
+    Picker,
+    FileSearch,
+    Replace,
+    Browser,
+    Links,
+}
+
+impl App {
+    /// The box the open overlay was painted in, for the mouse: the focused
+    /// window for the lists and the stats, the centered box for the help,
+    /// nothing for a prompt or a confirmation, which have no rows to hit.
+    fn overlay_box(&self, active_area: Rect, help_box: Rect) -> Option<Rect> {
+        if self.open_list().is_some() || self.stats_open {
+            Some(active_area)
+        } else if self.help_open {
+            Some(help_box)
+        } else {
+            None
+        }
+    }
+
+    /// Which list overlay is on show, if any.
+    fn open_list(&self) -> Option<ListOverlay> {
+        if self.picker.is_some() {
+            Some(ListOverlay::Picker)
+        } else if self.file_search.is_some() {
+            Some(ListOverlay::FileSearch)
+        } else if self.replace.is_some() {
+            Some(ListOverlay::Replace)
+        } else if self.browser.is_some() {
+            Some(ListOverlay::Browser)
+        } else if self.links_open {
+            Some(ListOverlay::Links)
+        } else {
+            None
+        }
+    }
+
+    /// The open list's length and selection.
+    fn list_state(&self, list: ListOverlay) -> (usize, usize) {
+        match list {
+            ListOverlay::Picker => self
+                .picker
+                .as_ref()
+                .map_or((0, 0), |picker| (picker.results.len(), picker.selection)),
+            ListOverlay::FileSearch => self
+                .file_search
+                .as_ref()
+                .map_or((0, 0), |state| (state.hits.len(), state.selection)),
+            ListOverlay::Replace => self
+                .replace
+                .as_ref()
+                .map_or((0, 0), |state| (state.hits.len(), state.selection)),
+            ListOverlay::Browser => self
+                .browser
+                .as_ref()
+                .map_or((0, 0), |browser| (browser.entries.len(), browser.selection)),
+            ListOverlay::Links => (self.active_links().len(), self.link_selection),
+        }
+    }
+
+    /// Select a row of the open list by index, as a click does.
+    fn set_list_selection(&mut self, list: ListOverlay, index: usize) {
+        match list {
+            ListOverlay::Picker => {
+                if let Some(picker) = &mut self.picker {
+                    picker.selection = index;
+                }
+            }
+            ListOverlay::FileSearch => {
+                if let Some(state) = &mut self.file_search {
+                    state.selection = index;
+                }
+            }
+            ListOverlay::Replace => {
+                if let Some(state) = &mut self.replace {
+                    state.selection = index;
+                }
+            }
+            ListOverlay::Browser => {
+                if let Some(browser) = &mut self.browser {
+                    browser.selection = index;
+                }
+            }
+            ListOverlay::Links => self.link_selection = index,
+        }
+    }
+
+    /// What `Enter` does on the open list's selected row, except in the
+    /// replace list, where it is what `Space` does: `Enter` there runs the
+    /// whole replacement, and no click should.
+    fn activate_list_row(&mut self, list: ListOverlay) {
+        match list {
+            ListOverlay::Picker => self.picker_activate(),
+            ListOverlay::FileSearch => self.file_search_activate(),
+            ListOverlay::Replace => self.replace_toggle(),
+            ListOverlay::Browser => self.browser_activate(),
+            ListOverlay::Links => self.follow_link(SplitMode::SameView),
+        }
+    }
+
+    /// What `Esc` does on the open list.
+    fn close_list(&mut self, list: ListOverlay) {
+        match list {
+            ListOverlay::Picker => self.picker = None,
+            ListOverlay::FileSearch => self.file_search = None,
+            ListOverlay::Replace => self.replace = None,
+            ListOverlay::Browser => self.browser = None,
+            ListOverlay::Links => self.links_open = false,
+        }
+    }
+
+    /// The furthest row the help can scroll to on its page: as far as the
+    /// last page of rows, not the last row. Before the window has been
+    /// drawn once there is no page height, and the last row will do.
+    fn help_last_row(&self) -> usize {
+        help_pages()
+            .get(self.help_page)
+            .map_or(0, |page| page.rows.len())
+            .saturating_sub(self.help_rows.max(1))
     }
 }
 
@@ -5175,12 +5401,7 @@ fn dispatch_help(app: &mut App, key: KeyCode, modifiers: KeyModifiers) -> bool {
     let pages = help_pages();
     let count = pages.len();
     app.help_page = app.help_page.min(count.saturating_sub(1));
-    // As far as the last page of rows, not the last row; before the window
-    // has been drawn once there is no page, and the last row will do.
-    let last = pages
-        .get(app.help_page)
-        .map_or(0, |page| page.rows.len())
-        .saturating_sub(app.help_rows.max(1));
+    let last = app.help_last_row();
     let ctrl = modifiers.contains(KeyModifiers::CONTROL);
     let scroll = app.help_scroll;
     match key {
@@ -5301,11 +5522,12 @@ mod tests {
     use super::SplitMode;
     use super::dispatch;
     use super::resolve_args;
-    use super::{Drag, dispatch_mouse, dispatch_mouse_at};
+    use super::{Drag, ReplaceField, dispatch_mouse, dispatch_mouse_at, help_pages};
     use crate::core::config;
     use crate::core::config::{Config, Session, SessionView, ThemeName};
     use crate::core::edit::Cursor;
     use crate::core::model::Role;
+    use crate::ui;
     use crate::window::Direction;
     use crossterm::event::{KeyCode, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
     use ratatui::layout::Rect;
@@ -5527,6 +5749,7 @@ After
             borders,
             outline: None,
             menu: None,
+            overlay: None,
         }
     }
 
@@ -8417,5 +8640,230 @@ After
         app.replace_toggle();
         assert_eq!(app.replace_checked_count(), 1);
         let _ = std::fs::remove_dir_all(root);
+    }
+
+    // -- milestone 14: the mouse reaches the overlays ------------------------
+
+    /// The frame with an overlay's box in it.
+    fn frame_over<'a>(
+        leaves: &'a [(usize, Rect)],
+        borders: &'a [Rect],
+        width: u16,
+        overlay: Rect,
+    ) -> super::Frame<'a> {
+        let mut frame = frame(leaves, borders, width);
+        frame.overlay = Some(overlay);
+        frame
+    }
+
+    /// One window filling an 80x10 screen under the tab row, with the box
+    /// an overlay takes and the content rows inside it.
+    fn one_pane() -> (Vec<(usize, Rect)>, Rect) {
+        let area = Rect::new(0, 1, 80, 9);
+        (vec![(0, area)], area)
+    }
+
+    #[test]
+    fn a_click_on_a_list_row_selects_it_and_a_second_click_opens_it() {
+        let root = temp_tree(&["a.md", "b.md", "c.md"]);
+        let mut app = App::open(&root.join("a.md")).expect("open a");
+        app.config.menu = false;
+        app.open_picker();
+        let results = app.picker.as_ref().unwrap().results.clone();
+        assert_eq!(results.len(), 3);
+        let (panes, area) = one_pane();
+        let frame = frame_over(&panes, &[], 80, area);
+        let inner = ui::inner(area);
+
+        // The second row: the list starts at row 0 while the selection is
+        // near the top, so the row under the pointer is the row's index.
+        let press = MouseEventKind::Down(MouseButton::Left);
+        dispatch_mouse(&mut app, mouse_at(press, inner.x + 3, inner.y + 1), &frame);
+        assert_eq!(
+            app.picker.as_ref().unwrap().selection,
+            1,
+            "the click selected"
+        );
+        assert_eq!(app.buffers.len(), 1, "and opened nothing");
+
+        dispatch_mouse(&mut app, mouse_at(press, inner.x + 3, inner.y + 1), &frame);
+        assert!(app.picker.is_none(), "the second click opened the file");
+        assert_eq!(app.active_buffer().path, results[1]);
+
+        // A row with nothing in it is not a click on anything.
+        app.open_picker();
+        dispatch_mouse(&mut app, mouse_at(press, inner.x, inner.y + 6), &frame);
+        assert!(app.picker.is_some());
+        assert_eq!(app.picker.as_ref().unwrap().selection, 0);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn a_click_outside_an_overlay_closes_it_and_a_click_on_its_edge_does_nothing() {
+        let root = temp_tree(&["a.md", "b.md"]);
+        std::fs::write(root.join("a.md"), "# A\n\nSee [b](b.md) and [[b]].\n").expect("write");
+        let mut app = App::open(&root.join("a.md")).expect("open a");
+        app.config.menu = false;
+        app.split(SplitMode::Split(Direction::SideBySide));
+        app.active = 0;
+        let (panes, borders) = two_panes();
+        let frame = frame_over(&panes, &borders, 80, panes[0].1);
+        let press = MouseEventKind::Down(MouseButton::Left);
+
+        app.open_links();
+        app.link_move(1);
+        // On the box's left edge: inside the overlay, but no row.
+        dispatch_mouse(&mut app, mouse_at(press, 0, 4), &frame);
+        assert!(app.links_open, "the edge is not a row");
+        assert_eq!(app.link_selection, 1, "and selected nothing else");
+        // In the other window: outside the overlay.
+        dispatch_mouse(&mut app, mouse_at(press, 60, 4), &frame);
+        assert!(!app.links_open, "a press outside closes, as Esc does");
+        assert_eq!(app.active, 0, "and does not move the focus behind it");
+
+        // The links themselves: a press on the selected row follows it.
+        app.open_links();
+        let inner = ui::inner(panes[0].1);
+        dispatch_mouse(&mut app, mouse_at(press, inner.x, inner.y), &frame);
+        assert!(!app.links_open, "the selected row was followed");
+        assert!(app.active_buffer().path.ends_with("b.md"));
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn the_stats_close_on_a_press_and_a_confirmation_ignores_the_mouse() {
+        let (mut app, path) = open_one("stats-click", "# A\n\nSome words here.\n");
+        let (panes, area) = one_pane();
+        let frame = frame_over(&panes, &[], 80, area);
+        let press = MouseEventKind::Down(MouseButton::Left);
+        app.open_stats();
+        assert!(app.stats_open);
+        dispatch_mouse(&mut app, mouse_at(press, 40, 4), &frame);
+        assert!(
+            !app.stats_open,
+            "any press closes the stats, as any key does"
+        );
+
+        // A question needs an answer: the quit prompt stands, and the press
+        // did not reach the window behind it either.
+        app.confirm_quit = true;
+        dispatch_mouse(&mut app, mouse_at(press, 40, 4), &frame);
+        assert!(app.confirm_quit);
+        dispatch_mouse(
+            &mut app,
+            mouse_at(MouseEventKind::ScrollDown, 40, 4),
+            &frame,
+        );
+        assert_eq!(app.views[0].scroll, 0);
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn a_click_on_a_help_tab_opens_that_page_and_one_outside_closes_the_help() {
+        let (mut app, path) = open_one("help-click", "# A\n");
+        let pages = help_pages();
+        let screen = Rect::new(0, 0, 80, 24);
+        let help_box = ui::help_box(screen, &pages);
+        let panes = vec![(0, Rect::new(0, 1, 80, 23))];
+        let frame = frame_over(&panes, &[], 80, help_box);
+        let press = MouseEventKind::Down(MouseButton::Left);
+        app.help_open = true;
+        app.help_scroll = 3;
+
+        // The second tab starts after the first title, its two spaces and
+        // the gap, two columns in from the box's edge.
+        let second = help_box.x + 2 + pages[0].title.chars().count() as u16 + 3;
+        dispatch_mouse(&mut app, mouse_at(press, second, help_box.y + 1), &frame);
+        assert_eq!(app.help_page, 1, "the tab's page");
+        assert_eq!(app.help_scroll, 0, "from its top");
+
+        // The same column one row down is the rule, not a tab.
+        dispatch_mouse(&mut app, mouse_at(press, second, help_box.y + 2), &frame);
+        assert_eq!(app.help_page, 1);
+        assert!(app.help_open);
+
+        // Above the box is outside it.
+        dispatch_mouse(&mut app, mouse_at(press, second, help_box.y - 1), &frame);
+        assert!(!app.help_open, "a press outside closes the help");
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn the_wheel_moves_a_list_and_scrolls_the_help_and_stops_at_the_ends() {
+        let root = temp_tree(&["a.md", "sub/b.md"]);
+        let mut app = App::open(&root.join("a.md")).expect("open a");
+        app.config.menu = false;
+        let (panes, area) = one_pane();
+        let frame = frame_over(&panes, &[], 80, area);
+        let down = MouseEventKind::ScrollDown;
+        let up = MouseEventKind::ScrollUp;
+
+        app.open_browser();
+        assert_eq!(app.browser.as_ref().unwrap().entries.len(), 2);
+        // Over the tab row, even: the overlay has the keys, so it has the
+        // wheel wherever the pointer is.
+        dispatch_mouse(&mut app, mouse_at(down, 10, 0), &frame);
+        assert_eq!(app.browser.as_ref().unwrap().selection, 1);
+        dispatch_mouse(&mut app, mouse_at(down, 10, 0), &frame);
+        assert_eq!(
+            app.browser.as_ref().unwrap().selection,
+            1,
+            "stops, where Down wraps"
+        );
+        dispatch_mouse(&mut app, mouse_at(up, 10, 0), &frame);
+        dispatch_mouse(&mut app, mouse_at(up, 10, 0), &frame);
+        assert_eq!(app.browser.as_ref().unwrap().selection, 0);
+        assert_eq!(app.views[0].scroll, 0, "the window under it did not scroll");
+        app.browser = None;
+
+        app.help_open = true;
+        app.help_rows = 5;
+        let last = app.help_last_row();
+        assert!(last > 1, "the first page is longer than five rows");
+        dispatch_mouse(&mut app, mouse_at(down, 10, 4), &frame);
+        assert_eq!(app.help_scroll, 1);
+        for _ in 0..last + 5 {
+            dispatch_mouse(&mut app, mouse_at(down, 10, 4), &frame);
+        }
+        assert_eq!(app.help_scroll, last, "as far as Down goes and no further");
+        dispatch_mouse(&mut app, mouse_at(up, 10, 4), &frame);
+        assert_eq!(app.help_scroll, last - 1);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn a_click_in_the_replace_list_selects_then_ticks_and_takes_the_keys() {
+        let (mut app, path) = open_one("replace-click", "one two\none two\none two\n");
+        app.open_replace();
+        if let Some(state) = &mut app.replace {
+            state.find = "two".to_string();
+        }
+        app.refresh_replace();
+        assert_eq!(app.replace.as_ref().unwrap().hits.len(), 3);
+        assert_eq!(app.replace.as_ref().unwrap().field, ReplaceField::Find);
+        let (panes, area) = one_pane();
+        let frame = frame_over(&panes, &[], 80, area);
+        let inner = ui::inner(area);
+        let press = MouseEventKind::Down(MouseButton::Left);
+
+        dispatch_mouse(&mut app, mouse_at(press, inner.x + 1, inner.y + 2), &frame);
+        let state = app.replace.as_ref().unwrap();
+        assert_eq!(state.selection, 2, "the click selected the third hit");
+        assert_eq!(
+            state.field,
+            ReplaceField::List,
+            "and the keys went to the list"
+        );
+        assert!(state.hits[2].checked, "without ticking anything yet");
+
+        dispatch_mouse(&mut app, mouse_at(press, inner.x + 1, inner.y + 2), &frame);
+        let state = app.replace.as_ref().unwrap();
+        assert!(!state.hits[2].checked, "the second click ticked it off");
+        assert!(
+            state.hits[0].checked && state.hits[1].checked,
+            "and only it"
+        );
+        assert!(app.replace.is_some(), "and ran no replacement");
+        let _ = std::fs::remove_file(path);
     }
 }
