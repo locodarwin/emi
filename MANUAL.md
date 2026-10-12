@@ -59,7 +59,8 @@ line's width, and `EDIT`, or `SELECT` while something is selected. The box of
 the window that has the keys is bright; the others are dim.
 
 A transient message, such as `wrote notes.md`, appears on the focused window's
-last content row until the next key.
+last content row until the next key, or, while an overlay is open, in the
+overlay's bottom edge.
 
 The **outline** stands in its own box down the right of the screen; see
 [The outline](#the-outline). The **menu bar** is the top row; see
@@ -98,7 +99,7 @@ something would surprise anyone who expected a viewer to behave like one.
 | `Space` | tick the first task checkbox in view, and save |
 | `:` | the command line |
 | `F10` | the menus; `Alt` with a menu's first letter opens that one |
-| `Ctrl-?` | help: every key and command, in a window with a page each for the keys that work everywhere, reading, editing and the `:` commands; `Left`/`Right` turn the pages (`Ctrl-/` is the same chord; either closes it again) |
+| `Ctrl-?` | help: every key and command, in a window with a page each for the keys that work everywhere, reading, editing and the `:` commands; `Left`/`Right` turn the pages (`Ctrl-/` is the same chord; either closes it again); on a narrow screen the rows wrap |
 | `Esc` | close whatever is open; with nothing open, nothing |
 
 Every command has a key, and a `[keys.reader]` entry in the config file can
@@ -330,7 +331,8 @@ on its name; `F10` (the `menu` command) opens the first. Every item is a
 command from the table below with its key beside it, so the menus are where
 to look up a key. `Left`/`Right` move between menus, `Up`/`Down` within one,
 `Enter` runs the item and closes the menu, `Esc` closes it, a click on an
-item runs it, a click anywhere else closes it. A letter does nothing in a
+item runs it, the wheel moves the highlight, a click anywhere else closes
+it. A letter does nothing in a
 menu, as nowhere else outside a text field. `menu = false` in the config
 file takes the row back; the `Alt` letters and `F10` still work, and the
 menu drops from where the bar would be.
@@ -422,8 +424,9 @@ While an overlay is open the mouse talks to it, as the keys do. In the
 picker, the file search, the browser, the links and the replace list a
 click on a row selects it, and a click on the selected row does what `Enter`
 does there - opens the file or the link, enters the directory, jumps to the
-hit - except in the replace list, where it ticks the row as `Space` does.
-In the help a click on a tab opens that page. The wheel moves a list's
+hit - except in the replace list, where it ticks the row as `Space` does;
+a press that slides down the list moves the selection with it and opens
+nothing. In the help a click on a tab opens that page. The wheel moves a list's
 selection a row at a time, stopping at the ends, and scrolls the help. A
 click outside the overlay's box closes it, as `Esc` does, and a click
 anywhere closes the stats. A confirmation and the `:` line ignore the

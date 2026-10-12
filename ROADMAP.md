@@ -1391,13 +1391,47 @@ nothing where it should, so they are one milestone.
    the Commands page at 60 columns now wraps, and in a pty the help at 40
    columns shows every action whole over more rows, `Alt-L` then `Ctrl-C`
    shows `Copied: ...` in the links box's bottom edge, the wheel over the
-   File menu moves its highlight, and a press on the picker's first row
+   File menu moves its highlight, and a press on the picker's second row
    dragged to its third leaves the third selected.
 
 Left out, deliberately: wrapping the key column (a key is short by
 construction); a message row of its own under an overlay (the edge is
 there); the search bar, which is a row and not a box and shows its own
 text.
+
+**Built 2026-10-12, the day it was planned**, in one commit after the
+plan's plus the docs. What the build settled:
+
+- **The wrap is by the text width the box chose**, and the box is chosen
+  before the height: `help_box` picks its width from the widest unwrapped
+  row as before, then counts wrapped rows at that width for the height,
+  so there is no circularity. `help_last_row` builds the same box from
+  `screen_width` and `screen_height` to count the same rows; before the
+  first frame those are zero, the width is too narrow to wrap, and the
+  count is the unwrapped one, as it always was.
+- **Nothing wraps at 60 columns.** The Commands page golden at 60x16
+  stood: its widest row fits the 52 columns a 56-wide box shows. The wrap
+  shows from about 50 columns down; the pty check was at 40.
+- **`HELP_MIN_WRAP` is 10**: below ten columns of action there is nothing
+  to wrap into, and the row is cut as before rather than wrapped into a
+  column of single words.
+- **A press on the selected row still activates on the press**, as a menu
+  item does, so a slide has to start on a row that is not selected; the
+  done-when was reworded from the first row to the second when the pty
+  showed the first opening the file. The alternative, activating on the
+  release, would have made every click in every list a press-and-release
+  pair and was not worth it for a gesture nobody has asked for.
+- **The status goes through every overlay painter as an argument**, not
+  through a global: the goldens pass `""` and the frame passes the
+  message or nothing. `paint_browser` crossed clippy's seven-argument
+  line and carries the same allow the others do.
+- Checked in the pty: the help at 40 columns showing `:wall  write every /
+  changed file` over two rows with the second under the first's action
+  column; `Ctrl-L` then `Ctrl-C` putting `Copied: b.md` in the links
+  box's bottom edge; `Alt-F` and two notches down lighting the File
+  menu's third row; a press on the picker's second row dragged to its
+  third lighting `c.md` with the picker still open. The unit tests: 542,
+  from 537.
 
 ## Open items
 
