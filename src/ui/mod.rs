@@ -310,6 +310,11 @@ pub fn paint_box(
     let border = theme.style(role);
     let right = area.x + area.width - 1;
     let bottom = area.y + area.height - 1;
+    // A frame cell joins onto a box glyph already in the cell - two
+    // side-by-side windows share an edge, the outline shares the tree's -
+    // by the union of their arms, and the focused box's style wins the
+    // shared cell whichever painted last. Anything else in the cell is
+    // painted over.
     // A one-row box is a bottom edge: what a status row is when there is
     // no room for more.
     for y in area.y..=bottom {
@@ -320,20 +325,18 @@ pub fn paint_box(
         } else {
             ("\u{2502}", "\u{2502}", " ")
         };
-        buf.set_stringn(area.x, y, left_glyph, 1, border);
-        for x in area.x + 1..right {
-            buf.set_stringn(x, y, fill, 1, border);
+        for x in area.x..=right {
+            let glyph = if x == area.x {
+                left_glyph
+            } else if x == right {
+                right_glyph
+            } else {
+                fill
+            };
+            if join_frame_cell(buf, x, y, glyph, border, focused) {
+                mark_row(&mut roles, y as usize, x as usize, 1, role);
+            }
         }
-        if right > area.x {
-            buf.set_stringn(right, y, right_glyph, 1, border);
-        }
-        mark_row(
-            &mut roles,
-            y as usize,
-            area.x as usize,
-            area.width as usize,
-            role,
-        );
     }
     // The edge between the corners is where a title or a hint can go.
     let edge = (area.width as usize).saturating_sub(2);
@@ -360,6 +363,73 @@ pub fn paint_box(
         set_into_edge(&format!(" {hint} "), bottom, border, role, &mut roles);
     }
     inner(area)
+}
+
+/// Paint one frame cell, joining onto a box glyph already there. Returns
+/// whether this box's role now owns the cell: it does unless an unfocused
+/// box joined onto a cell a focused one drew, whose style is kept.
+fn join_frame_cell(
+    buf: &mut Buffer,
+    x: u16,
+    y: u16,
+    glyph: &str,
+    style: Style,
+    focused: bool,
+) -> bool {
+    let cell = &buf[(x, y)];
+    let (symbol, style, owned) = match (box_arms(cell.symbol()), box_arms(glyph)) {
+        (Some(have), Some(want)) if have != want || !focused => {
+            let style = if focused { style } else { cell.style() };
+            (box_glyph(have | want), style, focused)
+        }
+        _ => (glyph, style, true),
+    };
+    buf.set_stringn(x, y, symbol, 1, style);
+    owned
+}
+
+const ARM_UP: u8 = 1;
+const ARM_DOWN: u8 = 2;
+const ARM_LEFT: u8 = 4;
+const ARM_RIGHT: u8 = 8;
+
+/// The arms of a light box-drawing glyph, or `None` for anything else.
+fn box_arms(glyph: &str) -> Option<u8> {
+    Some(match glyph {
+        "\u{2500}" => ARM_LEFT | ARM_RIGHT,
+        "\u{2502}" => ARM_UP | ARM_DOWN,
+        "\u{250c}" => ARM_DOWN | ARM_RIGHT,
+        "\u{2510}" => ARM_DOWN | ARM_LEFT,
+        "\u{2514}" => ARM_UP | ARM_RIGHT,
+        "\u{2518}" => ARM_UP | ARM_LEFT,
+        "\u{251c}" => ARM_UP | ARM_DOWN | ARM_RIGHT,
+        "\u{2524}" => ARM_UP | ARM_DOWN | ARM_LEFT,
+        "\u{252c}" => ARM_DOWN | ARM_LEFT | ARM_RIGHT,
+        "\u{2534}" => ARM_UP | ARM_LEFT | ARM_RIGHT,
+        "\u{253c}" => ARM_UP | ARM_DOWN | ARM_LEFT | ARM_RIGHT,
+        _ => return None,
+    })
+}
+
+/// The glyph with exactly these arms. A set no glyph has - one arm, or
+/// none - is drawn as the nearest line, which cannot arise from joining
+/// two frames but keeps the function total.
+fn box_glyph(arms: u8) -> &'static str {
+    match arms {
+        a if a == ARM_LEFT | ARM_RIGHT => "\u{2500}",
+        a if a == ARM_UP | ARM_DOWN => "\u{2502}",
+        a if a == ARM_DOWN | ARM_RIGHT => "\u{250c}",
+        a if a == ARM_DOWN | ARM_LEFT => "\u{2510}",
+        a if a == ARM_UP | ARM_RIGHT => "\u{2514}",
+        a if a == ARM_UP | ARM_LEFT => "\u{2518}",
+        a if a == ARM_UP | ARM_DOWN | ARM_RIGHT => "\u{251c}",
+        a if a == ARM_UP | ARM_DOWN | ARM_LEFT => "\u{2524}",
+        a if a == ARM_DOWN | ARM_LEFT | ARM_RIGHT => "\u{252c}",
+        a if a == ARM_UP | ARM_LEFT | ARM_RIGHT => "\u{2534}",
+        a if a == ARM_UP | ARM_DOWN | ARM_LEFT | ARM_RIGHT => "\u{253c}",
+        a if a & (ARM_UP | ARM_DOWN) != 0 => "\u{2502}",
+        _ => "\u{2500}",
+    }
 }
 
 /// A window's title: the file name, with `[+]` in front while the buffer
@@ -1650,5 +1720,65 @@ mod tests {
         );
         let bottom: String = (0..30).map(|x| buf[(x, 5)].symbol().to_string()).collect();
         assert!(!bottom.contains("Copied"), "{bottom:?}");
+    }
+
+    #[test]
+    fn two_boxes_sharing_a_column_draw_one_edge_with_junctions() {
+        use super::paint_box;
+        let theme = Theme::default();
+        let area = Rect::new(0, 0, 21, 5);
+        let mut buf = Buffer::empty(area);
+        // The left box is focused and painted first; the right one is not
+        // and overlaps its last column.
+        paint_box(&theme, Rect::new(0, 0, 11, 5), "", "", true, &mut buf, None);
+        paint_box(
+            &theme,
+            Rect::new(10, 0, 11, 5),
+            "",
+            "",
+            false,
+            &mut buf,
+            None,
+        );
+        let col =
+            |x: u16| -> Vec<String> { (0..5).map(|y| buf[(x, y)].symbol().to_string()).collect() };
+        assert_eq!(col(10), vec!["┬", "│", "│", "│", "┴"]);
+        assert_eq!(col(0), vec!["┌", "│", "│", "│", "└"]);
+        assert_eq!(col(20), vec!["┐", "│", "│", "│", "┘"]);
+        let focus = theme.style(Role::BorderFocus).fg;
+        assert_eq!(
+            buf[(10, 2)].style().fg,
+            focus,
+            "the focused box's style wins the shared edge"
+        );
+        assert_ne!(buf[(20, 2)].style().fg, focus);
+
+        // Painted the other way round the focused style still wins, and a
+        // stacked pair beside a tall box meets it with ├.
+        let mut buf = Buffer::empty(area);
+        paint_box(
+            &theme,
+            Rect::new(10, 0, 11, 3),
+            "",
+            "",
+            false,
+            &mut buf,
+            None,
+        );
+        paint_box(
+            &theme,
+            Rect::new(10, 2, 11, 3),
+            "",
+            "",
+            false,
+            &mut buf,
+            None,
+        );
+        paint_box(&theme, Rect::new(0, 0, 11, 5), "", "", true, &mut buf, None);
+        let col =
+            |x: u16| -> Vec<String> { (0..5).map(|y| buf[(x, y)].symbol().to_string()).collect() };
+        assert_eq!(col(10), vec!["┬", "│", "├", "│", "┴"]);
+        assert_eq!(buf[(10, 1)].style().fg, focus);
+        assert_eq!(col(20), vec!["┐", "│", "┤", "│", "┘"]);
     }
 }

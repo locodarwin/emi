@@ -1,23 +1,23 @@
 SIZE=60x10
 SCREEN:
  a.md │ b.md                                                
-┌─────────── a.md ───────────┐┌─────────── b.md ───────────┐
-│Prose that fills the width  ││Prose that fills the width  │
-│of its pane and keeps going ││of its pane and keeps going │
-│past the point where a      ││past the point where a      │
-│reader would want to know   ││reader would want to know   │
-│which document it is.       ││which document it is.       │
-│                            ││                            │
-│                            ││                            │
-└─ Ln 1/1  |  100%  |  wrap ─┘└─ Ln 1/1  |  100%  |  wrap ─┘
+┌─────────── a.md ───────────┬─────────── b.md ────────────┐
+│Prose that fills the width  │Prose that fills the width of│
+│of its pane and keeps going │its pane and keeps going past│
+│past the point where a      │the point where a reader     │
+│reader would want to know   │would want to know which     │
+│which document it is.       │document it is.              │
+│                            │                             │
+│                            │                             │
+└─ Ln 1/1  |  100%  |  wrap ─┴─ Ln 1/1  |  100%  |  wrap ──┘
 ATTRS:
 AAAAAAaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
 ++++++++++++SSSSSS++++++++++++||||||||||||||||||||||||||||||
-+..........................+++|..........................|||
-+...........................++|...........................||
-+......................+++++++|......................|||||||
-+.........................++++|.........................||||
-+.....................++++++++|.....................||||||||
++..........................+++.............................|
++...........................++.............................|
++......................+++++++........................||||||
++.........................++++........................||||||
++.....................++++++++...............|||||||||||||||
 ++++++++++++++++++++++++++++++||||||||||||||||||||||||||||||
 ++++++++++++++++++++++++++++++||||||||||||||||||||||||||||||
 ++++++++++++++++++++++++++++++||||||||||||||||||||||||||||||

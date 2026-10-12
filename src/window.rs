@@ -125,8 +125,10 @@ impl Window {
 
     /// The columns a side-by-side split gives to its first pane and to its
     /// second. Nothing lies between them: every window draws its own box,
-    /// so the two boxes' edges are what separates the panes, and the
-    /// second pane's left edge is the column a drag takes hold of.
+    /// and since milestone 16 the second pane starts on the first pane's
+    /// last column, so the two boxes draw one shared edge there, which is
+    /// the column a drag takes hold of. `second` counts the columns the
+    /// second pane adds; its rect is one wider, for the shared column.
     fn side_by_side(total: u16, ratio: f32) -> (u16, u16) {
         let first =
             (((total as f32) * ratio).round() as u16).clamp(1, total.saturating_sub(1).max(1));
@@ -137,6 +139,19 @@ impl Window {
             second = 1;
         }
         (first, second)
+    }
+
+    /// The two rects of a side-by-side split: the second overlaps the
+    /// first's last column when both have room, so their boxes share an
+    /// edge; with nothing to share it sits where it would have anyway.
+    fn side_by_side_rects(area: Rect, first: u16, second: u16) -> (Rect, Rect) {
+        let a_rect = Rect::new(area.x, area.y, first, area.height);
+        let b_rect = if first > 0 && second > 0 {
+            Rect::new(area.x + first - 1, area.y, second + 1, area.height)
+        } else {
+            Rect::new(area.x + first, area.y, second, area.height)
+        };
+        (a_rect, b_rect)
     }
 
     fn collect(&self, area: Rect, leaves: &mut Vec<(usize, Rect)>, borders: &mut Vec<Rect>) {
@@ -164,12 +179,11 @@ impl Window {
                             return;
                         }
                         let (first, second) = Self::side_by_side(total, *ratio);
-                        let a_rect = Rect::new(area.x, area.y, first, area.height);
-                        let b_rect = Rect::new(area.x + first, area.y, second, area.height);
-                        // The drag handle: the second pane's left edge, one
-                        // column wide, which its box draws.
+                        let (a_rect, b_rect) = Self::side_by_side_rects(area, first, second);
+                        // The drag handle: the shared edge, one column wide,
+                        // which both boxes draw.
                         if second > 0 && first > 0 {
-                            borders.push(Rect::new(area.x + first, area.y, 1, area.height));
+                            borders.push(Rect::new(b_rect.x, area.y, 1, area.height));
                         }
                         a.collect(a_rect, leaves, borders);
                         b.collect(b_rect, leaves, borders);
@@ -234,14 +248,15 @@ impl Window {
                 let (first, second) = Self::side_by_side(total, *ratio);
                 if second > 0 && first > 0 {
                     if *seen == index {
-                        let wanted = column.saturating_sub(area.x) as f32;
+                        // The shared edge is the first pane's last column,
+                        // so the column under the pointer is `first - 1`.
+                        let wanted = (column.saturating_sub(area.x) + 1) as f32;
                         *ratio = (wanted / total as f32).clamp(RATIO_MIN, RATIO_MAX);
                         return true;
                     }
                     *seen += 1;
                 }
-                let a_rect = Rect::new(area.x, area.y, first, area.height);
-                let b_rect = Rect::new(area.x + first, area.y, second, area.height);
+                let (a_rect, b_rect) = Self::side_by_side_rects(area, first, second);
                 a.place_border(a_rect, index, column, seen)
                     || b.place_border(b_rect, index, column, seen)
             }
@@ -473,6 +488,32 @@ fn overlap(a_start: u16, b_start: u16, a_end: u16, b_end: u16) -> u32 {
 mod tests {
     use super::*;
     use ratatui::layout::Rect;
+
+    #[test]
+    fn side_by_side_panes_share_their_edge_and_the_drag_lands_on_it() {
+        let mut tree = Window::Leaf(0);
+        assert!(tree.split(0, Direction::SideBySide, 1));
+        let area = Rect::new(0, 1, 80, 9);
+        let (leaves, borders) = tree.layout(area);
+        // Half and half: the first pane has forty columns, the second
+        // starts on the fortieth and is forty-one wide.
+        assert_eq!(
+            leaves,
+            vec![(0, Rect::new(0, 1, 40, 9)), (1, Rect::new(39, 1, 41, 9))]
+        );
+        assert_eq!(borders, vec![Rect::new(39, 1, 1, 9)]);
+        // A drag to column 19 puts the edge on column 19.
+        assert!(tree.set_border(area, 0, 19));
+        let (leaves, borders) = tree.layout(area);
+        assert_eq!(borders, vec![Rect::new(19, 1, 1, 9)]);
+        assert_eq!(leaves[0].1.width, 20);
+        assert_eq!(leaves[1].1.x, 19);
+        assert_eq!(
+            leaves[1].1.x + leaves[1].1.width,
+            80,
+            "nothing lost at the right"
+        );
+    }
 
     fn rect(x: u16, y: u16, w: u16, h: u16) -> Rect {
         Rect::new(x, y, w, h)

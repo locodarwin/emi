@@ -3164,6 +3164,13 @@ impl App {
         usize::from(self.config.menu)
     }
 
+    /// The rows the tab bar takes: one while there is more than one tab to
+    /// choose between, none with a single tab, whose name is in its box's
+    /// top edge already (milestone 16).
+    fn tab_height(&self) -> usize {
+        if self.views.len() > 1 { TAB_HEIGHT } else { 0 }
+    }
+
     /// Show or hide the heading outline. Hiding it while the keys are its
     /// gives them back to the document.
     pub fn toggle_outline(&mut self) {
@@ -3878,8 +3885,9 @@ fn run_loop(
         // The menu bar, if shown, is row 0; the tabs are under it; the
         // windows take the rest.
         let menu_h = app.menu_height();
-        let top = (menu_h + TAB_HEIGHT) as u16;
-        let body_height = height.saturating_sub(TAB_HEIGHT + menu_h);
+        let tab_h = app.tab_height();
+        let top = (menu_h + tab_h) as u16;
+        let body_height = height.saturating_sub(tab_h + menu_h);
         let panel_w = if app.outline_open {
             (width / 4).clamp(12, 40)
         } else {
@@ -3893,9 +3901,16 @@ fn run_loop(
             (width.saturating_sub(panel_w)).max(1) as u16,
             body_height as u16,
         );
-        let panel_area = app
-            .outline_open
-            .then(|| Rect::new(tree_area.width, top, panel_w as u16, body_height as u16));
+        // The panel starts on the tree's last column, so its box and the
+        // last window's share an edge.
+        let panel_area = app.outline_open.then(|| {
+            Rect::new(
+                tree_area.width.saturating_sub(1),
+                top,
+                panel_w as u16 + 1,
+                body_height as u16,
+            )
+        });
         // The open menu's box, from the same arithmetic the mouse uses.
         let menu_titles = menu_titles();
         let menu_open = app.menu.map(|menu| {
@@ -4124,15 +4139,17 @@ fn run_loop(
         let help_box = ui::help_box(Rect::new(0, 0, size.width, size.height), &help_pages);
         app.help_rows = help_box.height.saturating_sub(ui::HELP_FRAME_ROWS) as usize;
         terminal.draw(|frame| {
-            let tab_area = Rect::new(0, menu_h as u16, size.width, TAB_HEIGHT as u16);
-            paint_tabs(
-                theme,
-                tab_area,
-                &tab_names,
-                active,
-                frame.buffer_mut(),
-                None,
-            );
+            if tab_h > 0 {
+                let tab_area = Rect::new(0, menu_h as u16, size.width, tab_h as u16);
+                paint_tabs(
+                    theme,
+                    tab_area,
+                    &tab_names,
+                    active,
+                    frame.buffer_mut(),
+                    None,
+                );
+            }
 
             if let Some(panel_area) = panel_area {
                 let headings = &buffers[views[active].buffer].doc.headings;
@@ -4515,7 +4532,7 @@ fn dispatch_mouse_at(app: &mut App, mouse: MouseEvent, frame: &Frame, now: Insta
             if row < menu_h {
                 return;
             }
-            if row < menu_h + TAB_HEIGHT as u16 {
+            if row < menu_h + app.tab_height() as u16 {
                 if let Some(tab) =
                     ui::tab_at(&app.tab_names(), frame.width as usize, column as usize)
                 {
@@ -9301,6 +9318,29 @@ After
         // The box the painter uses agrees about the count.
         let text_w = ui::help_text_width(ui::help_box(Rect::new(0, 0, 40, 24), &pages));
         assert_eq!(narrow, pages[3].wrapped(text_w).len() - 5);
+        let _ = std::fs::remove_file(path);
+    }
+
+    // -- milestone 16: less frame --------------------------------------------
+
+    #[test]
+    fn the_tab_row_shows_only_with_more_than_one_tab() {
+        let (mut app, path) = open_one("tab-row", "# A\n");
+        assert_eq!(app.tab_height(), 0, "one tab: its name is in the box");
+        app.split(SplitMode::Split(Direction::SideBySide));
+        assert_eq!(app.tab_height(), 1);
+        // With a single tab a press on row 0 is not a tab press, and finds
+        // no window either in a frame laid out from row 1.
+        assert!(!app.close_active(), "not the last view");
+        assert_eq!(app.views.len(), 1);
+        let (panes, _) = one_pane();
+        let frame = frame(&panes, &[], 80);
+        dispatch_mouse(
+            &mut app,
+            mouse_at(MouseEventKind::Down(MouseButton::Left), 3, 0),
+            &frame,
+        );
+        assert_eq!(app.active, 0);
         let _ = std::fs::remove_file(path);
     }
 }
