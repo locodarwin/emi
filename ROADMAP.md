@@ -1521,6 +1521,57 @@ plan's plus the docs. What the build settled:
   `Ctrl-O`, `Down`, `Enter` opening `b.md` with the tab row arriving above
   the box. The unit tests: 545, from 542.
 
+### Milestone 17 - Hardening
+
+**Started 2026-10-12**, on Shawn's third "keep it rolling", with the
+handoff's list empty of features. HANDOFF said a third go-ahead with
+nothing new from him should get a short reply, not an invented milestone;
+his reaffirmation outranks that note, and this milestone invents nothing:
+it adds no feature and moves no pixel. It asks the program the questions
+nobody has asked it yet - what does it do under ten thousand random keys,
+under ten thousand random clicks, on a file of two hundred thousand lines,
+over every markdown file on the machine - and fixes what falls out, each
+defect in its own commit.
+
+1. The corpus, again. `EMI_CORPUS` over `~`, `~/.cargo/registry/src` (a
+   few thousand READMEs nobody wrote for emi) and `/usr/share/doc`, in
+   release. Milestone 8 ran 5040 files; the pile has changed since.
+2. Random keys. A test drives `dispatch` with a few hundred random editor
+   keys per seed over a few hundred seeds - letters, tabs, wide
+   characters, an emoji, the arrows with every modifier, `Home`/`End`,
+   the page keys, `Backspace`, `Delete`, `Enter`, `Tab`, `Ctrl-A`,
+   `Ctrl-K`, `Ctrl-Z`, `Ctrl-Y` - on a buffer that already holds tabs,
+   wide text and empty lines, under `catch_unwind` so a failure names the
+   seed and the keys. After every key the cursor is inside the text and
+   the anchor, if any, is too; after the run, undo all the way back gives
+   the text the file opened with. The keys that reach the disk or the
+   clipboard - save, export, cut, copy, paste, quit - are left out: a fuzz
+   that writes files is a different test. The RNG is a xorshift in the
+   test, since a dependency for forty bits of noise is not worth its
+   build.
+3. Random clicks. The same over `dispatch_mouse_at`: presses, drags,
+   releases and both wheels at random cells of an 80x24 screen against a
+   frame with two windows, a border and the outline, while random keys
+   open and close the overlays between them. After every event the focus
+   is a view that exists, every view's cursor is inside its text, and the
+   drag, if any, names a view that exists.
+4. A large file. An ignored timing test, run in release like the embed
+   timing, builds a two-hundred-thousand-line document of headings, prose
+   and code, opens it, lays it out at 100 columns, pages down fifty times,
+   enters the editor, types fifty characters at the top and undoes them,
+   and prints each phase's time. Anything over a second for a phase a user
+   waits on is a defect for this milestone; anything under is recorded.
+5. Fix what falls out, one commit each, with a test that would have
+   caught it.
+6. Docs: HANDOFF's gotchas and testing sections; this file.
+7. **Done when:** the gate is green with the new tests in it, the corpus
+   over the three roots reports no failure, and the timings are recorded
+   here with the machine they were taken on.
+
+Left out, deliberately: a fuzz that writes files or the clipboard; a fuzz
+over the pty driver (slow, and the dispatchers are the surface); property
+tests for the parser (comrak's, not emi's).
+
 ## Open items
 
 - Parser: **comrak, settled during Milestone 1.** comrak 0.56.0 with `default-features = false` (the default features drag in a CLI, syntect-onig — a C regex build — and bon; none needed). Its AST has source positions on every node plus alerts/callouts, wiki links and math nodes that later milestones use. ratatui pinned to the 0.29 series for its stable, classic API; the 0.30 rewrite (no_std core, Termina) is a future upgrade item.
