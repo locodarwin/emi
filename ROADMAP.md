@@ -1233,6 +1233,82 @@ shows its key.
   twice; `F10` and five `Right`s and `Enter` opening the help; `menu =
   false` losing the row with `Alt-G` still dropping Go.
 
+### Milestone 14 - The mouse reaches everything
+
+**Chosen by Shawn on 2026-10-12**, the recommended option when asked what
+milestone 14 should be, the day milestone 13 was approved. It is the
+handoff's mouse items gathered into one milestone: every one is a place the
+pointer lands and nothing happens. Nothing else moves. What the mouse does
+when this is done: a click on a row in any list overlay selects it and a
+second click on the selected row does what `Enter` does there; a click on a
+help tab opens that page; a click outside an overlay's box closes it as
+`Esc` would; the wheel over an overlay scrolls or moves it; a click below
+the last line of the editor puts the cursor at the end of the text; a drag
+held past the top or bottom of the editor keeps scrolling while the pointer
+stands still; a drag after a double-click grows by words and after a
+triple-click by lines.
+
+1. The overlays take clicks. `Frame` gains `overlay: Option<Rect>`, the box
+   the open overlay was painted in: the active pane for the five lists (the
+   picker, the file search, the replace list, the browser, the links) and
+   the stats, `help_box` for the help. `dispatch_mouse_at`'s "an overlay
+   swallows everything" arm becomes a routing arm. A press on a list row
+   selects it; a press on the row already selected activates it: opens the
+   file or the link, enters the directory, jumps to the hit; in the replace
+   list it ticks the row, since `Enter` there runs the whole replacement and
+   no click should. A press in the replace list also hands the keys to the
+   list, as `Enter` from a field does. The row under the pointer comes from
+   `ui::list_start(selection, height)`, extracted from `paint_list_overlay`
+   so the painter and the click share one arithmetic, as `outline_start`
+   already is for the outline. A press outside the overlay's box closes it,
+   as a press outside a menu closes the menu; the stats close on any press,
+   as on any key. The confirmations and the `:` line keep ignoring the
+   mouse: a question needs an answer, and a line of text has no rows.
+2. The help takes the mouse. A press on a tab in the strip opens that page
+   from its top; the wheel scrolls the page a row per notch, within the
+   same bounds as `Up` and `Down`; a press outside the box closes it. Over
+   a list overlay the wheel moves the selection a row per notch, stopping
+   at the ends rather than wrapping as the arrow keys do, because a wheel
+   that jumps from the last row to the first has lost the user.
+3. A click below the last line of the editor puts the cursor at the end of
+   the last line, where every editor puts it, and the drag that may follow
+   starts there. `click_in_editor` stops returning `None` for a row with no
+   line under it.
+4. A drag held past the edge keeps scrolling. The event loop blocks in
+   `event::read`, so a drag scrolls one row per report and a terminal
+   reports a drag only while the pointer moves. `Drag::Text` gains the
+   pointer's last position while it is above or below the pane; while one
+   is held the loop polls with `DRAG_TICK` (60ms) instead of blocking, and
+   on each tick re-applies `drag_text` at that position, so the pane rolls
+   at about sixteen rows a second until the pointer comes back or the
+   button is released. A pointer inside the pane, or a border drag, keeps
+   the blocking read.
+5. A drag after a double-click grows by words, and after a triple-click by
+   lines; milestone 10 left both out as "a refinement that costs state for
+   a gesture nobody has asked for", and the state arrives with task 4
+   anyway. `Drag::Text` records the unit the press chose. By word, the
+   selection runs from the origin word's start to the pointer word's end,
+   or from the origin word's end to the pointer word's start when the
+   pointer is before the origin; by line, the same with whole lines, the
+   newline included as the triple-click already includes it. The pointer
+   back inside the origin word or line leaves that word or line selected,
+   which is the by-word reading of milestone 10's "dropped if it comes
+   back".
+6. Docs: MANUAL's mouse section loses "While an overlay is open the mouse
+   does nothing at all" and gains the overlay gestures; the help's mouse
+   rows if it has any; README's mouse paragraph; this file's feature list;
+   HANDOFF.
+7. **Done when:** the gate is green, and in a pty a click on a picker row
+   selects it and a second click opens the file, a click outside the picker
+   closes it, a click on a help tab changes the page, a click below the
+   last line of the editor puts the caret at the end of the text, a drag
+   held below the pane through a pause scrolls further than one row, and a
+   double-click followed by a drag selects whole words.
+
+Left out, deliberately: a right or middle button (still nothing for them to
+do); the mouse in a confirmation or on the `:` line; a drag in the reader;
+dragging a list overlay's selection (a drag over a list is a slower click).
+
 ## Open items
 
 - Parser: **comrak, settled during Milestone 1.** comrak 0.56.0 with `default-features = false` (the default features drag in a CLI, syntect-onig — a C regex build — and bon; none needed). Its AST has source positions on every node plus alerts/callouts, wiki links and math nodes that later milestones use. ratatui pinned to the 0.29 series for its stable, classic API; the 0.30 rewrite (no_std core, Termina) is a future upgrade item.
