@@ -74,24 +74,7 @@ fn main() -> ExitCode {
         eprintln!("{}: {err}", env!("CARGO_PKG_NAME"));
         return ExitCode::FAILURE;
     }
-    // The flag wins over the environment, which wins over the file:
-    // flag > EMI_KEYMAP > config file > built-in default.
-    let env_keymap = std::env::var("EMI_KEYMAP").ok();
-    settings.keymap = match config::resolve_keymap(
-        match &action {
-            ArgsAction::Open { keymap, .. } => *keymap,
-            _ => None,
-        },
-        env_keymap.as_deref(),
-        settings.keymap,
-    ) {
-        Ok(resolved) => resolved,
-        Err(err) => {
-            eprintln!("{}: {err}", env!("CARGO_PKG_NAME"));
-            return ExitCode::FAILURE;
-        }
-    };
-    // Same precedence for the theme.
+    // A flag beats the file.
     if let ArgsAction::Open {
         theme: Some(theme), ..
     } = action

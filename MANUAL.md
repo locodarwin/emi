@@ -17,14 +17,11 @@ emi --version            # or -V
 
 | Flag | Does |
 | --- | --- |
-| `-k`, `--keymap <name>` | `vim` (the default) or `modeless` |
 | `--theme <name>` | `default`, `light` or `minimal` |
 | `-V`, `--version` | print the version and exit |
 | `--help` | print the usage and exit |
 
-Both settings default to the config file, and a flag beats the file. `EMI_KEYMAP`
-in the environment sits between the two: flag, then environment, then file,
-then `vim`. An unrecognized keymap anywhere is an error, not a fallback.
+The theme defaults to the config file's, and the flag beats the file.
 
 `emi` with no arguments reopens the last saved session: the same files,
 windows and cursors. With no session saved it prints the usage and exits.
@@ -65,45 +62,53 @@ same name. The active tab is highlighted.
 
 ## Reading
 
-Reading is the default mode: the rendered document, with no cursor.
+Reading is the default: the rendered document, with no cursor. Nothing
+here is a letter. The reader takes no typing, and a letter that did
+something would surprise anyone who expected a viewer to behave like one.
 
 | Key | Does |
 | --- | --- |
-| `j`, `k`, `↓`, `↑` | scroll one line |
-| `PgDn`, `PgUp` | scroll one page |
-| `Home`, `End` | top and bottom of the document (`gg` and `G` too, in the vim keymap) |
-| `h`, `l` | pan code and tables sideways (see below) |
-| `z` | soft wrap on or off, for this window |
-| `f` | collapse or expand the frontmatter block |
-| `o` | the outline panel |
-| `[`, `]` | previous and next heading |
-| `/` | search this file |
-| `L` | the document's links |
-| `F` | jump between a footnote and its definition |
-| `M` | reveal the next image's path |
-| `S` | reading statistics |
-| `D` | problems in this document |
-| `R` | find and replace across open files |
+| `Up`, `Down` | scroll one line |
+| `PgUp`, `PgDn` | scroll one page |
+| `Home`, `End` | top and bottom of the document |
+| `Left`, `Right` | pan code and tables sideways (see below) |
+| `Enter`, `F2`, `Ctrl-E` | edit the source, at the line at the top of the window |
+| `Ctrl-F` | find in this file; `F3` and `Shift-F3` next and previous |
+| `Ctrl-T` | the outline panel |
+| `Alt-Up`, `Alt-Down` | previous and next heading |
+| `Ctrl-L` | the document's links |
+| `Ctrl-D` | problems in this document |
+| `Ctrl-R` | find and replace across open files |
+| `Alt-W` | soft wrap on or off, for this window |
+| `Alt-F` | collapse or expand the frontmatter block |
+| `Alt-I` | reveal the next image's path |
 | `Space` | tick the first task checkbox in view, and save |
-| `i` | edit the source (also `a`, `I`, `A`, `O`, `v`, `V`: see Editing) |
 | `:` | the command line |
-| `F1`, `Ctrl-Shift-P` | the command palette |
-| `q`, `Esc` | quit |
+| `Esc` | close whatever is open; with nothing open, nothing |
+
+Reading statistics, the footnote jump, export and copying the rendered
+document have no key of their own: they are in the palette (`F1` or
+`Ctrl-P`) and on the `:` line, and a `[keys.reader]` entry in the config
+file can put any of them on a key.
 
 **Soft wrap and panning.** Prose wraps to the window's width. Code blocks,
-tables and horizontal rules do not: they keep their columns, and `h`/`l` pan
-them sideways when they are wider than the window. The pan applies to those
-rows only, so prose stays put while the table beside it moves. With wrap off
-(`z`), nothing wraps, so `h`/`l` pan every row, prose included.
+tables and horizontal rules do not: they keep their columns, and `Left`/
+`Right` pan them sideways when they are wider than the window. The pan
+applies to those rows only, so prose stays put while the table beside it
+moves. With wrap off (`Alt-W`), nothing wraps, so `Left`/`Right` pan every
+row, prose included.
 
 **Frontmatter.** A `---`-delimited YAML block at the top of the file renders
-as itself, dimmed. `f` collapses it to a single row and back.
+as itself, dimmed. `Alt-F` collapses it to a single row and back.
 
 ### Searching in a file
 
-`/` opens the search bar on the window's last row. Typing filters as you go,
-and every match in view is highlighted. `Enter` jumps to the next match and
-the bar shows `(n/m)`; `Esc` closes the bar and clears the highlights.
+`Ctrl-F` opens the search bar on the window's last row, in the reader or
+over the editor. Typing filters as you go, and every match in view is
+highlighted. `Enter` jumps to the next match and the bar shows `(n/m)`;
+`Esc` closes the bar and the highlights. The search is remembered: `F3` and
+`Shift-F3` go to the next and previous match with the bar closed, and say
+which in the status line. In the editor a match is where the cursor goes.
 
 The query is a regular expression, matched without regard to case: `colou?r`
 finds both spellings, `^## ` finds the second-level headings, `\d{4}` finds a
@@ -116,18 +121,19 @@ look-around are not supported.
 
 ### The outline
 
-`o` opens a panel of every heading down the left of the screen, indented by
-level, with the heading nearest the top of the focused window marked. `j`/`k`
-or the arrows move, `Enter` jumps to that heading and closes the panel, `o` or
-`Esc` close it without moving. `[` and `]` step through headings without
-opening the panel.
+`Ctrl-T` opens a panel of every heading down the left of the screen, indented
+by level, with the heading nearest the top of the focused window marked. The
+arrows move, `Enter` jumps to that heading and closes the panel, `Ctrl-T` or
+`Esc` close it without moving. `Alt-Up` and `Alt-Down` step through headings
+without opening the panel.
 
 ### Links
 
-`L` lists every link in the document: the text, an arrow, and the target.
-`→` marks a local file, `↗` an external URL. `j`/`k` move, `Enter` follows
-the selected link in this window, `v` opens it in a new window to the right,
-`s` in one below, `y` copies its target, `Esc` or `q` closes the list.
+`Ctrl-L` lists every link in the document: the text, an arrow, and the
+target. `→` marks a local file, `↗` an external URL. The arrows move, `Enter`
+follows the selected link in this window, `Alt-V` opens it in a new window to
+the right, `Alt-S` in one below, `Ctrl-C` copies its target, `Esc` closes the
+list.
 
 Following a local link opens the file, or offers to create it if there is no
 such file (`y` or `Enter` creates it beside the current file; `n`, `q` or
@@ -143,11 +149,12 @@ A bare name with no extension then tries `name.md` beside the file, then any
 ### Footnotes and images
 
 Footnotes render as `[1]`, `[2]` in the text and gather at the end of the
-document under a rule. `F` jumps from the first reference at or below the top
+document under a rule. The footnote jump goes from the first reference at or below the top
 of the window to its definition, and from a definition back to its first
-reference. A footnote defined but never referenced does not render at all.
+reference; `:footnote-jump` in the palette or on the command line, with no
+key of its own. A footnote defined but never referenced does not render at all.
 
-Images render as `[image: alt text]` placeholders. `M` scrolls the next
+Images render as `[image: alt text]` placeholders. `Alt-I` scrolls the next
 placeholder to the top of the window and shows its target in the status
 message, cycling through the document's images.
 
@@ -156,21 +163,22 @@ the picture itself is drawn under its placeholder, as wide as it is up to
 the pane's width and at most half the pane tall, keeping its shape. It
 scrolls with the text and is cropped at the top of the pane. PNG and JPEG
 are decoded; a file that is missing or will not decode stays a placeholder,
-and `M` says why. A URL is never fetched. Nothing is drawn under tmux, which
+and `Alt-I` says why. A URL is never fetched. Nothing is drawn under tmux, which
 does not pass the pictures through by default, and `images = "off"` in the
 config keeps the placeholders everywhere; `images = "kitty"` draws even where
 the environment does not say the terminal can.
 
 ### Statistics and problems
 
-`S` shows the word count, character count, source line count and an estimated
-reading time at about 200 words a minute. Any key closes it.
+`:stats`, from the palette or the command line, shows the word count,
+character count, source line count and an estimated reading time at about
+200 words a minute. Any key closes it.
 
-`D` lists the problems emi can see in the source: a code fence that never
-closes, a table row whose cell count disagrees with its delimiter row, a
-link to a local file that does not exist, and a word the spellchecker does
-not know. `j`/`k` move, `Enter` jumps to the line, `a` adds the selected
-misspelling to your word list, `Esc` or `q` closes. Problems are listed in
+`Ctrl-D` lists the problems emi can see in the source: a code fence that
+never closes, a table row whose cell count disagrees with its delimiter row,
+a link to a local file that does not exist, and a word the spellchecker does
+not know. `Up`/`Down` move, `Enter` jumps to the line, `Ctrl-A` adds the
+selected misspelling to your word list, `Esc` closes. Problems are listed in
 line order, and nothing inside a fenced code block is a problem.
 
 ### Spelling
@@ -184,8 +192,8 @@ to its own file. A word that is one letter, all capitals or has a capital
 inside it (an acronym, a name, an identifier) is left alone. The problems
 list's title names the checker, as `spelling: hunspell -l`.
 
-Your own words live in `words` beside the config file, one per line; `a` on
-a spelling problem appends to it. A lowercase word in the list also covers
+Your own words live in `words` beside the config file, one per line;
+`Ctrl-A` on a spelling problem appends to it. A lowercase word in the list also covers
 its capitalized form at the start of a sentence. `spell = false` in the
 config turns the pass off, and `spell_command` names a checker of your own,
 such as `hunspell -d en_GB -l`; see the configuration section.
@@ -194,19 +202,18 @@ such as `hunspell -d en_GB -l`; see the configuration section.
 
 | Key | Does |
 | --- | --- |
-| `Tab`, `Shift-Tab` | next and previous tab |
-| `1`–`9` | go to that tab |
-| `Ctrl-P` | fuzzy file picker |
+| `Tab`, `Shift-Tab` | next and previous tab (in the reader; in the editor `Tab` is a tab) |
+| `Ctrl-PgDn`, `Ctrl-PgUp` | next and previous tab, anywhere |
+| `Alt-1`..`Alt-9` | go to that tab |
+| `Ctrl-O` | fuzzy file picker |
 | `Ctrl-B` | file browser |
-| `Ctrl-F` | search every file under the tree root |
-| `Ctrl-W s` | split: a new window below, on the same file |
-| `Ctrl-W v` | split: a new window to the right |
-| `Ctrl-W w`, `Ctrl-W p` | focus the next, previous window |
-| `Ctrl-W q` | close the focused window |
-| `Ctrl-W o` | keep only the focused window |
-| `Ctrl-W +`, `Ctrl-W -` | taller, shorter |
-| `Ctrl-W <`, `Ctrl-W >` | narrower, wider |
-| `Ctrl-W =` | make every window the same size |
+| `Ctrl-G` | search every file under the tree root |
+| `Alt-S` | split: a new window below, on the same file |
+| `Alt-V` | split: a new window to the right |
+| `F6`, `Shift-F6` | focus the next, previous window |
+| `Ctrl-W` | close the focused window |
+| `:keep-only` | keep only the focused window |
+| `:taller`, `:shorter`, `:wider`, `:narrower`, `:equalize` | resize, from the palette or the command line; the mouse drags a border too |
 
 A **view** is one tab: a file plus a scroll position, a wrap setting and, in
 the editor, a cursor. A **window** is a view on screen. Views that are not in a
@@ -224,93 +231,66 @@ all work within it.
 
 ### The picker
 
-`Ctrl-P` lists every markdown file under the root. Type to filter: every
+`Ctrl-O` lists every markdown file under the root. Type to filter: every
 character you type must appear in the path, in order. `↑`/`↓` move, `Enter`
 opens the file in the focused window, `Backspace` edits the filter, `Esc`
-closes. Letters are filter text here, so `j` and `k` do not move.
+closes.
 
 ### The browser
 
 `Ctrl-B` lists the directory of the current file: subdirectories first,
-then markdown files. `j`/`k` or the arrows move, `Enter` opens a file or enters
-a directory, `h` or `Backspace` goes up a directory, `Esc` or `q` closes.
+then markdown files. `Up`/`Down` move, `Enter` or `Right` opens a file or
+enters a directory, `Left` or `Backspace` goes up a directory, `Esc` closes.
 
 ### Cross-file search
 
-`Ctrl-F` searches every markdown file under the root as you type and lists the
-hits with the file and line. `↑`/`↓` move, `Enter` opens that file at that
-line, `Esc` closes. As in the picker, letters are search text, and the
-search is literal rather than a regular expression: it runs over every file
-in the tree on every keystroke.
+`Ctrl-G` searches every markdown file under the root as you type and lists
+the hits with the file and line. `↑`/`↓` move, `Enter` opens that file at
+that line, `Esc` closes. The search is literal rather than a regular
+expression: it runs over every file in the tree on every keystroke.
 
 ## Editing
 
-`i` from the reader drops into the source at the line you were looking at.
-`Esc` from the editor returns to the reader, which re-renders the document
-from the buffer. Nothing is written to disk until you ask.
+`Enter`, `F2` or `Ctrl-E` from the reader drops into the source at the line
+you were looking at. `Esc`, `F2` or `Ctrl-E` from the editor returns to the
+reader, which re-renders the document from the buffer. Nothing is written to
+disk until you ask.
 
-### The vim keymap
-
-This is the default. The editor has three modes: **normal** (motions and
-operators), **insert** (typing) and **visual** (a selection). The status line
-names the current one.
-
-From the reader, `i`, `a`, `I`, `A` and `O` enter insert mode; `v` and `V`
-enter visual mode; `:` opens the command line. `o` does not: the reader
-spends it on the outline.
-
-Normal mode:
+The editor has one state. Typing inserts; there is no mode to enter first and
+none to leave. The status line reads `EDIT`, or `SELECT` while something is
+selected.
 
 | Key | Does |
 | --- | --- |
-| `h`, `j`, `k`, `l`, arrows | move |
-| `0`, `$`, `Home`, `End` | start and end of line |
-| `w`, `b`, `e` | next word, previous word, end of word |
-| `gg`, `G` | first line, last line (`G` with a count goes to that line) |
-| `PgUp`, `PgDn` | scroll a page |
-| `i`, `a` | insert before, after the cursor |
-| `I`, `A` | insert at the start, the end of the line |
-| `o`, `O` | open a line below, above |
-| `x` | delete the character under the cursor |
-| `d` + motion, `dd` | delete to the motion, delete the line |
-| `c` + motion, `cc` | change: delete, then insert |
-| `y` + motion, `yy` | yank (copy) to the motion, yank the line |
-| `p`, `P` | paste after, before (a yanked line pastes as a line) |
-| `v`, `V` | visual mode, by character or by line |
-| `u`, `Ctrl-R` | undo, redo |
+| typing | inserts at the cursor, replacing the selection if there is one |
+| `Enter`, `Tab` | break the line, insert a tab |
+| `Backspace`, `Delete` | delete before or under the cursor, or the selection |
+| arrows | move |
+| `Ctrl-Left`, `Ctrl-Right` | move by word |
+| `Home`, `End` | start and end of the line |
+| `Ctrl-Home`, `Ctrl-End` | start and end of the file |
+| `PgUp`, `PgDn` | move a page |
+| `Shift` + any of those | select from where the cursor was |
+| `Ctrl-A` | select all |
+| `Ctrl-C`, `Ctrl-X` | copy, cut the selection, or the line when nothing is selected |
+| `Ctrl-V` | paste, replacing the selection if there is one |
+| `Ctrl-K` | delete the line |
+| `Ctrl-Z`, `Ctrl-Y` | undo, redo |
+| `Ctrl-F` | find in the source; `F3`, `Shift-F3` next and previous match |
 | `Ctrl-S` | save |
-| `:` | the command line |
-| `Esc` | back to the reader |
+| `Esc`, `F2`, `Ctrl-E` | back to the reader |
 
-A count before a motion or an operator repeats it: `3j`, `d2w`, `5x`. The
-motions that take an operator are `h`, `j`, `k`, `l`, `0`, `$`, `w`, `b`, `e`
-and `G`.
-
-Insert mode: typing inserts; `Enter` breaks the line; `Tab` inserts a tab;
-`Backspace` and `Delete` delete; the arrows, `Home` and `End` move; `Ctrl-S`
-saves; `Esc` returns to normal mode.
-
-Visual mode: `h`, `j`, `k`, `l`, `w` and `b` extend the selection; `d` or `x`
-deletes it, `y` yanks it, `c` deletes it and enters insert mode; `v`, `V` or
-`Esc` leaves it.
-
-### The modeless keymap
-
-`emi --keymap=modeless`, or `keymap = "modeless"` in the config file, for
-anyone who would rather not learn vim.
-
-Reading works as above, except that `e` or `F2` enters the editor and `:`
-opens the command line. In the editor: typing edits; arrows, `Home`, `End`,
-`PgUp` and `PgDn` move (the page keys move five lines); `Enter`, `Tab`,
-`Backspace` and `Delete` do what they say; `Ctrl-U` undoes and `Ctrl-R`
-redoes; `Ctrl-C` copies the current line; `Ctrl-V` pastes; `Ctrl-S` saves;
-`Esc` returns to the reader.
+A selection runs from where it started to the cursor, and a movement without
+`Shift` drops it. The chords that work everywhere - the palette, the picker,
+the browser, the tabs, the windows, quitting - work here too; `:` types a
+colon, so the command line is the reader's and the palette's.
 
 ### Undo
 
 Every edit is one undo step, including every typed character and every
-checkbox toggle. `u` walks back, `Ctrl-R` forward; redo is lost once you make
-a new edit. History is per file, so two windows on one file share it.
+checkbox toggle; replacing a selection by typing or pasting is one step too.
+`Ctrl-Z` walks back, `Ctrl-Y` forward; redo is lost once you make a new
+edit. History is per file, so two windows on one file share it.
 
 ### Saving and quitting
 
@@ -322,9 +302,10 @@ because a tick made while reading is a change you meant to keep. It is still
 one undo step; undoing it leaves the file modified against disk until the
 next save, which `[+]` shows.
 
-`q` or `Esc` in the reader quits. With unsaved edits, a prompt names the files
-and waits: `w` writes them all and quits, `q` quits without writing, and any
-other key cancels. `:q!` quits without asking.
+`Ctrl-Q` quits, from anywhere. With unsaved edits, a prompt names the files
+and waits: `s` saves them all and quits, `q` quits without writing, and `Esc`
+or any other key cancels. `:q!` quits without asking. `Esc` never quits: it
+closes whatever is open, and with nothing open does nothing.
 
 ### Tasks
 
@@ -334,19 +315,20 @@ real task line is toggled: a `[ ]` in prose is left alone.
 
 ## Find and replace
 
-`R` opens a find-and-replace across every open file. It has a **Find** field,
-a **Replace** field and a **list** of occurrences. `Tab` and `Shift-Tab` move
-between the three; typing edits the field you are in, and `Enter` in a field
-moves to the list. In the list, `j`/`k` or the arrows move, `Space` ticks or
-unticks an occurrence, `a` ticks or unticks all of them, and `Enter` asks for
-confirmation; `y` or `Enter` then replaces every ticked occurrence and writes
-the files, `n` or `Esc` declines. `Esc` or `q` in the list closes the overlay.
+`Ctrl-R` opens a find-and-replace across every open file. It has a **Find**
+field, a **Replace** field and a **list** of occurrences. `Tab` and
+`Shift-Tab` move between the three; typing edits the field you are in, and
+`Enter` in a field moves to the list. In the list, the arrows move, `Space`
+ticks or unticks an occurrence, `Ctrl-A` ticks or unticks all of them, and
+`Enter` asks for confirmation; `y` or `Enter` then replaces every ticked
+occurrence and writes the files, `n` or `Esc` declines. `Esc` in the list
+closes the overlay.
 Matching is literal and case-sensitive.
 
 ## The command line and the palette
 
 `:` opens a command line on the focused window's last row. Type a command
-name and `Enter`; `Backspace` edits, `Esc` cancels. `F1` or `Ctrl-Shift-P`
+name and `Enter`; `Backspace` edits, `Esc` cancels. `F1` or `Ctrl-P`
 opens the **palette**, which lists every command with its description and
 key. Type to filter it, `↑`/`↓` (or `PgUp`/`PgDn`) move, `Enter` runs,
 `Esc` closes.
@@ -358,49 +340,52 @@ to a key in the config file.
 | --- | --- | --- |
 | `:save`, `:w` | `Ctrl-S` | write this file |
 | `:save-all`, `:wall` | | write every changed file |
-| `:quit`, `:q` | `q` | leave, asking about unsaved changes |
+| `:quit`, `:q` | `Ctrl-Q` | leave, asking about unsaved changes |
 | `:quit-force`, `:q!` | | leave without writing anything |
 | `:copy-plain`, `:copy plain` | | copy the rendered view as plain text |
 | `:copy-ansi`, `:copy ansi` | | copy the rendered view with color |
 | `:copy-source`, `:copy source` | | copy the raw source |
 | `:export-html`, `:export html` | | write this file as standalone HTML |
 | `:export-pdf`, `:export pdf` | | write this file as a PDF, through a converter |
-| `:next-view`, `:previous-view` | `Tab`, `Shift-Tab` | focus the next, previous view |
-| `:split-below`, `:split-right` | `Ctrl-W s`, `Ctrl-W v` | split the window |
-| `:close-window` | `Ctrl-W q` | close the focused window |
-| `:keep-only` | `Ctrl-W o` | close every other window |
-| `:next-window`, `:previous-window` | `Ctrl-W w`, `Ctrl-W p` | focus the next, previous window |
-| `:equalize` | `Ctrl-W =` | make every window the same size |
-| `:scroll-down`, `:scroll-up` | `j`, `k` | scroll one line |
+| `:next-view`, `:previous-view` | `Ctrl-PgDn`, `Ctrl-PgUp` (`Tab`, `Shift-Tab` in the reader) | focus the next, previous view |
+| `:split-below`, `:split-right` | `Alt-S`, `Alt-V` | split the window |
+| `:close-window` | `Ctrl-W` | close the focused window |
+| `:keep-only` | | close every other window |
+| `:next-window`, `:previous-window` | `F6`, `Shift-F6` | focus the next, previous window |
+| `:equalize` | | make every window the same size |
+| `:taller`, `:shorter`, `:wider`, `:narrower` | | resize the focused window |
+| `:scroll-down`, `:scroll-up` | `Down`, `Up` | scroll one line |
 | `:page-down`, `:page-up` | `PgDn`, `PgUp` | scroll one page |
-| `:top`, `:bottom` | `Home`, `End` (vim: `gg`, `G`) | go to the top, the end |
-| `:toggle-wrap` | `z` | soft wrap on or off for this view |
-| `:toggle-frontmatter` | `f` | collapse or expand the frontmatter |
-| `:outline` | `o` | the heading outline |
-| `:footnote-jump` | `F` | between a footnote and its definition |
-| `:image-path` | `M` | reveal the next image's path |
-| `:next-heading`, `:previous-heading` | `]`, `[` | jump to a heading |
-| `:search` | `/` | search this file |
-| `:stats` | `S` | reading statistics |
-| `:diagnostics` | `D` | problems in this document |
-| `:links` | `L` | this document's links |
-| `:replace` | `R` | find and replace across open files |
+| `:top`, `:bottom` | `Home`, `End` | go to the top, the end |
+| `:toggle-wrap` | `Alt-W` | soft wrap on or off for this view |
+| `:toggle-frontmatter` | `Alt-F` | collapse or expand the frontmatter |
+| `:outline` | `Ctrl-T` | the heading outline |
+| `:footnote-jump` | | between a footnote and its definition |
+| `:image-path` | `Alt-I` | reveal the next image's path |
+| `:next-heading`, `:previous-heading` | `Alt-Down`, `Alt-Up` | jump to a heading |
+| `:search` | `Ctrl-F` | search this file |
+| `:find-next`, `:find-previous` | `F3`, `Shift-F3` | the next, previous match of the last search |
+| `:stats` | | reading statistics |
+| `:diagnostics` | `Ctrl-D` | problems in this document |
+| `:links` | `Ctrl-L` | this document's links |
+| `:replace` | `Ctrl-R` | find and replace across open files |
 | `:toggle-task` | `Space` | tick the first task checkbox in view |
-| `:picker` | `Ctrl-P` | fuzzy file picker |
+| `:picker` | `Ctrl-O` | fuzzy file picker |
 | `:browser` | `Ctrl-B` | file browser |
-| `:cross-file-search` | `Ctrl-F` | search every file in the tree |
-| `:edit` | `i` | edit the source |
+| `:cross-file-search` | `Ctrl-G` | search every file in the tree |
+| `:edit` | `Enter` | edit the source |
 | `:read` | `Esc` | back to the rendered view |
-| `:undo`, `:redo` | `u`, `Ctrl-R` | undo, redo |
-| `:yank-line` | `yy` | copy this line |
-| `:paste`, `:paste-before` | `p`, `P` | paste after, before the cursor |
-| `:copy` | `Ctrl-C` | copy the selection, or this line (modeless) |
+| `:undo`, `:redo` | `Ctrl-Z`, `Ctrl-Y` | undo, redo |
+| `:paste` | `Ctrl-V` | paste at the cursor |
+| `:copy` | `Ctrl-C` | copy the selection, or this line |
+| `:cut` | `Ctrl-X` | cut the selection, or this line |
+| `:select-all` | `Ctrl-A` | select the whole file |
+| `:delete-line` | `Ctrl-K` | delete this line |
 | `:theme-default`, `:theme-light`, `:theme-minimal` | | switch theme for this run |
-| `:keymap-vim`, `:keymap-modeless` | | switch keymap for this run |
 | `:save-session` | | remember these files, windows and cursors |
 | `:clear-session` | | forget the saved session |
 
-A theme or keymap switched this way lasts for the run; the config file is not
+A theme switched this way lasts for the run; the config file is not
 rewritten.
 
 ## The mouse
@@ -421,15 +406,16 @@ turns mouse handling off entirely.
 
 Copying is in-band: emi writes the clipboard through the terminal (OSC 52), so
 it reaches your desktop clipboard even over ssh, and under tmux with
-`set-clipboard on`. `yy`, `y` + motion and `y` in visual mode copy source;
-`:copy plain` copies the rendered document as text, `:copy ansi` with the
-reader's colors, and `:copy source` the raw file.
+`set-clipboard on`. `Ctrl-C` and `Ctrl-X` in the editor copy or cut the
+selection, or the line; `:copy plain` copies the rendered document as text,
+`:copy ansi` with the reader's colors, and `:copy source` the raw file.
 
 Pasting is the one thing emi runs another program for, because no terminal
-escape sequence can read a clipboard back. `p` and `P` paste what emi last
-copied; with nothing copied this session they ask the system clipboard through
-`pbpaste`, `wl-paste` or `xclip`, whichever is present, and do nothing if none
-is.
+escape sequence can read a clipboard back. `Ctrl-V` asks the system clipboard
+through `pbpaste`, `wl-paste` or `xclip`, whichever is present, and falls
+back to what emi last copied itself, so a copy made in another program is
+never shadowed by a stale one from inside emi, and a terminal with no helper
+still pastes emi's own copies.
 
 ## Export
 
@@ -455,7 +441,6 @@ names the file.
 
 | Key | Default | Does |
 | --- | --- | --- |
-| `keymap` | `"vim"` | or `"modeless"` (`"cua"` is the same) |
 | `theme` | `"default"` | or `"light"`, or `"minimal"` (weight and style, no color); `"catppuccin"` is `"default"` |
 | `wrap` | `true` | whether a new view soft-wraps |
 | `mouse` | `true` | whether emi handles the mouse |
@@ -465,7 +450,7 @@ names the file.
 | `tab_width` | `4` | columns a tab is drawn across, in the editor and in code blocks |
 | `root` | the first file's directory | the tree root; `~` expands |
 | `[export] pdf_command` | unset | a converter template with `{html}` and `{pdf}` |
-| `[keys.normal]`, `[keys.insert]` | | key = command name, by mode |
+| `[keys.reader]`, `[keys.editor]` | | key = command name, for the reader and the editor |
 
 [CONFIG_EXAMPLES.md](CONFIG_EXAMPLES.md) has the precedence rules, the
 keybinding syntax and worked examples.
@@ -497,7 +482,7 @@ autolinks. On top of that:
   one section. Four levels deep, and a file that would embed itself, directly
   or around a loop, is reported in place rather than followed.
 - **Frontmatter.** A leading `---` YAML block, shown dimmed and collapsible.
-- **Images.** As `[image: alt]` placeholders; `M` reveals the target.
+- **Images.** As `[image: alt]` placeholders; `Alt-I` reveals the target.
 - **Syntax highlighting** in fenced code blocks naming AutoIt (`au3`), C, C++
   (`cpp`), C# (`cs`), Markdown (`md`), Python (`py`), Rust (`rs`), shell
   (`sh`, `bash`), JSON, TOML or YAML (`yml`). A fence naming anything else
@@ -512,6 +497,13 @@ as `tab_width` columns, the same width the editor gives it.
 every color to it: 24-bit where the terminal says so, else 256, else 16. The
 `minimal` theme uses no color at all, only bold, italic and underline, so it
 cannot clash with a terminal's own palette.
+
+**Keys.** emi asks the terminal for the kitty keyboard protocol at startup
+when the terminal says it has it (kitty, Ghostty, WezTerm, foot). Under it
+every modified key arrives unambiguously: `Shift-F3`, `Shift-Tab`, `Alt`
+chords and a lone `Esc`. Elsewhere most of the keymap still works, but a
+terminal's own encoding of `Shift-F3` is the same bytes as a cursor-position
+report and never reaches emi; `:find-previous` is the fallback there.
 
 **Pictures.** The kitty graphics protocol, decided from the environment:
 `TERM=xterm-kitty` or `xterm-ghostty`, `KITTY_WINDOW_ID`, `KONSOLE_VERSION`,

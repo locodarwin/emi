@@ -58,7 +58,7 @@ fn every_highlighted_language_is_in_the_manual() {
 #[test]
 fn every_flag_is_in_the_manual() {
     let text = manual();
-    for flag in ["--keymap", "--theme", "--version", "--help", "EMI_KEYMAP"] {
+    for flag in ["--theme", "--version", "--help"] {
         assert!(text.contains(flag), "{flag} is missing from MANUAL.md");
     }
 }

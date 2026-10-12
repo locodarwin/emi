@@ -640,7 +640,7 @@ fn capture_editor(
         .map_or(0, |text| text.chars().count())
         + 1;
     let status = EditStatus {
-        mode: if mode == "INSERT" { "INSERT" } else { "NORMAL" },
+        mode: if mode == "SELECT" { "SELECT" } else { "EDIT" },
         line: line + 1,
         col: col + 1,
         total_lines,
@@ -709,56 +709,28 @@ fn golden_editor_pane_at_all_sizes() {
     let source = "# Title\n\nA paragraph of prose.\n\n- [ ] a task\n- [x] a done task\n\n\
                   ```rust\nfn main() {}\n```\n";
     for &(w, h) in SIZES {
-        check_editor("edit", source, w, h, (2, 4), 0, 0, "INSERT", false);
+        check_editor("edit", source, w, h, (2, 4), 0, 0, "EDIT", false);
     }
 }
 
 #[test]
 fn golden_editor_shows_the_modified_marker() {
     let source = "# Title\n\nSome text.\n";
-    check_editor(
-        "edit.modified",
-        source,
-        60,
-        12,
-        (2, 5),
-        0,
-        0,
-        "INSERT",
-        true,
-    );
-}
-
-#[test]
-fn golden_editor_normal_mode_cursor() {
-    // Normal mode rests on a character rather than past the end of a line, and
-    // the status line reads NORMAL.
-    let source = "# Title\n\nSome text.\n";
-    check_editor("edit.normal", source, 60, 12, (2, 3), 0, 0, "NORMAL", false);
+    check_editor("edit.modified", source, 60, 12, (2, 5), 0, 0, "EDIT", true);
 }
 
 #[test]
 fn golden_editor_cursor_past_end_of_line() {
     // An insert cursor can rest one past the last char, over blank space.
     let source = "abc\ndef\n";
-    check_editor("edit.eol", source, 60, 12, (1, 3), 0, 0, "INSERT", false);
+    check_editor("edit.eol", source, 60, 12, (1, 3), 0, 0, "EDIT", false);
 }
 
 #[test]
 fn golden_editor_horizontal_pan_and_scroll() {
     let source = "short\n- a list item that runs well past the pane width so it must pan\ntail\n";
-    check_editor(
-        "edit.xscroll",
-        source,
-        40,
-        12,
-        (1, 30),
-        0,
-        20,
-        "INSERT",
-        true,
-    );
-    check_editor("edit.scroll", source, 40, 12, (2, 4), 1, 0, "INSERT", true);
+    check_editor("edit.xscroll", source, 40, 12, (1, 30), 0, 20, "EDIT", true);
+    check_editor("edit.scroll", source, 40, 12, (2, 4), 1, 0, "EDIT", true);
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -799,7 +771,7 @@ fn capture_editor_with_selection(
         .map_or(0, |text| text.chars().count())
         + 1;
     let status = EditStatus {
-        mode: if mode == "INSERT" { "INSERT" } else { "NORMAL" },
+        mode: if mode == "SELECT" { "SELECT" } else { "EDIT" },
         line: line + 1,
         col: col + 1,
         total_lines,
@@ -885,11 +857,11 @@ fn check_editor_selection(
 }
 
 #[test]
-fn golden_editor_visual_selection() {
+fn golden_editor_selection() {
     let source = "alpha beta gamma\ndelta epsilon\nzeta\n";
     // A characterwise selection inside one line.
     check_editor_selection(
-        "edit.visual",
+        "edit.select",
         source,
         60,
         12,
@@ -897,11 +869,11 @@ fn golden_editor_visual_selection() {
         ((0, 6), (0, 9)),
         0,
         0,
-        "NORMAL",
+        "SELECT",
     );
     // A selection spanning lines: the middle row is covered whole.
     check_editor_selection(
-        "edit.visual.multi",
+        "edit.select.multi",
         source,
         60,
         12,
@@ -909,7 +881,7 @@ fn golden_editor_visual_selection() {
         ((0, 6), (1, 5)),
         0,
         0,
-        "NORMAL",
+        "SELECT",
     );
 }
 
@@ -917,10 +889,10 @@ fn golden_editor_visual_selection() {
 /// editor translates both ends through `selection_columns`; before it did,
 /// the highlight sat beside the characters it covered.
 #[test]
-fn golden_editor_visual_selection_over_wide_text() {
+fn golden_editor_selection_over_wide_text() {
     let source = "a\t日本語 and more\nplain second line\n";
     check_editor_selection(
-        "edit.visual.wide",
+        "edit.select.wide",
         source,
         40,
         8,
@@ -928,15 +900,15 @@ fn golden_editor_visual_selection_over_wide_text() {
         ((0, 2), (0, 5)),
         0,
         0,
-        "NORMAL",
+        "SELECT",
     );
 }
 
 #[test]
-fn golden_editor_visual_selection_with_pan() {
+fn golden_editor_selection_with_pan() {
     let source = "a long line that runs past the pane width so it must pan sideways\n";
     check_editor_selection(
-        "edit.visual.pan",
+        "edit.select.pan",
         source,
         40,
         10,
@@ -944,7 +916,7 @@ fn golden_editor_visual_selection_with_pan() {
         ((0, 20), (0, 25)),
         0,
         15,
-        "NORMAL",
+        "SELECT",
     );
 }
 

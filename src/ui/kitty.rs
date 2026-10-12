@@ -33,6 +33,29 @@ pub fn detect(env: impl Fn(&str) -> Option<String>) -> bool {
         .is_some_and(|program| matches!(program.as_str(), "WezTerm" | "ghostty" | "kitty"))
 }
 
+/// Whether the terminal, as the environment describes it, speaks the kitty
+/// keyboard protocol: kitty, Ghostty, WezTerm and foot do. Under it every
+/// modified key arrives unambiguously - `Shift-F3`, which a terminal's own
+/// encoding makes indistinguishable from a cursor-position report, a lone
+/// `Esc`, `Shift-Tab`. Asked for from the environment rather than queried,
+/// for the reason [`detect`] is: the reply would come through the key
+/// input, and a terminal that never answers would hold the start.
+pub fn keyboard_protocol(env: impl Fn(&str) -> Option<String>) -> bool {
+    if env("TMUX").is_some_and(|value| !value.is_empty()) {
+        return false;
+    }
+    if env("TERM").is_some_and(|term| {
+        term == "xterm-kitty" || term == "xterm-ghostty" || term == "foot" || term == "foot-extra"
+    }) {
+        return true;
+    }
+    if env("KITTY_WINDOW_ID").is_some() {
+        return true;
+    }
+    env("TERM_PROGRAM")
+        .is_some_and(|program| matches!(program.as_str(), "WezTerm" | "ghostty" | "kitty"))
+}
+
 /// One image on screen: which, where, how big, and how much of its top is
 /// cut off by the scroll.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -182,6 +205,24 @@ mod tests {
             ("TMUX", "/tmp/tmux-1000/default,1,0")
         ])));
         assert!(!detect(env(&[])));
+    }
+
+    #[test]
+    fn the_keyboard_protocol_is_asked_for_where_it_is_spoken() {
+        use super::keyboard_protocol;
+        assert!(keyboard_protocol(env(&[("TERM", "xterm-kitty")])));
+        assert!(keyboard_protocol(env(&[("TERM", "foot")])));
+        assert!(keyboard_protocol(env(&[
+            ("TERM", "xterm-256color"),
+            ("TERM_PROGRAM", "WezTerm")
+        ])));
+        assert!(!keyboard_protocol(env(&[("TERM", "xterm-256color")])));
+        assert!(!keyboard_protocol(env(&[
+            ("TERM", "xterm-kitty"),
+            ("TMUX", "/tmp/tmux-1000/default,1,0")
+        ])));
+        // Konsole draws pictures but does not speak the keyboard protocol.
+        assert!(!keyboard_protocol(env(&[("KONSOLE_VERSION", "230800")])));
     }
 
     #[test]

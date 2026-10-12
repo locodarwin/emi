@@ -18,7 +18,7 @@
 //! be the same word in all three places.
 
 use crate::app::{App, Mode, SplitMode};
-use crate::window::Direction;
+use crate::window::{Axis, Direction, Grow};
 
 /// What running a command did.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -55,6 +55,10 @@ pub enum Command {
     NextWindow,
     PreviousWindow,
     Equalize,
+    Taller,
+    Shorter,
+    Wider,
+    Narrower,
     // -- reading --
     ScrollDown,
     ScrollUp,
@@ -84,16 +88,17 @@ pub enum Command {
     BackToReading,
     Undo,
     Redo,
-    YankLine,
     Paste,
-    PasteBefore,
     CopySelection,
+    Cut,
+    SelectAll,
+    DeleteLine,
+    FindNext,
+    FindPrevious,
     // -- appearance --
     ThemeDefault,
     ThemeLight,
     ThemeMinimal,
-    KeymapVim,
-    KeymapModeless,
     SaveSession,
     ClearSession,
 }
@@ -129,7 +134,7 @@ pub const TABLE: &[Spec] = &[
         command: Command::Quit,
         name: "quit",
         description: "Leave, asking about unsaved changes",
-        keys: "q",
+        keys: "Ctrl-Q",
     },
     Spec {
         command: Command::QuitForce,
@@ -171,67 +176,91 @@ pub const TABLE: &[Spec] = &[
         command: Command::NextView,
         name: "next-view",
         description: "Focus the next view",
-        keys: "Tab",
+        keys: "Ctrl-PgDn",
     },
     Spec {
         command: Command::PreviousView,
         name: "previous-view",
         description: "Focus the previous view",
-        keys: "Shift-Tab",
+        keys: "Ctrl-PgUp",
     },
     Spec {
         command: Command::SplitBelow,
         name: "split-below",
         description: "Split the window below",
-        keys: "Ctrl-W s",
+        keys: "Alt-S",
     },
     Spec {
         command: Command::SplitRight,
         name: "split-right",
         description: "Split the window to the right",
-        keys: "Ctrl-W v",
+        keys: "Alt-V",
     },
     Spec {
         command: Command::CloseWindow,
         name: "close-window",
         description: "Close the focused window",
-        keys: "Ctrl-W q",
+        keys: "Ctrl-W",
     },
     Spec {
         command: Command::KeepOnly,
         name: "keep-only",
         description: "Close every other window",
-        keys: "Ctrl-W o",
+        keys: "",
     },
     Spec {
         command: Command::NextWindow,
         name: "next-window",
         description: "Focus the next window",
-        keys: "Ctrl-W w",
+        keys: "F6",
     },
     Spec {
         command: Command::PreviousWindow,
         name: "previous-window",
         description: "Focus the previous window",
-        keys: "Ctrl-W p",
+        keys: "Shift-F6",
     },
     Spec {
         command: Command::Equalize,
         name: "equalize",
         description: "Make every window the same size",
-        keys: "Ctrl-W =",
+        keys: "",
+    },
+    Spec {
+        command: Command::Taller,
+        name: "taller",
+        description: "Make the focused window taller",
+        keys: "",
+    },
+    Spec {
+        command: Command::Shorter,
+        name: "shorter",
+        description: "Make the focused window shorter",
+        keys: "",
+    },
+    Spec {
+        command: Command::Wider,
+        name: "wider",
+        description: "Make the focused window wider",
+        keys: "",
+    },
+    Spec {
+        command: Command::Narrower,
+        name: "narrower",
+        description: "Make the focused window narrower",
+        keys: "",
     },
     Spec {
         command: Command::ScrollDown,
         name: "scroll-down",
         description: "Scroll down one line",
-        keys: "j",
+        keys: "Down",
     },
     Spec {
         command: Command::ScrollUp,
         name: "scroll-up",
         description: "Scroll up one line",
-        keys: "k",
+        keys: "Up",
     },
     Spec {
         command: Command::PageDown,
@@ -261,73 +290,85 @@ pub const TABLE: &[Spec] = &[
         command: Command::ToggleWrap,
         name: "toggle-wrap",
         description: "Turn soft wrap on or off for this view",
-        keys: "z",
+        keys: "Alt-W",
     },
     Spec {
         command: Command::ToggleFrontmatter,
         name: "toggle-frontmatter",
         description: "Collapse or expand the frontmatter block",
-        keys: "f",
+        keys: "Alt-F",
     },
     Spec {
         command: Command::Outline,
         name: "outline",
         description: "Show the heading outline",
-        keys: "o",
+        keys: "Ctrl-T",
     },
     Spec {
         command: Command::FootnoteJump,
         name: "footnote-jump",
         description: "Jump between a footnote and its definition",
-        keys: "F",
+        keys: "",
     },
     Spec {
         command: Command::ImagePath,
         name: "image-path",
         description: "Reveal the next image's path",
-        keys: "M",
+        keys: "Alt-I",
     },
     Spec {
         command: Command::NextHeading,
         name: "next-heading",
         description: "Jump to the next heading",
-        keys: "]",
+        keys: "Alt-Down",
     },
     Spec {
         command: Command::PreviousHeading,
         name: "previous-heading",
         description: "Jump to the previous heading",
-        keys: "[",
+        keys: "Alt-Up",
     },
     Spec {
         command: Command::Search,
         name: "search",
         description: "Search this file",
-        keys: "/",
+        keys: "Ctrl-F",
+    },
+    Spec {
+        command: Command::FindNext,
+        name: "find-next",
+        description: "The next match of the last search",
+        keys: "F3",
+    },
+    Spec {
+        command: Command::FindPrevious,
+        name: "find-previous",
+        description: "The previous match of the last search",
+        keys: "Shift-F3",
     },
     Spec {
         command: Command::Stats,
         name: "stats",
         description: "Reading statistics",
-        keys: "S",
+        keys: "",
     },
     Spec {
         command: Command::Diagnostics,
         name: "diagnostics",
         description: "Problems in this document",
-        keys: "D",
+        keys: "Ctrl-D",
     },
     Spec {
         command: Command::Links,
         name: "links",
         description: "List this document's links",
-        keys: "L",
+        keys: "Ctrl-L",
     },
     Spec {
         command: Command::Replace,
         name: "replace",
         description: "Find and replace across open files",
-        keys: "R",
+        keys: "Ctrl-R",
     },
     Spec {
         command: Command::ToggleTask,
@@ -339,7 +380,7 @@ pub const TABLE: &[Spec] = &[
         command: Command::Picker,
         name: "picker",
         description: "Fuzzy file picker",
-        keys: "Ctrl-P",
+        keys: "Ctrl-O",
     },
     Spec {
         command: Command::Browser,
@@ -351,13 +392,13 @@ pub const TABLE: &[Spec] = &[
         command: Command::CrossFileSearch,
         name: "cross-file-search",
         description: "Search every file in the tree",
-        keys: "Ctrl-F",
+        keys: "Ctrl-G",
     },
     Spec {
         command: Command::EnterEdit,
         name: "edit",
         description: "Edit the source",
-        keys: "i",
+        keys: "Enter",
     },
     Spec {
         command: Command::BackToReading,
@@ -369,37 +410,43 @@ pub const TABLE: &[Spec] = &[
         command: Command::Undo,
         name: "undo",
         description: "Undo the last edit",
-        keys: "u",
+        keys: "Ctrl-Z",
     },
     Spec {
         command: Command::Redo,
         name: "redo",
         description: "Redo the last undone edit",
-        keys: "Ctrl-R",
-    },
-    Spec {
-        command: Command::YankLine,
-        name: "yank-line",
-        description: "Copy this line",
-        keys: "yy",
+        keys: "Ctrl-Y",
     },
     Spec {
         command: Command::Paste,
         name: "paste",
         description: "Paste after the cursor",
-        keys: "p",
-    },
-    Spec {
-        command: Command::PasteBefore,
-        name: "paste-before",
-        description: "Paste before the cursor",
-        keys: "P",
+        keys: "Ctrl-V",
     },
     Spec {
         command: Command::CopySelection,
         name: "copy",
         description: "Copy the selection, or this line",
         keys: "Ctrl-C",
+    },
+    Spec {
+        command: Command::Cut,
+        name: "cut",
+        description: "Cut the selection, or this line",
+        keys: "Ctrl-X",
+    },
+    Spec {
+        command: Command::SelectAll,
+        name: "select-all",
+        description: "Select the whole file",
+        keys: "Ctrl-A",
+    },
+    Spec {
+        command: Command::DeleteLine,
+        name: "delete-line",
+        description: "Delete this line",
+        keys: "Ctrl-K",
     },
     Spec {
         command: Command::ThemeDefault,
@@ -417,18 +464,6 @@ pub const TABLE: &[Spec] = &[
         command: Command::ThemeMinimal,
         name: "theme-minimal",
         description: "Use no color, only weight",
-        keys: "",
-    },
-    Spec {
-        command: Command::KeymapVim,
-        name: "keymap-vim",
-        description: "Use vim keys",
-        keys: "",
-    },
-    Spec {
-        command: Command::KeymapModeless,
-        name: "keymap-modeless",
-        description: "Use modeless keys",
         keys: "",
     },
     Spec {
@@ -566,6 +601,22 @@ impl Command {
                 app.focus_window(-1);
                 Outcome::Done
             }
+            Command::Taller => {
+                app.resize_window(Axis::Height, Grow::Increase);
+                Outcome::Done
+            }
+            Command::Shorter => {
+                app.resize_window(Axis::Height, Grow::Decrease);
+                Outcome::Done
+            }
+            Command::Wider => {
+                app.resize_window(Axis::Width, Grow::Increase);
+                Outcome::Done
+            }
+            Command::Narrower => {
+                app.resize_window(Axis::Width, Grow::Decrease);
+                Outcome::Done
+            }
             Command::Equalize => {
                 app.equalize();
                 Outcome::Done
@@ -662,7 +713,7 @@ impl Command {
                 Outcome::Done
             }
             Command::EnterEdit => {
-                app.set_mode(Mode::Insert);
+                app.set_mode(Mode::Edit);
                 Outcome::Done
             }
             Command::BackToReading => {
@@ -683,20 +734,32 @@ impl Command {
                     Outcome::Unavailable
                 }
             }
-            Command::YankLine => {
-                app.yank_line();
-                Outcome::Done
-            }
             Command::Paste => {
-                app.paste_after(false);
-                Outcome::Done
-            }
-            Command::PasteBefore => {
-                app.paste_after(true);
+                app.paste();
                 Outcome::Done
             }
             Command::CopySelection => {
                 app.copy_selection();
+                Outcome::Done
+            }
+            Command::Cut => {
+                app.cut_selection();
+                Outcome::Done
+            }
+            Command::SelectAll => {
+                app.select_all();
+                Outcome::Done
+            }
+            Command::DeleteLine => {
+                app.delete_line();
+                Outcome::Done
+            }
+            Command::FindNext => {
+                app.find_next(1);
+                Outcome::Done
+            }
+            Command::FindPrevious => {
+                app.find_next(-1);
                 Outcome::Done
             }
             Command::ThemeDefault => {
@@ -709,14 +772,6 @@ impl Command {
             }
             Command::ThemeMinimal => {
                 app.set_theme(crate::core::config::ThemeName::Minimal);
-                Outcome::Done
-            }
-            Command::KeymapVim => {
-                app.set_keymap(crate::core::config::Keymap::Vim);
-                Outcome::Done
-            }
-            Command::KeymapModeless => {
-                app.set_keymap(crate::core::config::Keymap::Modeless);
                 Outcome::Done
             }
             Command::SaveSession => {
@@ -783,6 +838,10 @@ mod tests {
         Command::NextWindow,
         Command::PreviousWindow,
         Command::Equalize,
+        Command::Taller,
+        Command::Shorter,
+        Command::Wider,
+        Command::Narrower,
         Command::ScrollDown,
         Command::ScrollUp,
         Command::PageDown,
@@ -797,6 +856,8 @@ mod tests {
         Command::FootnoteJump,
         Command::ImagePath,
         Command::Search,
+        Command::FindNext,
+        Command::FindPrevious,
         Command::Stats,
         Command::Diagnostics,
         Command::Links,
@@ -809,15 +870,14 @@ mod tests {
         Command::BackToReading,
         Command::Undo,
         Command::Redo,
-        Command::YankLine,
         Command::Paste,
-        Command::PasteBefore,
         Command::CopySelection,
+        Command::Cut,
+        Command::SelectAll,
+        Command::DeleteLine,
         Command::ThemeDefault,
         Command::ThemeLight,
         Command::ThemeMinimal,
-        Command::KeymapVim,
-        Command::KeymapModeless,
         Command::SaveSession,
         Command::ClearSession,
     ];

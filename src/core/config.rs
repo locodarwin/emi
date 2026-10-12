@@ -39,8 +39,8 @@ use crate::core::keys::Key;
 /// and another while typing, which is the whole point of having both tables.
 #[derive(Debug, Clone, Default)]
 pub struct Resolved {
-    pub normal: Vec<(Key, String)>,
-    pub insert: Vec<(Key, String)>,
+    pub reader: Vec<(Key, String)>,
+    pub editor: Vec<(Key, String)>,
 }
 
 /// Find the command name bound to a key in the given mode, if any.
@@ -51,45 +51,14 @@ pub fn lookup(
     editor: bool,
 ) -> Option<&str> {
     let table = if editor {
-        &bindings.insert
+        &bindings.editor
     } else {
-        &bindings.normal
+        &bindings.reader
     };
     table
         .iter()
         .find(|(key, _)| key.matches(code, modifiers))
         .map(|(_, command)| command.as_str())
-}
-
-/// Which keymap the editor and reader respond to.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Keymap {
-    #[default]
-    Vim,
-    /// Modeless: the CUA-style keys, arrows and a dedicated toggle. `cua`
-    /// is the same word, in the file as on the command line.
-    #[serde(alias = "cua")]
-    Modeless,
-}
-
-impl Keymap {
-    /// Parse a name from the command line or the environment.
-    pub fn parse(name: &str) -> Option<Keymap> {
-        match name.trim().to_ascii_lowercase().as_str() {
-            "vim" => Some(Keymap::Vim),
-            "modeless" | "cua" => Some(Keymap::Modeless),
-            _ => None,
-        }
-    }
-
-    /// The name shown in diagnostics and in the status line.
-    pub fn label(self) -> &'static str {
-        match self {
-            Keymap::Vim => "vim",
-            Keymap::Modeless => "modeless",
-        }
-    }
 }
 
 /// A built-in theme by name. Milestone 5 task 2 defines what each one looks
@@ -134,8 +103,6 @@ impl ThemeName {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Config {
-    /// Which keymap the session uses.
-    pub keymap: Keymap,
     /// Which built-in theme to paint with.
     pub theme: ThemeName,
     /// Whether a newly opened view soft-wraps. `z` still toggles per view.
@@ -182,7 +149,6 @@ pub struct Config {
 impl Default for Config {
     fn default() -> Self {
         Self {
-            keymap: Keymap::Vim,
             theme: ThemeName::Default,
             // Milestone 2 settled wrap on by default.
             wrap: true,
@@ -228,33 +194,6 @@ pub struct Export {
     pub pdf_command: Option<String>,
 }
 
-/// Resolve the keymap from every source that can set it, in precedence order:
-/// an explicit command-line flag, then `EMI_KEYMAP`, then the config file's
-/// own value, then the built-in default (which the file already holds).
-///
-/// Kept pure and here rather than in the argument parser so the precedence is
-/// one testable rule instead of an ordering spread across `main`.
-///
-/// An unrecognized `EMI_KEYMAP` is an error rather than a silent fallback,
-/// for the same reason an unknown config key is: a typo in the environment
-/// that quietly leaves the keymap on vim looks identical to having set it.
-pub fn resolve_keymap(
-    flag: Option<Keymap>,
-    env: Option<&str>,
-    file: Keymap,
-) -> Result<Keymap, String> {
-    if let Some(flag) = flag {
-        return Ok(flag);
-    }
-    match env {
-        // An exported-but-empty value is a shell artifact, not an override.
-        None | Some("") => Ok(file),
-        Some(name) if name.trim().is_empty() => Ok(file),
-        Some(name) => Keymap::parse(name)
-            .ok_or_else(|| format!("EMI_KEYMAP: {name:?} is not a keymap (try vim or modeless)")),
-    }
-}
-
 /// A user's keybinding overrides, by mode.
 ///
 /// Each table maps a written key to a command *name*, not to a variant: names
@@ -265,16 +204,20 @@ pub fn resolve_keymap(
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Bindings {
-    /// Keys handled while reading the rendered document.
-    pub normal: BTreeMap<String, String>,
-    /// Keys handled while typing into the source.
-    pub insert: BTreeMap<String, String>,
+    /// Keys handled while reading the rendered document. `normal` is the
+    /// name milestone 5 gave this table, and a file written then still
+    /// loads.
+    #[serde(alias = "normal")]
+    pub reader: BTreeMap<String, String>,
+    /// Keys handled while the editor is up. `insert`, likewise.
+    #[serde(alias = "insert")]
+    pub editor: BTreeMap<String, String>,
 }
 
 impl Bindings {
     /// Whether the user has overridden anything at all.
     pub fn is_empty(&self) -> bool {
-        self.normal.is_empty() && self.insert.is_empty()
+        self.reader.is_empty() && self.editor.is_empty()
     }
 
     /// The table for a mode, as name-and-key pairs.
@@ -282,7 +225,7 @@ impl Bindings {
     /// `None` means "no override"; `Some` means the mode was named, so its
     /// keys should be consulted.
     pub fn for_editor(&self, editor: bool) -> Option<&BTreeMap<String, String>> {
-        let table = if editor { &self.insert } else { &self.normal };
+        let table = if editor { &self.editor } else { &self.reader };
         (!table.is_empty()).then_some(table)
     }
 }
@@ -468,11 +411,11 @@ impl std::fmt::Display for BindingError {
 /// one thing at a time, and a list of forty errors for a copy-pasted block is
 /// less useful than the first one.
 pub fn resolve_bindings(bindings: &Bindings) -> Result<Resolved, BindingError> {
-    let mut normal = Vec::new();
-    let mut insert = Vec::new();
+    let mut reader = Vec::new();
+    let mut editor = Vec::new();
     for (mode, table, into) in [
-        ("normal", &bindings.normal, &mut normal),
-        ("insert", &bindings.insert, &mut insert),
+        ("reader", &bindings.reader, &mut reader),
+        ("editor", &bindings.editor, &mut editor),
     ] {
         for (written, command) in table {
             let Some(key) = Key::parse(written) else {
@@ -485,7 +428,7 @@ pub fn resolve_bindings(bindings: &Bindings) -> Result<Resolved, BindingError> {
             into.push((key, command.clone()));
         }
     }
-    Ok(Resolved { normal, insert })
+    Ok(Resolved { reader, editor })
 }
 
 /// The first binding whose command name is not one emi has, if any.
@@ -496,7 +439,7 @@ pub fn resolve_bindings(bindings: &Bindings) -> Result<Resolved, BindingError> {
 /// then silently does nothing when pressed - the exact failure the config
 /// file reports rather than swallows everywhere else.
 pub fn unknown_command(bindings: &Bindings, known: &[&str]) -> Option<BindingError> {
-    for (mode, table) in [("normal", &bindings.normal), ("insert", &bindings.insert)] {
+    for (mode, table) in [("reader", &bindings.reader), ("editor", &bindings.editor)] {
         for (written, command) in table {
             if !known.contains(&command.as_str()) {
                 return Some(BindingError {
@@ -646,8 +589,8 @@ pub fn parse(text: &str, path: &Path) -> Result<Config, ConfigError> {
 #[cfg(test)]
 mod tests {
     use super::{
-        Bindings, Config, ConfigError, Keymap, ThemeName, config_path_from, expand_home, load_from,
-        parse, resolve_keymap, unknown_command,
+        Bindings, Config, ConfigError, ThemeName, config_path_from, expand_home, load_from, parse,
+        unknown_command,
     };
     use std::path::{Path, PathBuf};
 
@@ -674,12 +617,11 @@ mod tests {
 
     #[test]
     fn the_file_takes_the_aliases_the_command_line_takes() {
-        // `--keymap cua` and `--theme catppuccin` have worked since milestone
-        // 5, and the same words in the file were rejected as unknown
-        // variants. One spelling that works in one place and not the other
-        // is a trap, and the fix is an alias rather than a second parser.
-        let config = parse_ok("keymap = \"cua\"\ntheme = \"catppuccin\"\n");
-        assert_eq!(config.keymap, Keymap::Modeless);
+        // `--theme catppuccin` has worked since milestone 5, and the same
+        // word in the file was rejected as an unknown variant. One spelling
+        // that works in one place and not the other is a trap, and the fix
+        // is an alias rather than a second parser.
+        let config = parse_ok("theme = \"catppuccin\"\n");
         assert_eq!(config.theme, ThemeName::Default);
     }
 
@@ -690,7 +632,6 @@ mod tests {
     #[test]
     fn the_defaults_are_the_ones_milestones_one_to_four_settled() {
         let config = Config::default();
-        assert_eq!(config.keymap, Keymap::Vim, "vim is the default keymap");
         assert_eq!(config.theme, ThemeName::Default);
         assert!(config.wrap, "wrap defaults on");
         assert_eq!(config.tab_width, 4);
@@ -707,25 +648,16 @@ mod tests {
     fn each_setting_can_be_set_on_its_own() {
         let config = parse_ok(
             r#"
-keymap = "modeless"
 theme = "light"
 wrap = false
 tab_width = 8
 root = "/tmp/notes"
 "#,
         );
-        assert_eq!(config.keymap, Keymap::Modeless);
         assert_eq!(config.theme, ThemeName::Light);
         assert!(!config.wrap);
         assert_eq!(config.tab_width, 8);
         assert_eq!(config.root, Some(PathBuf::from("/tmp/notes")));
-    }
-
-    #[test]
-    fn the_vim_keymap_is_the_default_when_other_settings_are_present() {
-        let config = parse_ok("tab_width = 2\n");
-        assert_eq!(config.keymap, Keymap::Vim);
-        assert_eq!(config.tab_width, 2);
     }
 
     #[test]
@@ -746,9 +678,9 @@ root = "/tmp/notes"
 
     #[test]
     fn a_misspelled_value_is_reported_too() {
-        let err = parse("keymap = \"modalless\"\n", Path::new("config.toml"))
+        let err = parse("theme = \"lihgt\"\n", Path::new("config.toml"))
             .expect_err("should reject an unknown value");
-        assert!(format!("{err}").contains("modalless"), "{err}");
+        assert!(format!("{err}").contains("lihgt"), "{err}");
     }
 
     #[test]
@@ -767,7 +699,7 @@ root = "/tmp/notes"
 
     #[test]
     fn malformed_toml_is_a_parse_error_not_a_panic() {
-        let err = parse("keymap = \n", Path::new("config.toml")).expect_err("should reject");
+        let err = parse("theme = \n", Path::new("config.toml")).expect_err("should reject");
         assert!(matches!(err, ConfigError::Parse { .. }));
     }
 
@@ -829,13 +761,8 @@ root = "/tmp/notes"
     fn a_real_file_round_trips_through_disk() {
         let dir = tempfile::tempdir().expect("temp dir");
         let path = dir.path().join("config.toml");
-        std::fs::write(
-            &path,
-            "keymap = \"modeless\"\ntheme = \"minimal\"\ntab_width = 2\n",
-        )
-        .expect("write");
+        std::fs::write(&path, "theme = \"minimal\"\ntab_width = 2\n").expect("write");
         let config = load_from(&path).expect("load");
-        assert_eq!(config.keymap, Keymap::Modeless);
         assert_eq!(config.theme, ThemeName::Minimal);
         assert_eq!(config.tab_width, 2);
     }
@@ -845,7 +772,6 @@ root = "/tmp/notes"
         // What emi writes for a future `:config write` has to read back
         // identically.
         let config = Config {
-            keymap: Keymap::Modeless,
             theme: ThemeName::Light,
             root: Some(PathBuf::from("/tmp/x")),
             ..Config::default()
@@ -855,56 +781,13 @@ root = "/tmp/notes"
     }
 
     #[test]
-    fn keymap_and_theme_names_round_trip() {
-        for keymap in [Keymap::Vim, Keymap::Modeless] {
-            assert_eq!(Keymap::parse(keymap.label()), Some(keymap));
-        }
+    fn theme_names_round_trip() {
         for theme in ThemeName::all() {
             assert_eq!(ThemeName::parse(theme.label()), Some(theme));
         }
-        assert_eq!(Keymap::parse("nope"), None);
         assert_eq!(ThemeName::parse("nope"), None);
-        // The spellings a user is likely to try.
-        assert_eq!(Keymap::parse("CUA"), Some(Keymap::Modeless));
+        // The spelling a user is likely to try.
         assert_eq!(ThemeName::parse("Catppuccin"), Some(ThemeName::Default));
-    }
-
-    #[test]
-    fn the_keymap_flag_beats_everything() {
-        let resolved =
-            resolve_keymap(Some(Keymap::Modeless), Some("vim"), Keymap::Vim).expect("resolves");
-        assert_eq!(resolved, Keymap::Modeless);
-    }
-
-    #[test]
-    fn the_environment_beats_the_config_file() {
-        let resolved = resolve_keymap(None, Some("modeless"), Keymap::Vim).expect("resolves");
-        assert_eq!(resolved, Keymap::Modeless);
-    }
-
-    #[test]
-    fn the_config_file_is_used_when_nothing_else_says_otherwise() {
-        assert_eq!(
-            resolve_keymap(None, None, Keymap::Modeless).expect("resolves"),
-            Keymap::Modeless
-        );
-    }
-
-    #[test]
-    fn an_empty_environment_value_is_not_an_override() {
-        // An EMI_KEYMAP set to nothing is a shell that exported it empty; it
-        // should not shadow the config file.
-        assert_eq!(
-            resolve_keymap(None, Some(""), Keymap::Modeless).expect("resolves"),
-            Keymap::Modeless
-        );
-    }
-
-    #[test]
-    fn a_mistyped_environment_value_is_reported() {
-        let err = resolve_keymap(None, Some("modalless"), Keymap::Vim).expect_err("should reject");
-        assert!(err.contains("EMI_KEYMAP"), "{err}");
-        assert!(err.contains("modalless"), "{err}");
     }
 
     #[test]
@@ -913,13 +796,13 @@ root = "/tmp/notes"
         // name that is not in it would otherwise load cleanly and then do
         // nothing when the key is pressed.
         let mut bindings = Bindings::default();
-        bindings.normal.insert("g".to_string(), "down".to_string());
+        bindings.reader.insert("f5".to_string(), "down".to_string());
         let err = unknown_command(&bindings, &["scroll-down", "top"]).expect("should reject");
-        assert_eq!(err.mode, "normal");
-        assert_eq!(err.key, "g");
+        assert_eq!(err.mode, "reader");
+        assert_eq!(err.key, "f5");
         assert!(err.problem.contains("down"), "{}", err.problem);
         assert!(
-            err.to_string().contains("keys.normal"),
+            err.to_string().contains("keys.reader"),
             "the message names the table to edit: {err}"
         );
     }
@@ -928,21 +811,32 @@ root = "/tmp/notes"
     fn a_binding_naming_a_real_command_is_accepted() {
         let mut bindings = Bindings::default();
         bindings
-            .normal
-            .insert("G".to_string(), "bottom".to_string());
+            .reader
+            .insert("f12".to_string(), "bottom".to_string());
         bindings
-            .insert
+            .editor
             .insert("ctrl-u".to_string(), "undo".to_string());
         assert!(unknown_command(&bindings, &["bottom", "undo"]).is_none());
     }
 
     #[test]
-    fn the_insert_table_is_checked_too() {
+    fn the_editor_table_is_checked_too() {
         let mut bindings = Bindings::default();
         bindings
-            .insert
+            .editor
             .insert("ctrl-y".to_string(), "nonsense".to_string());
         let err = unknown_command(&bindings, &["undo"]).expect("should reject");
-        assert_eq!(err.mode, "insert");
+        assert_eq!(err.mode, "editor");
+    }
+
+    #[test]
+    fn the_old_table_names_still_load() {
+        // Milestone 5 called the tables `normal` and `insert`; a file written
+        // then still loads, under the names milestone 9 gave them.
+        let config =
+            parse_ok("[keys.normal]\nf5 = \"stats\"\n[keys.insert]\n\"ctrl-u\" = \"undo\"\n");
+        let keys = config.keys.expect("bindings");
+        assert_eq!(keys.reader.get("f5").map(String::as_str), Some("stats"));
+        assert_eq!(keys.editor.get("ctrl-u").map(String::as_str), Some("undo"));
     }
 }

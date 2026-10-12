@@ -727,8 +727,8 @@ are not used either.
    `delete-line`, `find-next`, `find-previous` and the resize commands
    arrive; `[keys.normal]`/`[keys.insert]` become `[keys.reader]`/
    `[keys.editor]`, with the old names accepted as aliases so a config file
-   written for milestone 5 still loads. A saved session's `mode` of
-   `normal`, `insert` or `visual` restores as `edit`.
+   written for milestone 5 still loads. (A saved session never recorded
+   the editing mode, so nothing there needed migrating.)
 4. The goldens: the editor's status line says `EDIT`, or `SELECT` with a
    selection; `edit.visual*` become `edit.select*`; `edit.normal` goes.
 5. Docs: MANUAL, README, CONFIG_EXAMPLES, `usage()`, HANDOFF, this file.
@@ -736,6 +736,51 @@ are not used either.
 6. **Done when:** the gate is green, every key in the table above does what
    it says in a pty, and nothing in the binary answers to a bare letter
    outside a text field.
+
+**Built 2026-10-11, the same day it was asked for; awaiting Shawn's
+approval.** What the build settled, beyond the table:
+
+- **A selection is CUA-shaped**: from the anchor to the cursor, stopping
+  short of the character under the cursor, which is what a selection drawn
+  with Shift and an arrow is everywhere else; vim's inclusive selection
+  went with vim. Typing, Backspace, Delete and paste over a selection
+  replace it, in one undo step. The status line says `SELECT` while one
+  exists.
+- **Esc closes, never quits.** In the reader with nothing open it does
+  nothing at all. `Ctrl-Q` is the only quit key and asks; the prompt takes
+  `s` to save all and leave, `q` to leave anyway, anything else to stay.
+- **In the editor a colon is a colon.** The command line is the reader's
+  and the palette's. The chords that work everywhere work in the editor
+  too, so an overlay can be opened over the source.
+- **A closed search bar keeps its search**, so `F3` carries on; the
+  highlight goes with the bar. In the editor a match is where the cursor
+  goes; in the reader, where the window scrolls.
+- **`Ctrl-C` and `Ctrl-X` with nothing selected take the line**, and a
+  line copied that way pastes as a line.
+- **Only `G` had read its count as a distance**, and `G` is gone; nothing
+  else in the editor ever took a count.
+- **The chords a terminal cannot send reliably are not used**, and one
+  that is used turned out not to arrive either: `Shift-F3`, which a
+  terminal without the kitty keyboard protocol encodes as the same
+  sequence as a cursor-position report, and crossterm reads as the
+  report. So emi now asks the terminal for the kitty keyboard protocol
+  at startup when it has it (kitty, Ghostty, WezTerm, foot), under which
+  every modified key is unambiguous - `Shift-F3`, `Shift-Tab`, a lone
+  `Esc` - and says in the manual that `:find-previous` is the fallback
+  elsewhere.
+- **The pty driver sent an escape sequence a byte at a time** with a
+  pause between, and crossterm read a lone `Esc` and then typed brackets:
+  every arrow, `End` and function key in every earlier pty session had
+  been that. Fixed in `tools/pty_screen.py`, which also learned `S-`,
+  `A-` and `C-` prefixes and the function keys. The milestone 8 caret walk
+  over the family emoji was redone with the fixed driver and held.
+- Checked in the pty, with the fixed driver: a run of letters in the
+  reader moving nothing; `Down`, `End`, `Home`; `Enter`, typing, `Esc` and
+  the rendered result; `Shift-Left` three times, `SELECT`, `Ctrl-X`,
+  `Ctrl-V`; `Ctrl-Q`, the prompt, `Esc` and `s`; `Ctrl-F`, `Esc`, `F3`;
+  `F1`, `Alt-W`, `Alt-Down`; two files with `Ctrl-PgUp` and `Alt-1`;
+  `Alt-V`, `F6`, `Ctrl-W`; `Ctrl-Right`, `Ctrl-End`, `Ctrl-A`, `Delete`,
+  `Ctrl-Z`; and every overlay chord.
 
 ## Open items
 

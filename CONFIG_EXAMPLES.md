@@ -12,11 +12,10 @@ looks exactly like having set the value.
 ## Every setting
 
 ```toml
-keymap    = "vim"      # vim (default) or modeless
 theme     = "default"  # default, light or minimal
-wrap      = true       # whether a newly opened view soft-wraps; `z` still toggles one
+wrap      = true       # whether a newly opened view soft-wraps; Alt-W still toggles one
 mouse     = true       # wheel scrolls, click focuses a window or picks a tab
-spell     = true       # misspelled prose shows up in the problems list (`D`)
+spell     = true       # misspelled prose shows up in the problems list (Ctrl-D)
 images    = "auto"     # draw pictures inline in a kitty-graphics terminal; "kitty" or "off"
 tab_width = 4          # cells a tab character is drawn across in the editor
 root      = "/home/shawn/notes"   # where the browser and picker start; "~/notes" works too
@@ -28,21 +27,13 @@ opened; the rest default to the values above.
 `mouse = false` is worth knowing about: while emi is holding the mouse, the
 terminal's own click-and-drag text selection goes to emi instead. Most
 terminals still give it back on Shift-drag, and `:copy plain|ansi|source` and
-the editor's `y` never needed the mouse, but anyone who selects text with the
-mouse out of habit can have it back.
+the editor's `Ctrl-C` never needed the mouse, but anyone who selects text
+with the mouse out of habit can have it back.
 
-Precedence, for the two settings that have more than one source:
-
-| Setting | Order |
-| --- | --- |
-| keymap | `--keymap` flag, then `EMI_KEYMAP`, then this file, then `vim` |
-| theme | `--theme` flag, then this file, then `default` |
-
-A flag has to win or it is not a flag. An unrecognized `EMI_KEYMAP` is an
-error for the same reason an unknown config key is.
-
-`cua` is another word for `modeless` and `catppuccin` for `default`, on the
-command line and in the file alike.
+Precedence, for the one setting that has more than one source: the theme is
+the `--theme` flag, then this file, then `default`. A flag has to win or it
+is not a flag. `catppuccin` is another word for `default`, on the command
+line and in the file alike.
 
 ## Export
 
@@ -105,24 +96,27 @@ placeholders everywhere.
 
 ## Keybindings
 
-Two tables, by mode. `[keys.normal]` is consulted while reading the rendered
-document; `[keys.insert]` while typing into the source. The same key can mean
-one thing in each, which is the point of having both.
+Two tables, by where the key is pressed. `[keys.reader]` is consulted over
+the rendered document; `[keys.editor]` while the editor is up. The same key
+can mean one thing in each, which is the point of having both. (`[keys.normal]`
+and `[keys.insert]`, the names from before milestone 9, still load.)
 
 Each entry maps **a key** to **a command name**. The names are the command
 table's own - the same spellings the `:` line and the palette use - so one
-spelling works in all three places.
+spelling works in all three places. A binding is checked before every
+built-in key, so one can put a command on a letter in the reader, which emi
+itself never does.
 
 ```toml
-[keys.normal]
-Z         = "stats"          # uppercase keys are distinct from lowercase ones
-"ctrl-g"  = "diagnostics"
-f5        = "toggle-wrap"
-space     = "page-down"
+[keys.reader]
+f5        = "stats"           # a function key for a command that has none
+"ctrl-h"  = "footnote-jump"
+s         = "stats"           # a letter works here: the reader takes no typing
+"alt-r"   = "toggle-wrap"
 
-[keys.insert]
-"ctrl-u"  = "undo"
-"ctrl-y"  = "redo"
+[keys.editor]
+"ctrl-u"  = "undo"            # beside Ctrl-Z, for a hand that remembers nano
+f8        = "delete-line"
 ```
 
 ### Writing a key
@@ -141,35 +135,37 @@ exception: `j` and `J` are different keys, and `shift-j` is another way of
 writing `J`. A key name TOML would read as something else needs quoting -
 hence `"ctrl-u"` rather than `ctrl-u`.
 
-One key per entry. There are no multi-key sequences, so `gg` is not a key name
-and does not parse; the built-in vim keymap owns `gg`, `dd` and the operators.
+One key per entry. There are no multi-key sequences: a key name is one key,
+with or without modifiers.
 
 ### Command names
 
-Any name from the command table. `F1` or `Ctrl-Shift-P` opens the palette,
+Any name from the command table. `F1` or `Ctrl-P` opens the palette,
 which lists all of them with their descriptions and their keys:
 
 ```
 save            save-all          quit               quit-force
-copy-plain      copy-ansi         copy-source        copy
-next-view       previous-view     split-below        split-right
-close-window    keep-only         next-window        previous-window
-equalize        scroll-down       scroll-up          page-down
-page-up         top               bottom             toggle-wrap
-toggle-frontmatter                outline            next-heading
-previous-heading                  search             stats
+copy-plain      copy-ansi         copy-source        export-html
+export-pdf      next-view         previous-view      split-below
+split-right     close-window      keep-only          next-window
+previous-window equalize          taller             shorter
+wider           narrower          scroll-down        scroll-up
+page-down       page-up           top                bottom
+toggle-wrap     toggle-frontmatter                   outline
+next-heading    previous-heading  footnote-jump      image-path
+search          find-next         find-previous      stats
 diagnostics     links             replace            toggle-task
 picker          browser           cross-file-search  edit
-read            undo              redo               yank-line
-paste           paste-before      theme-default      theme-light
-theme-minimal   keymap-vim        keymap-modeless    save-session
+read            undo              redo               paste
+copy            cut               select-all         delete-line
+theme-default   theme-light       theme-minimal      save-session
 clear-session
 ```
 
 A name that is not one of these is rejected at startup:
 
 ```
-emi: keys.normal: "j" is not usable - "down" is not a command
+emi: keys.reader: "f5" is not usable - "down" is not a command
 ```
 
 Reported rather than ignored, because the alternative is a key that loads
