@@ -628,6 +628,15 @@ two small features; then the one large one; then the hunt.
    words, every one a term the README uses and the dictionary lacks),
    the family emoji under the editor's caret, and the pictures as task 4
    describes.
+   **One defect found by the pty and fixed on its own, 2026-10-11:** the
+   editor's `G` read its count as a distance. The motion table gave every
+   motion a default count of one, so a bare `G` went down one line and
+   `16G` went down sixteen, landing on line 17. `gg` had always read its
+   count as a line number; `G` now does the same - the last line with no
+   count, line N with one - and the operators pass the raw count through,
+   so `dG` deletes to the end and `d3G` to line 3. Only `G` could tell a
+   typed count from the default, so only `G` changed; every repeating
+   motion already treated zero as one.
 6. Docs: `MANUAL.md` for the new keys, commands and settings (the manual test
    enforces the command and flag half), `README.md`, `CONFIG_EXAMPLES.md`,
    `HANDOFF.md` rewritten, this file closed.

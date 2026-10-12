@@ -4446,10 +4446,15 @@ fn vim_motion(app: &mut App, key: char, count: usize) -> Option<(Cursor, bool)> 
             true,
         ),
         'G' => {
-            if cursor.line + count >= edit::line_count(&text) {
+            // `G` is the last line and `NG` is line N, as `Ngg` already
+            // was. It read the count as a distance, and with the default
+            // count of one a bare `G` went down a line rather than to the
+            // end. Found in a pty, where `16G` landed on line 17.
+            if count == 0 {
                 one(edit::document_end(&text))
             } else {
-                one(Cursor::new(cursor.line + count, 0))
+                let last = edit::line_count(&text).saturating_sub(1);
+                one(Cursor::new((count - 1).min(last), 0))
             }
         }
         _ => return None,
@@ -4597,10 +4602,10 @@ fn dispatch_normal_vim(
             return false;
         }
         if operator == 'y' {
-            yank_motion(app, ch, pending.count());
+            yank_motion(app, ch, pending.count);
             return false;
         }
-        apply_operator(app, operator, ch, pending.count());
+        apply_operator(app, operator, ch, pending.count);
         return false;
     }
 
@@ -4671,7 +4676,9 @@ fn dispatch_normal_vim(
             app.start_visual(true);
         }
         _ => {
-            let count = pending.count();
+            // Raw: zero means no count was typed, which `G` has to know.
+            // Every repeating motion treats zero as one.
+            let count = pending.count;
             app.clear_pending();
             // A plain motion moves the cursor without changing the text.
             if let Some((target, _)) = vim_motion(app, ch, count) {
@@ -6867,6 +6874,47 @@ After
         dispatch(&mut app, KeyCode::Enter, KeyModifiers::NONE, 20);
         assert!(app.palette.is_none());
         assert!(app.confirm_quit, "quitting with edits must still ask");
+    }
+
+    #[test]
+    fn g_in_the_editor_is_the_last_line_and_a_count_names_a_line() {
+        // No trailing newline: with one, the editor's last line is the
+        // empty one after it, which is where `G` goes - the status line
+        // counts it, so the motion does too.
+        let mut app = open_vim("editor-G", "one\ntwo\nthree\nfour\nfive");
+        app.set_mode(Mode::Normal);
+        vim_keys(&mut app, "G");
+        let text = app.active_buffer().text.clone();
+        assert_eq!(
+            crate::core::edit::line_at(&text, app.active_view().cursor.line),
+            "five"
+        );
+        vim_keys(&mut app, "3G");
+        assert_eq!(app.active_view().cursor, Cursor::new(2, 0));
+        vim_keys(&mut app, "1G");
+        assert_eq!(app.active_view().cursor, Cursor::new(0, 0));
+        vim_keys(&mut app, "99G");
+        assert_eq!(
+            crate::core::edit::line_at(&text, app.active_view().cursor.line),
+            "five"
+        );
+        // The operators take the same reading: `d3G` from the top deletes
+        // through line 3, and `dG` from line 2 deletes to the end.
+        vim_keys(&mut app, "gg");
+        vim_keys(&mut app, "d3G");
+        // emi's line motions under an operator are characterwise, so this
+        // deletes up to the start of line 3 rather than through it.
+        assert!(
+            app.active_buffer().text.starts_with("three"),
+            "{:?}",
+            app.active_buffer().text
+        );
+        let mut app = open_vim("editor-dG", "one\ntwo\nthree\nfour\nfive\n");
+        app.set_mode(Mode::Normal);
+        vim_keys(&mut app, "j");
+        vim_keys(&mut app, "dG");
+        assert!(!app.active_buffer().text.contains("five"));
+        assert!(app.active_buffer().text.starts_with("one\n"));
     }
 
     #[test]
