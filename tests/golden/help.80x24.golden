@@ -18,10 +18,10 @@ Si│ Ctrl-R                find and replace                                   �
   │ Ctrl-W                close the window                                   │  
   │ Alt-S, Alt-V          split below, split to the right                    │  
   │ F6, Shift-F6          next, previous window                              │  
-  │                                                                          │  
-  │                                                                          │  
-  │                                                                          │  
-  │                                                                          │  
+  │ Alt-O                 close every other window                           │  
+  │ Alt-=, Alt--          the window taller, shorter                         │  
+  │ Alt-., Alt-,          the window wider, narrower                         │  
+  │ Alt-0                 every window the same size                         │  
   └───────────── Left/Right page · Up/Down scroll · Esc closes ──────────────┘  
                                                                                 
 ATTRS:
@@ -43,9 +43,9 @@ ATTRS:
 ..oo........................................................................oo..
 ..oo........................................................................oo..
 ..oo........................................................................oo..
-..oooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo..
-..oooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo..
-..oooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo..
-..oooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo..
+..oo........................................................................oo..
+..oo........................................................................oo..
+..oo........................................................................oo..
+..oo........................................................................oo..
 ..oooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo..
 ................................................................................

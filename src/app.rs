@@ -125,6 +125,16 @@ const HELP_PAGES: &[(&str, &[(&str, &str)])] = &[
             ("Ctrl-W", "close the window"),
             ("Alt-S, Alt-V", "split below, split to the right"),
             ("F6, Shift-F6", "next, previous window"),
+            ("Alt-O", "close every other window"),
+            ("Alt-=, Alt--", "the window taller, shorter"),
+            ("Alt-., Alt-,", "the window wider, narrower"),
+            ("Alt-0", "every window the same size"),
+            ("F4", "reading statistics"),
+            ("F7, F8", "export as HTML, as PDF"),
+            ("F9", "save the session"),
+            ("Alt-T", "the next theme"),
+            ("Alt-C", "copy the raw source"),
+            ("Alt-J", "between a footnote and its definition"),
         ],
     ),
     (
@@ -145,6 +155,7 @@ const HELP_PAGES: &[(&str, &[(&str, &str)])] = &[
             ("Alt-F", "frontmatter shown or hidden"),
             ("Alt-I", "image path"),
             ("Space", "tick the first checkbox in view"),
+            ("Ctrl-C", "copy the rendered view as text"),
         ],
     ),
     (
@@ -4443,6 +4454,17 @@ fn global_chord(app: &mut App, key: KeyCode, modifiers: KeyModifiers) -> bool {
             // Not Ctrl-B: that is the prefix key of the multiplexer emi is
             // run under, and never arrives.
             KeyCode::Char('b') => app.open_browser(),
+            // What the palette reached, since milestone 12. None of these
+            // is a letter the menu bar will want.
+            KeyCode::Char('c') => chord(app, Command::CopySource),
+            KeyCode::Char('t') => chord(app, Command::ThemeNext),
+            KeyCode::Char('j') => chord(app, Command::FootnoteJump),
+            KeyCode::Char('o') => chord(app, Command::KeepOnly),
+            KeyCode::Char('=') => chord(app, Command::Taller),
+            KeyCode::Char('-') => chord(app, Command::Shorter),
+            KeyCode::Char('.') => chord(app, Command::Wider),
+            KeyCode::Char(',') => chord(app, Command::Narrower),
+            KeyCode::Char('0') => chord(app, Command::Equalize),
             _ => {}
         }
         return false;
@@ -4452,10 +4474,20 @@ fn global_chord(app: &mut App, key: KeyCode, modifiers: KeyModifiers) -> bool {
         KeyCode::F(1) => app.open_help(),
         KeyCode::F(2) => app.toggle_mode(),
         KeyCode::F(3) => app.find_next(if shift { -1 } else { 1 }),
+        KeyCode::F(4) => chord(app, Command::Stats),
         KeyCode::F(6) => app.focus_window(if shift { -1 } else { 1 }),
+        KeyCode::F(7) => chord(app, Command::ExportHtml),
+        KeyCode::F(8) => chord(app, Command::ExportPdf),
+        KeyCode::F(9) => chord(app, Command::SaveSession),
         _ => {}
     }
     false
+}
+
+/// Run a command from a chord. None of these can quit, so the outcome is
+/// not worth carrying back.
+fn chord(app: &mut App, command: Command) {
+    run_command(app, command);
 }
 
 /// A cursor movement in the editor. With `Shift` held it grows a selection
@@ -4576,6 +4608,11 @@ fn dispatch_reading(app: &mut App, key: KeyCode, modifiers: KeyModifiers, height
         return match key {
             KeyCode::Char('f') => {
                 app.open_search();
+                false
+            }
+            // The reader has no selection, so copy means the page.
+            KeyCode::Char('c') => {
+                chord(app, Command::CopyPlain);
                 false
             }
             _ => global_chord(app, key, modifiers),
@@ -6189,6 +6226,44 @@ After
         assert_eq!(app.help_scroll, rows - 10);
         plain(&mut app, KeyCode::Down);
         assert_eq!(app.help_scroll, rows - 10);
+    }
+
+    #[test]
+    fn the_chords_that_replaced_the_palette_run_their_commands() {
+        let mut app = open_app("chords12", "# Title\n\nBody.\n");
+        plain(&mut app, KeyCode::F(4));
+        assert!(app.stats_open);
+        plain(&mut app, KeyCode::Esc);
+        // The theme goes round: default, light, minimal, default.
+        use crate::core::config::ThemeName;
+        assert_eq!(app.config.theme, ThemeName::Default);
+        alt(&mut app, KeyCode::Char('t'));
+        assert_eq!(app.config.theme, ThemeName::Light);
+        alt(&mut app, KeyCode::Char('t'));
+        assert_eq!(app.config.theme, ThemeName::Minimal);
+        alt(&mut app, KeyCode::Char('t'));
+        assert_eq!(app.config.theme, ThemeName::Default);
+        // Ctrl-C in the reader copies the page; emi's own copy holds it.
+        ctrl(&mut app, 'c');
+        assert!(
+            app.clipboard
+                .as_deref()
+                .is_some_and(|text| text.contains("Body.")),
+            "{:?}",
+            app.clipboard
+        );
+        alt(&mut app, KeyCode::Char('c'));
+        assert_eq!(app.clipboard.as_deref(), Some("# Title\n\nBody.\n"));
+        // The window keys: split, make the first narrower, then equalize.
+        alt(&mut app, KeyCode::Char('v'));
+        let area = Rect::new(0, 1, 80, 23);
+        let before = app.tree.rects(area)[0].1.width;
+        alt(&mut app, KeyCode::Char(','));
+        assert!(app.tree.rects(area)[0].1.width < before);
+        alt(&mut app, KeyCode::Char('0'));
+        assert_eq!(app.tree.rects(area)[0].1.width, before);
+        alt(&mut app, KeyCode::Char('o'));
+        assert_eq!(app.tree.leaves_len(), 1);
     }
 
     #[test]

@@ -345,30 +345,30 @@ to a key in the config file.
 | `:save-all`, `:wall` | | write every changed file |
 | `:quit`, `:q` | `Ctrl-Q` | leave, asking about unsaved changes |
 | `:quit-force`, `:q!` | | leave without writing anything |
-| `:copy-plain`, `:copy plain` | | copy the rendered view as plain text |
+| `:copy-plain`, `:copy plain` | `Ctrl-C` in the reader | copy the rendered view as plain text |
 | `:copy-ansi`, `:copy ansi` | | copy the rendered view with color |
-| `:copy-source`, `:copy source` | | copy the raw source |
-| `:export-html`, `:export html` | | write this file as standalone HTML |
-| `:export-pdf`, `:export pdf` | | write this file as a PDF, through a converter |
+| `:copy-source`, `:copy source` | `Alt-C` | copy the raw source |
+| `:export-html`, `:export html` | `F7` | write this file as standalone HTML |
+| `:export-pdf`, `:export pdf` | `F8` | write this file as a PDF, through a converter |
 | `:next-view`, `:previous-view` | `Ctrl-PgDn`, `Ctrl-PgUp` (`Tab`, `Shift-Tab` in the reader) | focus the next, previous view |
 | `:split-below`, `:split-right` | `Alt-S`, `Alt-V` | split the window |
 | `:close-window` | `Ctrl-W` | close the focused window |
-| `:keep-only` | | close every other window |
+| `:keep-only` | `Alt-O` | close every other window |
 | `:next-window`, `:previous-window` | `F6`, `Shift-F6` | focus the next, previous window |
-| `:equalize` | | make every window the same size |
-| `:taller`, `:shorter`, `:wider`, `:narrower` | | resize the focused window |
+| `:equalize` | `Alt-0` | make every window the same size |
+| `:taller`, `:shorter`, `:wider`, `:narrower` | `Alt-=`, `Alt--`, `Alt-.`, `Alt-,` | resize the focused window |
 | `:scroll-down`, `:scroll-up` | `Down`, `Up` | scroll one line |
 | `:page-down`, `:page-up` | `PgDn`, `PgUp` | scroll one page |
 | `:top`, `:bottom` | `Home`, `End` | go to the top, the end |
 | `:toggle-wrap` | `Alt-W` | soft wrap on or off for this view |
 | `:toggle-frontmatter` | `Alt-F` | collapse or expand the frontmatter |
 | `:outline` | `Ctrl-T` | the heading outline |
-| `:footnote-jump` | | between a footnote and its definition |
+| `:footnote-jump` | `Alt-J` | between a footnote and its definition |
 | `:image-path` | `Alt-I` | reveal the next image's path |
 | `:next-heading`, `:previous-heading` | `Alt-Down`, `Alt-Up` | jump to a heading |
 | `:search` | `Ctrl-F` | search this file |
 | `:find-next`, `:find-previous` | `F3`, `Shift-F3` | the next, previous match of the last search |
-| `:stats` | | reading statistics |
+| `:stats` | `F4` | reading statistics |
 | `:diagnostics` | `Ctrl-D` | problems in this document |
 | `:links` | `Ctrl-L` | this document's links |
 | `:replace` | `Ctrl-R` | find and replace across open files |
@@ -385,8 +385,9 @@ to a key in the config file.
 | `:cut` | `Ctrl-X` | cut the selection, or this line |
 | `:select-all` | `Ctrl-A` | select the whole file |
 | `:delete-line` | `Ctrl-K` | delete this line |
-| `:theme-default`, `:theme-light`, `:theme-minimal` | | switch theme for this run |
-| `:save-session` | | remember these files, windows and cursors |
+| `:theme-next` | `Alt-T` | the next theme: default, light, minimal, round again |
+| `:theme-default`, `:theme-light`, `:theme-minimal` | | that theme, for this run |
+| `:save-session` | `F9` | remember these files, windows and cursors |
 | `:clear-session` | | forget the saved session |
 
 A theme switched this way lasts for the run; the config file is not

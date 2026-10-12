@@ -5,16 +5,16 @@ One
   ┌──────────────────────── Help ────────────────────────┐  
 Tw│  Everywhere   Reading   Editing   Commands           │  
   ├──────────────────────────────────────────────────────┤  
-Te│ :copy-ansi      Copy the rendered view with color    │  
-  │ :copy-source    Copy the raw source                  │  
-Th│ :export-html    Write this file as standalone HTML   │  
-  │ :export-pdf     Write this file as a PDF, through a  │  
-Fo│ :keep-only      Close every other window             │  
-  │ :equalize       Make every window the same size      │  
-Fi│ :taller         Make the focused window taller       │  
-  │ :shorter        Make the focused window shorter      │  
-Si│ :wider          Make the focused window wider        │  
-  │ :narrower       Make the focused window narrower     │  
+Te│ :theme-default  Use the dark theme                   │  
+  │ :theme-light    Use the light theme                  │  
+Th│ :theme-minimal  Use no color, only weight            │  
+  │ :clear-session  Forget the saved session             │  
+Fo│                                                      │  
+  │                                                      │  
+Fi│                                                      │  
+  │                                                      │  
+Si│                                                      │  
+  │                                                      │  
   └─── Left/Right page · Up/Down scroll · Esc closes ────┘  
                                                             
 ATTRS:
@@ -26,11 +26,11 @@ ATTRS:
 ..oo....................................................oo..
 33oo....................................................oo..
 ..oo....................................................oo..
-44oo....................................................oo..
-..oo....................................................oo..
-55oo....................................................oo..
-..oo....................................................oo..
-66oo....................................................oo..
-..oo....................................................oo..
+44oooooooooooooooooooooooooooooooooooooooooooooooooooooooo..
+..oooooooooooooooooooooooooooooooooooooooooooooooooooooooo..
+55oooooooooooooooooooooooooooooooooooooooooooooooooooooooo..
+..oooooooooooooooooooooooooooooooooooooooooooooooooooooooo..
+66oooooooooooooooooooooooooooooooooooooooooooooooooooooooo..
+..oooooooooooooooooooooooooooooooooooooooooooooooooooooooo..
 ..oooooooooooooooooooooooooooooooooooooooooooooooooooooooo..
 ............................................................

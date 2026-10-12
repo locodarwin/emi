@@ -98,6 +98,8 @@ pub enum Command {
     ThemeDefault,
     ThemeLight,
     ThemeMinimal,
+    /// The next theme round: default, light, minimal, default again.
+    ThemeNext,
     SaveSession,
     ClearSession,
 }
@@ -145,7 +147,7 @@ pub const TABLE: &[Spec] = &[
         command: Command::CopyPlain,
         name: "copy-plain",
         description: "Copy the rendered view as plain text",
-        keys: "",
+        keys: "Ctrl-C",
     },
     Spec {
         command: Command::CopyAnsi,
@@ -157,19 +159,19 @@ pub const TABLE: &[Spec] = &[
         command: Command::CopySource,
         name: "copy-source",
         description: "Copy the raw source",
-        keys: "",
+        keys: "Alt-C",
     },
     Spec {
         command: Command::ExportHtml,
         name: "export-html",
         description: "Write this file as standalone HTML",
-        keys: "",
+        keys: "F7",
     },
     Spec {
         command: Command::ExportPdf,
         name: "export-pdf",
         description: "Write this file as a PDF, through a converter",
-        keys: "",
+        keys: "F8",
     },
     Spec {
         command: Command::NextView,
@@ -205,7 +207,7 @@ pub const TABLE: &[Spec] = &[
         command: Command::KeepOnly,
         name: "keep-only",
         description: "Close every other window",
-        keys: "",
+        keys: "Alt-O",
     },
     Spec {
         command: Command::NextWindow,
@@ -223,31 +225,31 @@ pub const TABLE: &[Spec] = &[
         command: Command::Equalize,
         name: "equalize",
         description: "Make every window the same size",
-        keys: "",
+        keys: "Alt-0",
     },
     Spec {
         command: Command::Taller,
         name: "taller",
         description: "Make the focused window taller",
-        keys: "",
+        keys: "Alt-=",
     },
     Spec {
         command: Command::Shorter,
         name: "shorter",
         description: "Make the focused window shorter",
-        keys: "",
+        keys: "Alt--",
     },
     Spec {
         command: Command::Wider,
         name: "wider",
         description: "Make the focused window wider",
-        keys: "",
+        keys: "Alt-.",
     },
     Spec {
         command: Command::Narrower,
         name: "narrower",
         description: "Make the focused window narrower",
-        keys: "",
+        keys: "Alt-,",
     },
     Spec {
         command: Command::ScrollDown,
@@ -307,7 +309,7 @@ pub const TABLE: &[Spec] = &[
         command: Command::FootnoteJump,
         name: "footnote-jump",
         description: "Jump between a footnote and its definition",
-        keys: "",
+        keys: "Alt-J",
     },
     Spec {
         command: Command::ImagePath,
@@ -349,7 +351,7 @@ pub const TABLE: &[Spec] = &[
         command: Command::Stats,
         name: "stats",
         description: "Reading statistics",
-        keys: "",
+        keys: "F4",
     },
     Spec {
         command: Command::Links,
@@ -466,10 +468,16 @@ pub const TABLE: &[Spec] = &[
         keys: "",
     },
     Spec {
+        command: Command::ThemeNext,
+        name: "theme-next",
+        description: "The next theme: default, light, minimal, round again",
+        keys: "Alt-T",
+    },
+    Spec {
         command: Command::SaveSession,
         name: "save-session",
         description: "Remember these files, windows and cursors",
-        keys: "",
+        keys: "F9",
     },
     Spec {
         command: Command::ClearSession,
@@ -778,6 +786,15 @@ impl Command {
                 app.set_theme(crate::core::config::ThemeName::Minimal);
                 Outcome::Done
             }
+            Command::ThemeNext => {
+                use crate::core::config::ThemeName;
+                app.set_theme(match app.config.theme {
+                    ThemeName::Default => ThemeName::Light,
+                    ThemeName::Light => ThemeName::Minimal,
+                    ThemeName::Minimal => ThemeName::Default,
+                });
+                Outcome::Done
+            }
             Command::SaveSession => {
                 // The whole screen, not the focused window: the session
                 // records each window as a fraction of the screen, and
@@ -882,6 +899,7 @@ mod tests {
         Command::ThemeDefault,
         Command::ThemeLight,
         Command::ThemeMinimal,
+        Command::ThemeNext,
         Command::SaveSession,
         Command::ClearSession,
     ];
