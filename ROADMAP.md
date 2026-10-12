@@ -866,8 +866,8 @@ and a select-to-copy would write it on every drag event); a drag in the
 reader (nothing to select; the reader renders, the editor holds the text);
 a right or middle button (nothing for them to do).
 
-**Built 2026-10-12, the day it was planned; awaiting Shawn's approval.**
-What the build settled:
+**Built 2026-10-12, the day it was planned, and approved by Shawn on
+2026-10-12.** What the build settled:
 
 - **The anchor is set when the pointer leaves the press cell and dropped
   if it comes back.** So a press that never moves is a click, a drag out
@@ -968,8 +968,8 @@ longer text.
    becomes `keys_help()` the function and `HELP_PAGES` the data; the test
    that holds the table to the help holds it to the function.
 
-**Built 2026-10-12, the day it was asked for; awaiting Shawn's approval.**
-What the build settled:
+**Built 2026-10-12, the day it was asked for, and approved by Shawn on
+2026-10-12.** What the build settled:
 
 - **The box borrows two theme roles rather than adding one.** The border
   and the hint are `OutlineItem`, the accent colour in every palette; the
@@ -1098,9 +1098,9 @@ Shawn can say otherwise.
    `Alt-T` turns the theme, `Alt-B` the browser in a box, and a side-by-side
    split drags at the shared edge.
 
-**Built 2026-10-12, the day it was asked for; awaiting Shawn's approval.**
-Six commits, one a task, plus a defect found on the way. What the build
-settled:
+**Built 2026-10-12, the day it was asked for, and approved by Shawn on
+2026-10-12.** Six commits, one a task, plus a defect found on the way. What
+the build settled:
 
 - **Spelling went with the problems list**, as the plan said it would, and
   the handoff says so where Shawn will read it. `Role::Diagnostic` stayed
