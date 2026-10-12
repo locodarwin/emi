@@ -11,7 +11,6 @@
 //! Three things reach every command as a result:
 //!
 //! - The `:` command line, which resolves a name and runs it.
-//! - The command palette, which fuzzy-matches over the table.
 //! - Milestone 5 task 4's keymap remapping, which maps a key to a command.
 //!
 //! So a command's name is a real identifier, not a display string: it has to
@@ -28,7 +27,7 @@ pub enum Outcome {
     /// emi should leave.
     Quit,
     /// The command does not apply right now - nothing was opened, nothing
-    /// changed. The palette uses this to close rather than pretend.
+    /// changed, and says so rather than pretending.
     Unavailable,
 }
 
@@ -110,14 +109,14 @@ pub struct Spec {
     pub command: Command,
     pub name: &'static str,
     pub description: &'static str,
-    /// The keys that reach this command today, for the palette's right column.
+    /// The keys that reach this command today, for the help and the manual.
     pub keys: &'static str,
 }
 
-/// The table, in the order the palette lists it with an empty query.
+/// The table, in the order the help and the manual list it.
 ///
 /// Grouped by what the action is about rather than alphabetised, so the
-/// palette reads as a menu. With a query it fuzzy-matches instead.
+/// list reads as a menu.
 pub const TABLE: &[Spec] = &[
     Spec {
         command: Command::Save,
@@ -512,9 +511,9 @@ impl Command {
         TABLE.iter().map(|spec| spec.name).collect()
     }
 
-    /// Resolve a name typed after `:` or matched in the palette.
+    /// Resolve a name typed after `:`.
     ///
-    /// The single word form is the table's own, so `:save` and the palette's
+    /// The single word form is the table's own, so `:save` and the help's
     /// "save" are the same identifier. The two-word forms milestone 4 grew -
     /// `copy plain`, `copy ansi`, `copy source` - are still accepted, because
     /// they read better to type and are already in people's hands.
@@ -553,8 +552,13 @@ impl Command {
                 Outcome::Done
             }
             Command::Quit | Command::QuitForce => {
-                app.request_quit(self == Command::QuitForce);
-                Outcome::Quit
+                // `request_quit` raises the prompt and says no when there
+                // are unsaved changes; quitting anyway would lose them.
+                if app.request_quit(self == Command::QuitForce) {
+                    Outcome::Quit
+                } else {
+                    Outcome::Done
+                }
             }
             Command::CopyPlain => {
                 app.copy_rendered_plain();
@@ -933,7 +937,7 @@ mod tests {
 
     #[test]
     fn a_command_name_that_looks_like_an_alias_is_still_the_table_name() {
-        // "copy" is the palette's name for copying the selection; the
+        // "copy" is the table's name for copying the selection; the
         // milestone 4 alias "copy plain" is a different command, and the two
         // do not collide.
         assert_eq!(Command::parse("copy"), Some(Command::CopySelection));
@@ -941,7 +945,7 @@ mod tests {
     }
 
     #[test]
-    fn the_table_is_grouped_so_the_palette_reads_as_a_menu() {
+    fn the_table_is_grouped_so_the_help_reads_as_a_menu() {
         // The first entry is the one people reach for, and the file commands
         // come before the appearance ones.
         assert_eq!(TABLE[0].command, Command::Save);
