@@ -21,9 +21,9 @@ use emi::core::model::Role;
 use emi::core::search::Pattern;
 use emi::core::stats;
 use emi::ui::{
-    EditStatus, Theme, help_box, paint, paint_border, paint_browser, paint_cursor, paint_help,
-    paint_list_overlay, paint_outline, paint_picker, paint_prompt, paint_selection, paint_stats,
-    paint_status, paint_status_edit, paint_tabs,
+    EditStatus, Theme, edit_status_text, help_box, inner, paint, paint_box, paint_browser,
+    paint_cursor, paint_help, paint_list_overlay, paint_outline, paint_picker, paint_prompt,
+    paint_selection, paint_stats, paint_tabs, pane_title, status_text,
 };
 use emi::window::{Direction, Window};
 use ratatui::Terminal;
@@ -123,6 +123,7 @@ fn role_code(role: Role) -> char {
         Role::StatusLine => 'S',
         // `|` for the column it draws.
         Role::Border => '|',
+        Role::BorderFocus => '+',
         Role::Tab => 'a',
         Role::TabActive => 'A',
         Role::Picker => 'p',
@@ -512,6 +513,7 @@ fn golden_outline_panel() {
             &doc.headings,
             2,
             "Outline",
+            true,
             buf,
             Some(roles),
         );
@@ -669,13 +671,21 @@ fn capture_editor(
             buf,
             Some(roles),
         );
-        paint_status_edit(
-            path,
-            &status,
-            true,
+        // The status, as the bottom edge of a box carries it. The content
+        // stays at the top-left so the editor screens read as they did;
+        // only the status row is an edge now.
+        paint_box(
             &theme,
             Rect::new(0, content_h, w, 1),
+            "",
+            &format!(
+                "{}  |  {}",
+                pane_title(path, status.modified),
+                edit_status_text(&status)
+            ),
+            true,
             buf,
+            Some(roles),
         );
     })
 }
@@ -820,13 +830,18 @@ fn capture_editor_with_selection(
             buf,
             Some(roles),
         );
-        paint_status_edit(
-            path,
-            &status,
-            true,
+        paint_box(
             &theme,
             Rect::new(0, content_h, w, 1),
+            "",
+            &format!(
+                "{}  |  {}",
+                pane_title(path, status.modified),
+                edit_status_text(&status)
+            ),
+            true,
             buf,
+            Some(roles),
         );
     })
 }
@@ -930,23 +945,21 @@ fn golden_reader_status_shows_the_modified_marker() {
     let doc = render(md);
     let theme = Theme::default();
     for &(w, h) in &[(80u16, 12u16), (40, 8)] {
-        let layout = Layout::build(&doc, w as usize, true, false, DEFAULT_TAB_WIDTH);
-        let content_h = h.saturating_sub(1);
-        let content = Rect::new(0, 0, w, content_h);
+        let area = Rect::new(0, 0, w, h);
+        let content = inner(area);
+        let layout = Layout::build(&doc, content.width as usize, true, false, DEFAULT_TAB_WIDTH);
         let (screen, attr) = capture_with(w, h, |buf, roles| {
-            paint(&layout, &theme, content, 0, 0, None, buf, Some(roles));
-            paint_status(
-                Path::new("notes.md"),
-                &layout,
-                0,
-                0,
-                true,
-                true,
-                true,
+            let status = status_text(&layout, 0, 0, true, content.height as usize);
+            paint_box(
                 &theme,
-                Rect::new(0, content_h, w, 1),
+                area,
+                &pane_title(Path::new("notes.md"), true),
+                &status,
+                true,
                 buf,
+                Some(roles),
             );
+            paint(&layout, &theme, content, 0, 0, None, buf, Some(roles));
         });
         emit("read.modified", w, h, 0, &screen, &attr);
     }
@@ -990,23 +1003,22 @@ fn every_theme_paints_the_same_document_the_same_way() {
         for theme_name in ThemeName::all() {
             let theme = Theme::new(theme_name, Depth::TrueColor);
             let doc = render(source);
-            let layout = Layout::build(&doc, w as usize, true, false, DEFAULT_TAB_WIDTH);
-            let content_h = h.saturating_sub(1);
-            let content = Rect::new(0, 0, w, content_h);
+            let area = Rect::new(0, 0, w, h);
+            let content = inner(area);
+            let layout =
+                Layout::build(&doc, content.width as usize, true, false, DEFAULT_TAB_WIDTH);
             let (screen, attr) = capture_with(w, h, |buf, roles| {
-                paint(&layout, &theme, content, 0, 0, None, buf, Some(roles));
-                paint_status(
-                    Path::new("notes.md"),
-                    &layout,
-                    0,
-                    0,
-                    true,
-                    false,
-                    true,
+                let status = status_text(&layout, 0, 0, true, content.height as usize);
+                paint_box(
                     &theme,
-                    Rect::new(0, content_h, w, 1),
+                    area,
+                    &pane_title(Path::new("notes.md"), false),
+                    &status,
+                    true,
                     buf,
+                    Some(roles),
                 );
+                paint(&layout, &theme, content, 0, 0, None, buf, Some(roles));
             });
             match &baseline {
                 None => baseline = Some((screen, attr)),
@@ -1057,17 +1069,38 @@ fn golden_split_windows() {
     let theme = Theme::default();
     let headings_doc = render(&read_fixture("headings"));
     let gfm_doc = render(&read_fixture("gfm"));
-    let top_layout = Layout::build(&headings_doc, 80, true, false, DEFAULT_TAB_WIDTH);
-    let bottom_layout = Layout::build(&gfm_doc, 80, true, false, DEFAULT_TAB_WIDTH);
-
-    let top_path = Path::new("headings.md");
-    let bottom_path = Path::new("gfm.md");
+    // A stacked split of the body: each window is a box with its file in
+    // the top edge and its status in the bottom; only the focused one's
+    // box is bright. The panes meet edge to edge.
+    let top = Rect::new(0, 0, 80, 12);
+    let bottom = Rect::new(0, 12, 80, 12);
+    let top_content = inner(top);
+    let bottom_content = inner(bottom);
+    let top_layout = Layout::build(
+        &headings_doc,
+        top_content.width as usize,
+        true,
+        false,
+        DEFAULT_TAB_WIDTH,
+    );
+    let bottom_layout = Layout::build(
+        &gfm_doc,
+        bottom_content.width as usize,
+        true,
+        false,
+        DEFAULT_TAB_WIDTH,
+    );
 
     let (screen, attr) = capture_with(80, 24, |buf, roles| {
-        // A stacked split of the body: each window keeps its bottom row for a
-        // status line; only the focused one is bright.
-        let top_content = Rect::new(0, 0, 80, 11);
-        let bottom_content = Rect::new(0, 12, 80, 11);
+        paint_box(
+            &theme,
+            top,
+            &pane_title(Path::new("headings.md"), false),
+            &status_text(&top_layout, 0, 0, true, top_content.height as usize),
+            false,
+            buf,
+            Some(roles),
+        );
         paint(
             &top_layout,
             &theme,
@@ -1078,17 +1111,14 @@ fn golden_split_windows() {
             buf,
             Some(roles),
         );
-        paint_status(
-            top_path,
-            &top_layout,
-            0,
-            0,
-            true,
-            false,
-            false,
+        paint_box(
             &theme,
-            Rect::new(0, 11, 80, 1),
+            bottom,
+            &pane_title(Path::new("gfm.md"), false),
+            &status_text(&bottom_layout, 0, 0, true, bottom_content.height as usize),
+            true,
             buf,
+            Some(roles),
         );
         paint(
             &bottom_layout,
@@ -1100,26 +1130,13 @@ fn golden_split_windows() {
             buf,
             Some(roles),
         );
-        paint_status(
-            bottom_path,
-            &bottom_layout,
-            0,
-            0,
-            true,
-            false,
-            true,
-            &theme,
-            Rect::new(0, 23, 80, 1),
-            buf,
-        );
     });
     emit("split.stacked", 80, 24, 0, &screen, &attr);
 }
 
 /// A side-by-side split, laid out by the window tree rather than by the test:
-/// the border column is the tree's arithmetic, which is the part worth
-/// locking. Without the border the two documents' prose touches wherever it
-/// fills both widths.
+/// where the panes meet is the tree's arithmetic, which is the part worth
+/// locking. Each pane's box is what separates its prose from the other's.
 #[test]
 fn golden_split_side_by_side() {
     let md = "Prose that fills the width of its pane and keeps going past the \
@@ -1132,27 +1149,25 @@ fn golden_split_side_by_side() {
     let body = Rect::new(0, 1, w, h - 1);
     let (leaves, borders) = tree.layout(body);
     let names = vec!["a.md".to_string(), "b.md".to_string()];
+    // The drag handle the tree reports is the second pane's left edge.
+    assert_eq!(borders.len(), 1);
+    assert_eq!(borders[0].x, leaves[1].1.x);
     let (screen, attr) = capture_with(w, h, |buf, roles| {
         paint_tabs(&theme, Rect::new(0, 0, w, 1), &names, 0, buf, Some(roles));
-        for border in &borders {
-            paint_border(&theme, *border, buf, Some(roles));
-        }
         for (view, area) in &leaves {
-            let layout = Layout::build(&doc, area.width as usize, true, false, DEFAULT_TAB_WIDTH);
-            let content = Rect::new(area.x, area.y, area.width, area.height - 1);
-            paint(&layout, &theme, content, 0, 0, None, buf, Some(roles));
-            paint_status(
-                Path::new(&names[*view]),
-                &layout,
-                0,
-                0,
-                true,
-                false,
-                *view == 0,
+            let content = inner(*area);
+            let layout =
+                Layout::build(&doc, content.width as usize, true, false, DEFAULT_TAB_WIDTH);
+            paint_box(
                 &theme,
-                Rect::new(area.x, area.y + area.height - 1, area.width, 1),
+                *area,
+                &pane_title(Path::new(&names[*view]), false),
+                &status_text(&layout, 0, 0, true, content.height as usize),
+                *view == 0,
                 buf,
+                Some(roles),
             );
+            paint(&layout, &theme, content, 0, 0, None, buf, Some(roles));
         }
     });
     emit("split.sidebyside", w, h, 0, &screen, &attr);
@@ -1224,7 +1239,6 @@ fn golden_links_overlay() {
             &theme,
             Rect::new(0, 0, w, h),
             "Links",
-            Role::LinkTitle,
             &rows,
             2,
             Role::LinkActive,
@@ -1273,7 +1287,6 @@ fn golden_replace_all_overlay() {
             &theme,
             Rect::new(0, 0, w, h),
             "[find: cat]  replace: dog",
-            Role::Prompt,
             &rows,
             1,
             Role::PickerActive,

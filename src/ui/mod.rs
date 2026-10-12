@@ -272,28 +272,151 @@ pub fn paint_tabs(
 ///
 /// Without it the left pane's text and the right pane's touch wherever prose
 /// fills both widths, and two documents read as one. A stacked split needs
-/// nothing: each pane ends in its own status line.
-pub fn paint_border(
+/// A window's content: its rectangle less the box drawn around it, one
+/// cell each side. The one function that knows the frame's thickness; the
+/// painter, the mouse, the scroll heights and the overlays all ask it.
+pub fn inner(area: Rect) -> Rect {
+    Rect::new(
+        area.x.saturating_add(1),
+        area.y.saturating_add(1),
+        area.width.saturating_sub(2),
+        area.height.saturating_sub(2),
+    )
+}
+
+/// Draw a single-line box around `area` with `title` set into its top edge
+/// and `hint` into its bottom edge, both centered and cut to the edge, and
+/// return the content rectangle inside it. The focused window's box is
+/// `BorderFocus`, every other `Border`; the title of a focused box is
+/// `StatusLine`, so the eye finds the window that has the keys. A pane too
+/// small for a box gets what fits of one.
+pub fn paint_box(
     theme: &Theme,
     area: Rect,
+    title: &str,
+    hint: &str,
+    focused: bool,
     buf: &mut Buffer,
     mut roles: Option<&mut Vec<Vec<Role>>>,
-) {
-    let style = theme.style(Role::Border);
-    for y in area.y..area.y + area.height {
-        for x in area.x..area.x + area.width {
-            let cell = &mut buf[(x, y)];
-            cell.set_symbol("\u{2502}");
-            cell.set_style(style);
+) -> Rect {
+    if area.width == 0 || area.height == 0 {
+        return inner(area);
+    }
+    let role = if focused {
+        Role::BorderFocus
+    } else {
+        Role::Border
+    };
+    let border = theme.style(role);
+    let right = area.x + area.width - 1;
+    let bottom = area.y + area.height - 1;
+    // A one-row box is a bottom edge: what a status row is when there is
+    // no room for more.
+    for y in area.y..=bottom {
+        let (left_glyph, right_glyph, fill) = if y == bottom {
+            ("\u{2514}", "\u{2518}", "\u{2500}")
+        } else if y == area.y {
+            ("\u{250c}", "\u{2510}", "\u{2500}")
+        } else {
+            ("\u{2502}", "\u{2502}", " ")
+        };
+        buf.set_stringn(area.x, y, left_glyph, 1, border);
+        for x in area.x + 1..right {
+            buf.set_stringn(x, y, fill, 1, border);
+        }
+        if right > area.x {
+            buf.set_stringn(right, y, right_glyph, 1, border);
         }
         mark_row(
             &mut roles,
             y as usize,
             area.x as usize,
             area.width as usize,
-            Role::Border,
+            role,
         );
     }
+    // The edge between the corners is where a title or a hint can go.
+    let edge = (area.width as usize).saturating_sub(2);
+    let mut set_into_edge =
+        |text: &str, y: u16, style: Style, role: Role, roles: &mut Option<&mut Vec<Vec<Role>>>| {
+            if edge == 0 || text.is_empty() {
+                return;
+            }
+            let shown: String = text.chars().take(edge).collect();
+            let len = shown.chars().count();
+            let x = area.x + 1 + ((edge - len) / 2) as u16;
+            buf.set_stringn(x, y, &shown, edge, style);
+            mark_row(roles, y as usize, x as usize, len, role);
+        };
+    if !title.is_empty() && area.height > 1 {
+        let (style, role) = if focused {
+            (theme.style(Role::StatusLine), Role::StatusLine)
+        } else {
+            (border, role)
+        };
+        set_into_edge(&format!(" {title} "), area.y, style, role, &mut roles);
+    }
+    if !hint.is_empty() {
+        set_into_edge(&format!(" {hint} "), bottom, border, role, &mut roles);
+    }
+    inner(area)
+}
+
+/// A window's title: the file name, with `[+]` in front while the buffer
+/// holds unsaved edits. In the top edge of its box.
+pub fn pane_title(path: &Path, modified: bool) -> String {
+    let name = path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or("(unnamed)");
+    if modified {
+        format!("[+] {name}")
+    } else {
+        name.to_string()
+    }
+}
+
+/// The reader's status: source line, page percent, wrap state and the pan.
+/// In the bottom edge of the window's box; `height` is the content rows,
+/// which the percent is measured against.
+pub fn status_text(
+    layout: &Layout,
+    scroll: usize,
+    x_scroll: usize,
+    wrap: bool,
+    height: usize,
+) -> String {
+    let top_line = layout.rows.get(scroll).map_or(0, |row| row.source_line);
+    let total_lines = layout
+        .rows
+        .iter()
+        .map(|row| row.source_line)
+        .max()
+        .unwrap_or(0);
+    let max_scroll = layout.rows.len().saturating_sub(height);
+    let pct = scroll
+        .saturating_mul(100)
+        .checked_div(max_scroll)
+        .unwrap_or(100);
+    let wrap_state = if wrap { "wrap" } else { "no wrap" };
+    let mut text = format!("Ln {top_line}/{total_lines}  |  {pct}%  |  {wrap_state}");
+    if x_scroll > 0 {
+        text.push_str(&format!("  |  x{x_scroll}"));
+    }
+    text
+}
+
+/// The editor's status: cursor position, the line's width, the state
+/// (`EDIT` or `SELECT`) and the pan. In the bottom edge of the box.
+pub fn edit_status_text(status: &EditStatus) -> String {
+    let mut text = format!(
+        "Ln {}/{}  |  {}/{}  |  {}",
+        status.line, status.total_lines, status.col, status.line_width, status.mode,
+    );
+    if status.x_scroll > 0 {
+        text.push_str(&format!("  |  x{}", status.x_scroll));
+    }
+    text
 }
 
 /// Where each tab sits on the bar: `(index, start column, width)`, clipped to
@@ -348,13 +471,15 @@ fn clear_overlay_rows(buf: &mut Buffer, area: Rect, rows: u16) {
 
 /// Paint a title row plus a centered, clipped list of rows over a window
 /// area. Each row carries its own role; the selected row uses `active_role`.
-/// Shared by the file browser and the fuzzy picker overlays.
+/// Paint a list in a box over a window area: the title in the top edge,
+/// the rows inside, the selected row in `active_role`, and the list
+/// scrolled so the selection stays in view. Shared by the file browser, the
+/// fuzzy picker, the links, the cross-file search and the replace list.
 #[allow(clippy::too_many_arguments)]
 pub fn paint_list_overlay(
     theme: &Theme,
     area: Rect,
     title: &str,
-    title_role: Role,
     rows: &[(String, Role)],
     selection: usize,
     active_role: Role,
@@ -364,23 +489,19 @@ pub fn paint_list_overlay(
     if area.width == 0 || area.height == 0 {
         return;
     }
-    let width = area.width as usize;
-    // Clear the overlay so it reads as a panel over the document.
+    // Clear the overlay so it reads as a window over the document.
     for y in area.y..area.y + area.height {
         for x in area.x..area.x + area.width {
             buf[(x, y)].reset();
         }
     }
-    buf.set_stringn(area.x, area.y, title, width, theme.style(title_role));
-    mark_row(
-        &mut roles,
-        area.y as usize,
-        area.x as usize,
-        title.chars().count().min(width),
-        title_role,
-    );
+    let inner = paint_box(theme, area, title, "", true, buf, roles.as_deref_mut());
+    if inner.width == 0 || inner.height == 0 {
+        return;
+    }
+    let width = inner.width as usize;
     // Keep the selection visible by centering it on the list viewport.
-    let list_height = (area.height.saturating_sub(1)) as usize;
+    let list_height = inner.height as usize;
     let visible_start = selection.saturating_sub(list_height / 2);
     for (offset, (index, (row, row_role))) in rows
         .iter()
@@ -394,19 +515,19 @@ pub fn paint_list_overlay(
         } else {
             *row_role
         };
-        let y = area.y + 1 + offset as u16;
-        buf.set_stringn(area.x, y, row, width, theme.style(used_role));
+        let y = inner.y + offset as u16;
+        buf.set_stringn(inner.x, y, row, width, theme.style(used_role));
         mark_row(
             &mut roles,
             y as usize,
-            area.x as usize,
+            inner.x as usize,
             row.chars().count().min(width),
             used_role,
         );
     }
 }
 
-/// The fuzzy file picker overlay: the query is the title row, matches follow.
+/// The fuzzy file picker overlay: the query is the box's title, matches follow.
 #[allow(clippy::too_many_arguments)]
 pub fn paint_picker(
     theme: &Theme,
@@ -428,7 +549,6 @@ pub fn paint_picker(
         theme,
         area,
         &title,
-        Role::Prompt,
         &pairs,
         selection,
         Role::PickerActive,
@@ -437,7 +557,7 @@ pub fn paint_picker(
     );
 }
 
-/// The file browser overlay: the current directory is the title row.
+/// The file browser overlay: the current directory is the box's title.
 pub fn paint_browser(
     theme: &Theme,
     area: Rect,
@@ -451,68 +571,12 @@ pub fn paint_browser(
         theme,
         area,
         &dir.display().to_string(),
-        Role::BrowserTitle,
         rows,
         selection,
         Role::BrowserActive,
         buf,
         roles,
     );
-}
-
-/// Paint the status line: file name, source line, page percent, scroll and
-/// wrap state.
-#[allow(clippy::too_many_arguments)]
-pub fn paint_status(
-    path: &Path,
-    layout: &Layout,
-    scroll: usize,
-    x_scroll: usize,
-    wrap: bool,
-    modified: bool,
-    focused: bool,
-    theme: &Theme,
-    area: Rect,
-    buf: &mut Buffer,
-) {
-    if area.width == 0 {
-        return;
-    }
-    let style = if focused {
-        theme.style(Role::StatusLine)
-    } else {
-        Style::default().fg(Color::DarkGray)
-    };
-    let name = path
-        .file_name()
-        .and_then(|name| name.to_str())
-        .unwrap_or("(unnamed)");
-    let top_line = layout.rows.get(scroll).map_or(0, |row| row.source_line);
-    let total_lines = layout
-        .rows
-        .iter()
-        .map(|row| row.source_line)
-        .max()
-        .unwrap_or(0);
-    let max_scroll = layout.rows.len().saturating_sub(area.height as usize);
-    let pct = scroll
-        .saturating_mul(100)
-        .checked_div(max_scroll)
-        .unwrap_or(100);
-    let wrap_state = if wrap { "wrap" } else { "no wrap" };
-    // The marker shows here too: leaving the editor with unsaved edits must
-    // still say so, or the only warning appears while you are already editing.
-    let dirty = if modified { "[+] " } else { "" };
-    let mut text =
-        format!("{dirty}{name}  |  Ln {top_line}/{total_lines}  |  {pct}%  |  {wrap_state}");
-    if x_scroll > 0 {
-        text.push_str(&format!("  |  x{x_scroll}"));
-    }
-
-    for x in area.x..area.x + area.width {
-        buf[(x, area.y)].set_style(style);
-    }
-    buf.set_stringn(area.x, area.y, &text, area.width as usize, style);
 }
 
 /// What the editor's status line reports about the cursor, the mode and the
@@ -531,43 +595,6 @@ pub struct EditStatus {
     pub modified: bool,
     /// The active horizontal pan, when the cursor is off the left edge.
     pub x_scroll: usize,
-}
-
-/// Paint the editor's status line: file, cursor position, mode and the
-/// modified marker.
-pub fn paint_status_edit(
-    path: &Path,
-    status: &EditStatus,
-    focused: bool,
-    theme: &Theme,
-    area: Rect,
-    buf: &mut Buffer,
-) {
-    if area.width == 0 {
-        return;
-    }
-    let style = if focused {
-        theme.style(Role::StatusLine)
-    } else {
-        Style::default().fg(Color::DarkGray)
-    };
-    let name = path
-        .file_name()
-        .and_then(|name| name.to_str())
-        .unwrap_or("(unnamed)");
-    let dirty = if status.modified { "[+] " } else { "" };
-    let mut text = format!(
-        "{dirty}{name}  |  Ln {}/{}  |  {}/{}  |  {}",
-        status.line, status.total_lines, status.col, status.line_width, status.mode,
-    );
-    if status.x_scroll > 0 {
-        text.push_str(&format!("  |  x{}", status.x_scroll));
-    }
-
-    for x in area.x..area.x + area.width {
-        buf[(x, area.y)].set_style(style);
-    }
-    buf.set_stringn(area.x, area.y, &text, area.width as usize, style);
 }
 
 /// Paint the editor cursor over the cell at display row `row`, column `col`
@@ -769,42 +796,30 @@ pub fn outline_start(len: usize, selection: usize, avail: usize) -> usize {
         .min(len.saturating_sub(avail))
 }
 
+/// Paint the outline panel: a box titled `title`, the headings inside,
+/// indented by level, the selected one in `OutlineActive`, the list
+/// scrolled only as far as keeps the selection in view. `focused` says
+/// whether the keys are the panel's, which the box shows.
+#[allow(clippy::too_many_arguments)]
 pub fn paint_outline(
     theme: &Theme,
     area: Rect,
     headings: &[HeadingEntry],
     selection: usize,
     title: &str,
+    focused: bool,
     buf: &mut Buffer,
     mut roles: Option<&mut Vec<Vec<Role>>>,
 ) {
     if area.width == 0 || area.height == 0 {
         return;
     }
-    let width = area.width as usize;
-    let height = area.height as usize;
-    let title_style = theme.style(Role::Prompt);
-    for x in 0..width {
-        let bx = area.x + x as u16;
-        let cell = &mut buf[(bx, area.y)];
-        cell.set_style(title_style);
-    }
-    mark_row(
-        &mut roles,
-        area.y as usize,
-        area.x as usize,
-        width,
-        Role::Prompt,
-    );
-    buf.set_stringn(area.x, area.y, title, width, title_style);
-
-    if headings.is_empty() {
+    let inner = paint_box(theme, area, title, "", focused, buf, roles.as_deref_mut());
+    if headings.is_empty() || inner.width == 0 || inner.height == 0 {
         return;
     }
-    let avail = height.saturating_sub(1);
-    if avail == 0 {
-        return;
-    }
+    let width = inner.width as usize;
+    let avail = inner.height as usize;
     let selection = selection.min(headings.len() - 1);
     let start = outline_start(headings.len(), selection, avail);
     for (i, heading) in headings.iter().enumerate().skip(start).take(avail) {
@@ -813,27 +828,18 @@ pub fn paint_outline(
         let indent_str = " ".repeat(indent.min(width));
         let max_text = width.saturating_sub(indent);
         let mut text = String::new();
-        text.push_str(&indent_str);
-        let clipped: String = heading.text.chars().take(max_text).collect();
-        text.push_str(&clipped);
-        let active = i == selection;
-        let role = if active {
+        for ch in heading.text.chars().take(max_text) {
+            text.push(ch);
+        }
+        let role = if i == selection {
             Role::OutlineActive
         } else {
             Role::OutlineItem
         };
-        let style = theme.style(role);
-        for x in 0..width {
-            buf[(area.x + x as u16, area.y + 1 + row_y as u16)].set_style(style);
-        }
-        buf.set_stringn(area.x, area.y + 1 + row_y as u16, &text, width, style);
-        mark_row(
-            &mut roles,
-            area.y as usize + 1 + row_y,
-            area.x as usize,
-            width,
-            role,
-        );
+        let line = format!("{indent_str}{text}");
+        let y = inner.y + row_y as u16;
+        buf.set_stringn(inner.x, y, &line, width, theme.style(role));
+        mark_row(&mut roles, y as usize, inner.x as usize, width, role);
     }
 }
 
@@ -935,7 +941,7 @@ const HELP_MAX_WIDTH: u16 = 84;
 pub const HELP_FRAME_ROWS: u16 = 4;
 
 /// The hint in the window's bottom edge.
-const HELP_HINT: &str = " Left/Right page \u{b7} Up/Down scroll \u{b7} Esc closes ";
+const HELP_HINT: &str = "Left/Right page \u{b7} Up/Down scroll \u{b7} Esc closes";
 
 /// The tab strip: every title with a space each side, so the active one can
 /// be painted as a block.
@@ -966,7 +972,7 @@ pub fn help_box(screen: Rect, pages: &[HelpPage]) -> Rect {
         .max()
         .unwrap_or(0)
         .max(tabs)
-        .max(HELP_HINT.chars().count()) as u16;
+        .max(HELP_HINT.chars().count() + 2) as u16;
     let longest = pages.iter().map(|page| page.rows.len()).max().unwrap_or(0) as u16;
     let width = (widest + 4)
         .min(HELP_MAX_WIDTH)
@@ -998,51 +1004,33 @@ pub fn paint_help(
         return;
     }
     clear_overlay_rows(buf, area, area.height);
-    let border = theme.style(Role::OutlineItem);
+    let border = theme.style(Role::BorderFocus);
     let lit = theme.style(Role::StatusLine);
     let plain = theme.style(Role::Plain);
     let right = area.x + area.width - 1;
-    let bottom = area.y + area.height - 1;
+    paint_box(
+        theme,
+        area,
+        "Help",
+        HELP_HINT.trim(),
+        true,
+        buf,
+        roles.as_deref_mut(),
+    );
+    // The rule under the tab strip, joined to the box.
     let rule_y = area.y + 2;
-    for y in area.y..=bottom {
-        let (left_glyph, right_glyph, fill) = if y == area.y {
-            ("\u{250c}", "\u{2510}", "\u{2500}")
-        } else if y == bottom {
-            ("\u{2514}", "\u{2518}", "\u{2500}")
-        } else if y == rule_y {
-            ("\u{251c}", "\u{2524}", "\u{2500}")
-        } else {
-            ("\u{2502}", "\u{2502}", " ")
-        };
-        buf.set_stringn(area.x, y, left_glyph, 1, border);
-        for x in area.x + 1..right {
-            buf.set_stringn(x, y, fill, 1, border);
-        }
-        buf.set_stringn(right, y, right_glyph, 1, border);
-        mark_row(
-            &mut roles,
-            y as usize,
-            area.x as usize,
-            area.width as usize,
-            Role::OutlineItem,
-        );
+    buf.set_stringn(area.x, rule_y, "\u{251c}", 1, border);
+    for x in area.x + 1..right {
+        buf.set_stringn(x, rule_y, "\u{2500}", 1, border);
     }
-    // The title in the top edge and the hint in the bottom one, each
-    // centered between the corners.
-    let inner = area.width as usize - 2;
-    let title = " Help ";
-    let title_x = area.x + 1 + (inner.saturating_sub(title.len()) / 2) as u16;
-    buf.set_stringn(title_x, area.y, title, inner, lit);
+    buf.set_stringn(right, rule_y, "\u{2524}", 1, border);
     mark_row(
         &mut roles,
-        area.y as usize,
-        title_x as usize,
-        title.len().min(inner),
-        Role::StatusLine,
+        rule_y as usize,
+        area.x as usize,
+        area.width as usize,
+        Role::BorderFocus,
     );
-    let hint_len = HELP_HINT.chars().count().min(inner);
-    let hint_x = area.x + 1 + ((inner - hint_len) / 2) as u16;
-    buf.set_stringn(hint_x, bottom, HELP_HINT, inner, border);
     // The tab strip, one column in: the page on show is lit.
     let text_x = area.x + 2;
     let text_w = area.width as usize - 4;
@@ -1073,8 +1061,8 @@ pub fn paint_help(
     }
 }
 
-/// Stack simple text lines in an overlay starting at the top of `area`: the
-/// first line is its title bar.
+/// Stack simple text lines in a box over `area`: the first line is its
+/// title, the rest go inside.
 fn paint_overlay_lines(
     theme: &Theme,
     area: Rect,
@@ -1085,27 +1073,19 @@ fn paint_overlay_lines(
     if area.width == 0 || area.height == 0 {
         return;
     }
-    let width = area.width as usize;
-    // Only the rows the overlay actually writes: it is a panel anchored at
-    // the top of the pane, and the document below it is meant to show.
-    clear_overlay_rows(buf, area, lines.len() as u16);
-    for (i, line) in lines.iter().enumerate().take(area.height as usize) {
-        let is_title = i == 0;
-        let role = if is_title {
-            Role::StatusLine
-        } else {
-            Role::Plain
-        };
-        let style = theme.style(role);
-        let y = area.y + i as u16;
-        mark_row(
-            &mut roles,
-            area.y as usize + i,
-            area.x as usize,
-            width,
-            role,
-        );
-        buf.set_stringn(area.x, y, line, area.width as usize, style);
+    for y in area.y..area.y + area.height {
+        for x in area.x..area.x + area.width {
+            buf[(x, y)].reset();
+        }
+    }
+    let title = lines.first().map(String::as_str).unwrap_or("");
+    let inner = paint_box(theme, area, title, "", true, buf, roles.as_deref_mut());
+    let width = inner.width as usize;
+    let style = theme.style(Role::Plain);
+    for (i, line) in lines.iter().skip(1).take(inner.height as usize).enumerate() {
+        let y = inner.y + i as u16;
+        buf.set_stringn(inner.x, y, line, width, style);
+        mark_row(&mut roles, y as usize, inner.x as usize, width, Role::Plain);
     }
 }
 

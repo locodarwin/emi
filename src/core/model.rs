@@ -103,6 +103,8 @@ pub enum Role {
     Diagnostic,
     /// The column drawn between two side-by-side windows.
     Border,
+    /// The box around the window that has the keys.
+    BorderFocus,
     /// A tab in the top tab bar.
     Tab,
     /// The active tab in the top tab bar.

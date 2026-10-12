@@ -41,9 +41,9 @@ use crate::core::search::{Pattern, SearchMatch};
 use crate::core::stats::{self, ReadingStats};
 use crate::ui::kitty::{self, Placed};
 use crate::ui::{
-    self, EditStatus, Theme, ansi_document, detect_depth, paint, paint_border, paint_browser,
-    paint_cursor, paint_help, paint_list_overlay, paint_outline, paint_picker, paint_prompt,
-    paint_selection, paint_stats, paint_status, paint_status_edit, paint_tabs,
+    self, EditStatus, Theme, ansi_document, detect_depth, paint, paint_browser, paint_cursor,
+    paint_help, paint_list_overlay, paint_outline, paint_picker, paint_prompt, paint_selection,
+    paint_stats, paint_tabs,
 };
 use crate::window::{Axis, Direction, Grow, Window};
 
@@ -1197,6 +1197,8 @@ impl App {
     pub fn image_placements(&self, leaves: &[(usize, Rect)]) -> Vec<Placed> {
         let mut out = Vec::new();
         for &(view_index, area) in leaves {
+            // The pane's content is inside its box.
+            let area = ui::inner(area);
             let view = &self.views[view_index];
             if view.mode.is_edit() || view.layout.images.is_empty() {
                 continue;
@@ -1215,7 +1217,7 @@ impl App {
                     || self.confirm_create.is_some()
                     || self.confirm_quit
                     || self.confirm_replace);
-            let content_h = (area.height as usize).saturating_sub(1);
+            let content_h = area.height as usize;
             let visible = content_h.saturating_sub(usize::from(prompt));
             if visible == 0 {
                 continue;
@@ -1487,7 +1489,8 @@ impl App {
     /// span. An anchor that was already somewhere else - a `Shift` press
     /// or a double-click put it there - is kept and extended from.
     fn drag_text(&mut self, view_index: usize, origin: Cursor, area: Rect, column: u16, row: u16) {
-        let height = content_height(area).max(1);
+        // `area` is the content rectangle, inside the box.
+        let height = (area.height as usize).max(1);
         let width = (area.width as usize).max(1);
         let view = &self.views[view_index];
         let text = &self.buffers[view.buffer].text;
@@ -3733,8 +3736,11 @@ fn run_loop(
         app.freshen_for_frame();
         // Keep every visible window's layout and scroll valid at its size.
         for &(view_index, area) in &leaf_rects {
-            app.relayout_view(view_index, area.width as usize);
-            app.clamp_view_scroll(view_index, area.height.saturating_sub(1) as usize);
+            // The content is inside the box, so the layout is built at the
+            // inner width and the scroll clamped to the inner height.
+            let inner = ui::inner(area);
+            app.relayout_view(view_index, inner.width as usize);
+            app.clamp_view_scroll(view_index, inner.height as usize);
         }
         // In the editor the cursor must stay on screen; source rows are one per
         // line, so the display row is the line number.
@@ -3743,7 +3749,8 @@ fn run_loop(
                 .iter()
                 .find(|(view, _)| *view == active_view_index)
         {
-            app.ensure_cursor_visible(area.height.saturating_sub(1) as usize, area.width as usize);
+            let inner = ui::inner(area);
+            app.ensure_cursor_visible(inner.height as usize, inner.width as usize);
         }
         let edit_statuses: Vec<EditStatus> = (0..app.views.len())
             .map(|index| app.edit_status_for(index))
@@ -3758,7 +3765,10 @@ fn run_loop(
             .find(|(view, _)| *view == active)
             .map(|(_, area)| *area)
             .unwrap_or(tree_area);
-        let active_content_h = active_area.height.saturating_sub(1) as usize;
+        // The focused window's content: its box less the frame. Overlays
+        // take the whole pane, box included, and draw their own.
+        let active_inner = ui::inner(active_area);
+        let active_content_h = active_inner.height as usize;
         // Recorded so the command table can page by a real height.
         app.view_height = active_content_h;
         app.screen_width = size.width;
@@ -3927,13 +3937,6 @@ fn run_loop(
                 None,
             );
 
-            // Before the panes, so a pane that paints over its own edge
-            // wins rather than leaving half a border behind. Nothing does
-            // today, and the border is not content either way.
-            for border in &border_rects {
-                paint_border(theme, *border, frame.buffer_mut(), None);
-            }
-
             if let Some(panel_area) = panel_area {
                 let headings = &buffers[views[active].buffer].doc.headings;
                 paint_outline(
@@ -3942,6 +3945,7 @@ fn run_loop(
                     headings,
                     app.outline_selection,
                     "Outline",
+                    app.outline_focused,
                     frame.buffer_mut(),
                     None,
                 );
@@ -3950,12 +3954,35 @@ fn run_loop(
             for &(view_index, area) in &leaf_rects {
                 let view = &views[view_index];
                 let buffer = &buffers[view.buffer];
-                let content_h = area.height.saturating_sub(1);
-                let content_area = Rect::new(area.x, area.y, area.width, content_h);
                 // In the editor the pane shows the raw source instead of the
                 // rendered document; both are ordinary layouts.
                 let editing = view.mode.is_edit();
                 let layout = view.pane_layout();
+                // The box: the file in its top edge, the status in its
+                // bottom edge, lit for the window that has the keys.
+                let focused = view_index == active && !app.outline_focused;
+                let title = ui::pane_title(&buffer.path, buffer.modified);
+                let content_rows = ui::inner(area).height as usize;
+                let status = if editing {
+                    ui::edit_status_text(&edit_statuses[view_index])
+                } else {
+                    ui::status_text(
+                        &view.layout,
+                        view.scroll,
+                        view.x_scroll,
+                        view.wrap,
+                        content_rows,
+                    )
+                };
+                let content_area = ui::paint_box(
+                    theme,
+                    area,
+                    &title,
+                    &status,
+                    focused,
+                    frame.buffer_mut(),
+                    None,
+                );
                 paint(
                     layout,
                     theme,
@@ -3995,31 +4022,6 @@ fn run_loop(
                     }
                     paint_cursor(theme, content_area, row, col, frame.buffer_mut(), None);
                 }
-                let status_area = Rect::new(area.x, area.y + content_h, area.width, 1);
-                if editing {
-                    let status = &edit_statuses[view_index];
-                    paint_status_edit(
-                        &buffer.path,
-                        status,
-                        view_index == active,
-                        theme,
-                        status_area,
-                        frame.buffer_mut(),
-                    );
-                } else {
-                    paint_status(
-                        &buffer.path,
-                        &view.layout,
-                        view.scroll,
-                        view.x_scroll,
-                        view.wrap,
-                        buffer.modified,
-                        view_index == active,
-                        theme,
-                        status_area,
-                        frame.buffer_mut(),
-                    );
-                }
             }
 
             // Overlays cover the focused window.
@@ -4027,9 +4029,9 @@ fn run_loop(
             let active_buffer = &buffers[active_view.buffer];
             if active_view.search.open {
                 let prompt_area = Rect::new(
-                    active_area.x,
-                    active_area.y + active_content_h.saturating_sub(1) as u16,
-                    active_area.width,
+                    active_inner.x,
+                    active_inner.y + active_content_h.saturating_sub(1) as u16,
+                    active_inner.width,
                     1,
                 );
                 let shown = search_line(&active_view.search);
@@ -4061,7 +4063,6 @@ fn run_loop(
                     theme,
                     active_area,
                     title,
-                    Role::Prompt,
                     &replace_rows,
                     replace_selection,
                     Role::PickerActive,
@@ -4083,7 +4084,6 @@ fn run_loop(
                     theme,
                     active_area,
                     "Links",
-                    Role::LinkTitle,
                     &link_rows,
                     link_selection,
                     Role::LinkActive,
@@ -4111,9 +4111,9 @@ fn run_loop(
                 );
             } else if let Some(message) = &status_message {
                 let prompt_area = Rect::new(
-                    active_area.x,
-                    active_area.y + active_content_h.saturating_sub(1) as u16,
-                    active_area.width,
+                    active_inner.x,
+                    active_inner.y + active_content_h.saturating_sub(1) as u16,
+                    active_inner.width,
                     1,
                 );
                 paint_prompt(theme, prompt_area, message, frame.buffer_mut(), None);
@@ -4123,9 +4123,9 @@ fn run_loop(
             // is shown.
             if app.command.is_some() {
                 let prompt_area = Rect::new(
-                    active_area.x,
-                    active_area.y + active_content_h.saturating_sub(1) as u16,
-                    active_area.width,
+                    active_inner.x,
+                    active_inner.y + active_content_h.saturating_sub(1) as u16,
+                    active_inner.width,
                     1,
                 );
                 let shown = format!(":{}", app.command_text);
@@ -4133,9 +4133,9 @@ fn run_loop(
             }
             if let Some(prompt) = &confirm_text {
                 let prompt_area = Rect::new(
-                    active_area.x,
-                    active_area.y + active_content_h.saturating_sub(1) as u16,
-                    active_area.width,
+                    active_inner.x,
+                    active_inner.y + active_content_h.saturating_sub(1) as u16,
+                    active_inner.width,
                     1,
                 );
                 paint_prompt(theme, prompt_area, prompt, frame.buffer_mut(), None);
@@ -4246,11 +4246,12 @@ fn dispatch_mouse_at(app: &mut App, mouse: MouseEvent, frame: &Frame, now: Insta
                 && row >= panel.y
                 && row < panel.y + panel.height
             {
-                let avail = panel.height.saturating_sub(1) as usize;
-                if row > panel.y && avail > 0 {
+                let inner = ui::inner(panel);
+                let avail = inner.height as usize;
+                if row >= inner.y && row < inner.y + inner.height && avail > 0 {
                     let len = app.active_buffer().doc.headings.len();
                     let start = ui::outline_start(len, app.outline_selection, avail);
-                    let index = start + (row - panel.y - 1) as usize;
+                    let index = start + (row - inner.y) as usize;
                     if index < len {
                         app.jump_to_heading(index);
                     }
@@ -4270,21 +4271,26 @@ fn dispatch_mouse_at(app: &mut App, mouse: MouseEvent, frame: &Frame, now: Insta
             // The focus moves first, so a link opens in the window that was
             // clicked rather than in whichever one happened to be focused.
             app.select_view(view);
-            // The status line is the window's last row and is not the
-            // document.
-            if row >= area.y + area.height.saturating_sub(1) {
+            app.outline_focused = false;
+            // The box is the window's edge and is not the document.
+            let inner = ui::inner(area);
+            if row < inner.y
+                || row >= inner.y + inner.height
+                || column < inner.x
+                || column >= inner.x + inner.width
+            {
                 return;
             }
             if app.views[view].mode.is_edit() {
                 let shift = mouse.modifiers.contains(KeyModifiers::SHIFT);
                 let clicks = app.register_click(column, row, now);
                 if let Some(origin) =
-                    app.click_in_editor(view, area, column, row - area.y, shift, clicks)
+                    app.click_in_editor(view, inner, column, row - inner.y, shift, clicks)
                 {
                     app.drag = Some(Drag::Text { view, origin });
                 }
             } else {
-                app.click_in_document(view, area, column, row);
+                app.click_in_document(view, inner, column, row);
             }
         }
         MouseEventKind::Drag(MouseButton::Left) => match app.drag {
@@ -4298,7 +4304,7 @@ fn dispatch_mouse_at(app: &mut App, mouse: MouseEvent, frame: &Frame, now: Insta
                 let area = frame.leaves.iter().find(|(index, _)| *index == view);
                 match area {
                     Some(&(_, area)) if app.active == view && app.views[view].mode.is_edit() => {
-                        app.drag_text(view, origin, area, column, row);
+                        app.drag_text(view, origin, ui::inner(area), column, row);
                     }
                     _ => app.drag = None,
                 }
@@ -4357,7 +4363,7 @@ fn leaf_at(leaves: &[(usize, Rect)], column: u16, row: u16) -> Option<&(usize, R
 /// A window's content rows: its rectangle less the status line it draws as
 /// its own last row.
 fn content_height(area: Rect) -> usize {
-    area.height.saturating_sub(1) as usize
+    ui::inner(area).height as usize
 }
 
 /// The text of the in-file search bar: the `/` the reader typed to open it,
@@ -5135,7 +5141,8 @@ mod tests {
 After
 ",
         );
-        let leaves = [(0usize, Rect::new(0, 1, 80, 40))];
+        // Outer rects: the content inside the box is 80x40 from (1, 1).
+        let leaves = [(0usize, Rect::new(0, 0, 82, 42))];
         app.relayout_view(0, 80);
         let layout = &app.views[0].layout;
         assert_eq!(layout.images.len(), 1);
@@ -5144,7 +5151,7 @@ After
         let placed = app.image_placements(&leaves);
         assert_eq!(placed.len(), 1);
         assert_eq!(placed[0].id, 1);
-        assert_eq!((placed[0].col, placed[0].row), (0, 1 + first as u16));
+        assert_eq!((placed[0].col, placed[0].row), (1, 1 + first as u16));
         assert_eq!((placed[0].cols, placed[0].rows), (40, 15));
         assert_eq!(placed[0].crop, (0, 0, 400, 300));
         // Scrolled so the top three reserved rows are gone: the picture
@@ -5156,7 +5163,7 @@ After
         assert_eq!(placed[0].crop, (0, 60, 400, 240));
         // A short pane cuts the bottom: five rows show, the top third.
         app.views[0].scroll = first;
-        let short = [(0usize, Rect::new(0, 1, 80, 6))];
+        let short = [(0usize, Rect::new(0, 0, 82, 7))];
         let placed = app.image_placements(&short);
         assert_eq!(placed[0].rows, 5);
         assert_eq!(placed[0].crop, (0, 0, 400, 100));
@@ -5328,12 +5335,12 @@ After
         // cursor to mean "this one". A click does mean this one.
         let source = "- [ ] first\n- [ ] second\n";
         let (mut app, path) = open_one("clickbox", source);
-        let pane = vec![(0, Rect::new(0, 1, 40, 9))];
+        let pane = vec![(0, Rect::new(0, 0, 42, 11))];
         let only = frame(&pane, &[], 40);
         // Display row 1 is the second item; the tab bar is row 0.
         dispatch_mouse(
             &mut app,
-            mouse_at(MouseEventKind::Down(MouseButton::Left), 0, 2),
+            mouse_at(MouseEventKind::Down(MouseButton::Left), 1, 2),
             &only,
         );
         let text = &app.buffers[0].text;
@@ -5355,12 +5362,12 @@ After
         std::fs::write(&host, "See [other](other.md) here.\n").expect("host");
 
         let mut app = App::open(&host).expect("open app");
-        let pane = vec![(0, Rect::new(0, 1, 40, 9))];
+        let pane = vec![(0, Rect::new(0, 0, 42, 11))];
         let only = frame(&pane, &[], 40);
         // `See ` is four columns, so the link starts at column 4.
         dispatch_mouse(
             &mut app,
-            mouse_at(MouseEventKind::Down(MouseButton::Left), 5, 1),
+            mouse_at(MouseEventKind::Down(MouseButton::Left), 6, 1),
             &only,
         );
         assert_eq!(app.buffers.len(), 2, "the target opened");
@@ -5380,7 +5387,7 @@ After
         let source = "first line\n\tindented\n\u{4f60}\u{597d} wide\n";
         let (mut app, path) = open_one("clickedit", source);
         app.set_mode(Mode::Edit);
-        let pane = vec![(0, Rect::new(0, 1, 40, 9))];
+        let pane = vec![(0, Rect::new(0, 0, 42, 11))];
         let only = frame(&pane, &[], 40);
         let click = |app: &mut App, column: u16, row: u16| {
             dispatch_mouse(
@@ -5390,19 +5397,21 @@ After
             );
         };
 
-        click(&mut app, 6, 1);
+        // Screen columns are one more than text columns: the box takes
+        // the first.
+        click(&mut app, 7, 1);
         assert_eq!(app.active_view().cursor, Cursor::new(0, 6));
         // Column 2 is inside the tab, which is one character wide to the
         // buffer and four columns wide on screen.
-        click(&mut app, 2, 2);
+        click(&mut app, 3, 2);
         assert_eq!(app.active_view().cursor, Cursor::new(1, 0));
-        click(&mut app, 4, 2);
+        click(&mut app, 5, 2);
         assert_eq!(app.active_view().cursor, Cursor::new(1, 1));
         // The right half of the second wide character.
-        click(&mut app, 3, 3);
+        click(&mut app, 4, 3);
         assert_eq!(app.active_view().cursor, Cursor::new(2, 1));
         // Past the end of a line stops at its end.
-        click(&mut app, 39, 1);
+        click(&mut app, 40, 1);
         assert_eq!(app.active_view().cursor.line, 0);
         assert!(app.active_view().cursor.col <= 10);
         let _ = std::fs::remove_file(&path);
@@ -5415,9 +5424,9 @@ After
         let source = "Just a paragraph of prose.\n";
         let (mut app, path) = open_one("clickprose", source);
         let before = app.buffers[0].text.clone();
-        let pane = vec![(0, Rect::new(0, 1, 40, 9))];
+        let pane = vec![(0, Rect::new(0, 0, 42, 11))];
         let only = frame(&pane, &[], 40);
-        for (column, row) in [(5u16, 1u16), (5, 9)] {
+        for (column, row) in [(6u16, 1u16), (6, 9)] {
             dispatch_mouse(
                 &mut app,
                 mouse_at(MouseEventKind::Down(MouseButton::Left), column, row),
@@ -5533,10 +5542,16 @@ After
 
     // -- milestone 10: the mouse selects text ---------------------------------
 
-    /// A pane of forty columns from row 1, nine rows tall: eight of content
-    /// and a status line, as the editor tests above use it.
+    /// A pane whose box leaves forty columns by eight rows of content from
+    /// screen column 1, row 1: the tests below speak in content columns,
+    /// and the press, drag and release helpers add the box's column.
     fn editor_pane() -> Vec<(usize, Rect)> {
-        vec![(0, Rect::new(0, 1, 40, 9))]
+        vec![(0, Rect::new(0, 0, 42, 10))]
+    }
+
+    /// Screen column for a content column.
+    fn sc(column: u16) -> u16 {
+        column + 1
     }
 
     /// A press that is never a double-click: each one is dated ten seconds
@@ -5548,7 +5563,7 @@ After
             + std::time::Duration::from_secs(10 * PRESSES.fetch_add(1, Ordering::SeqCst) as u64);
         dispatch_mouse_at(
             app,
-            mouse_at(MouseEventKind::Down(MouseButton::Left), column, row),
+            mouse_at(MouseEventKind::Down(MouseButton::Left), sc(column), row),
             frame,
             spaced,
         );
@@ -5557,7 +5572,7 @@ After
     fn drag(app: &mut App, frame: &super::Frame, column: u16, row: u16) {
         dispatch_mouse(
             app,
-            mouse_at(MouseEventKind::Drag(MouseButton::Left), column, row),
+            mouse_at(MouseEventKind::Drag(MouseButton::Left), sc(column), row),
             frame,
         );
     }
@@ -5565,7 +5580,7 @@ After
     fn release(app: &mut App, frame: &super::Frame, column: u16, row: u16) {
         dispatch_mouse(
             app,
-            mouse_at(MouseEventKind::Up(MouseButton::Left), column, row),
+            mouse_at(MouseEventKind::Up(MouseButton::Left), sc(column), row),
             frame,
         );
     }
@@ -5658,7 +5673,7 @@ After
 
         let shifted = |column, row| MouseEvent {
             kind: MouseEventKind::Down(MouseButton::Left),
-            column,
+            column: sc(column),
             row,
             modifiers: KeyModifiers::SHIFT,
         };
@@ -5686,7 +5701,7 @@ After
         let at = |app: &mut App, column, row, ms| {
             dispatch_mouse_at(
                 app,
-                mouse_at(MouseEventKind::Down(MouseButton::Left), column, row),
+                mouse_at(MouseEventKind::Down(MouseButton::Left), sc(column), row),
                 &only,
                 t0 + std::time::Duration::from_millis(ms),
             );

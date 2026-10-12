@@ -1,17 +1,17 @@
 SIZE=48x7
 SCREEN:
-Links                                           
-docs  →  docs/a.md                              
-the note  →  Note Name                          
-↗  https://example.com                          
-missing  →  gone.md                             
-                                                
-                                                
+┌─────────────────── Links ────────────────────┐
+│docs  →  docs/a.md                            │
+│the note  →  Note Name                        │
+│↗  https://example.com                        │
+│missing  →  gone.md                           │
+│                                              │
+└──────────────────────────────────────────────┘
 ATTRS:
-YYYYY...........................................
-kkkkkkkkkkkkkkkkkk..............................
-kkkkkkkkkkkkkkkkkkkkkk..........................
-KKKKKKKKKKKKKKKKKKKKKK..........................
-kkkkkkkkkkkkkkkkkkk.............................
-................................................
-................................................
+++++++++++++++++++++SSSSSSS+++++++++++++++++++++
++kkkkkkkkkkkkkkkkkk+++++++++++++++++++++++++++++
++kkkkkkkkkkkkkkkkkkkkkk+++++++++++++++++++++++++
++KKKKKKKKKKKKKKKKKKKKKK+++++++++++++++++++++++++
++kkkkkkkkkkkkkkkkkkk++++++++++++++++++++++++++++
+++++++++++++++++++++++++++++++++++++++++++++++++
+++++++++++++++++++++++++++++++++++++++++++++++++

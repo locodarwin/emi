@@ -123,26 +123,20 @@ impl Window {
         (leaves, borders)
     }
 
-    /// The columns a side-by-side split gives to its first pane, and whether
-    /// there is room for a border between them.
-    ///
-    /// A border is drawn only where both panes keep at least two columns
-    /// afterwards, which is five columns in all. Below that it is dropped
-    /// rather than a pane's last column: at three columns a border takes the
-    /// column a pane split again would have needed, and a one-column pane of
-    /// prose is not worth separating from its neighbor anyway.
-    fn side_by_side(total: u16, ratio: f32) -> (u16, u16, u16) {
-        let gap = u16::from(total >= 5);
-        let usable = total - gap;
+    /// The columns a side-by-side split gives to its first pane and to its
+    /// second. Nothing lies between them: every window draws its own box,
+    /// so the two boxes' edges are what separates the panes, and the
+    /// second pane's left edge is the column a drag takes hold of.
+    fn side_by_side(total: u16, ratio: f32) -> (u16, u16) {
         let first =
-            (((usable as f32) * ratio).round() as u16).clamp(1, usable.saturating_sub(1).max(1));
-        let mut second = usable.saturating_sub(first);
+            (((total as f32) * ratio).round() as u16).clamp(1, total.saturating_sub(1).max(1));
+        let mut second = total.saturating_sub(first);
         let mut first = first;
-        if second == 0 && usable > 1 {
+        if second == 0 && total > 1 {
             first -= 1;
             second = 1;
         }
-        (first, gap, second)
+        (first, second)
     }
 
     fn collect(&self, area: Rect, leaves: &mut Vec<(usize, Rect)>, borders: &mut Vec<Rect>) {
@@ -169,11 +163,13 @@ impl Window {
                             b.collect(area, leaves, borders);
                             return;
                         }
-                        let (first, gap, second) = Self::side_by_side(total, *ratio);
+                        let (first, second) = Self::side_by_side(total, *ratio);
                         let a_rect = Rect::new(area.x, area.y, first, area.height);
-                        let b_rect = Rect::new(area.x + first + gap, area.y, second, area.height);
-                        if gap > 0 {
-                            borders.push(Rect::new(area.x + first, area.y, gap, area.height));
+                        let b_rect = Rect::new(area.x + first, area.y, second, area.height);
+                        // The drag handle: the second pane's left edge, one
+                        // column wide, which its box draws.
+                        if second > 0 && first > 0 {
+                            borders.push(Rect::new(area.x + first, area.y, 1, area.height));
                         }
                         a.collect(a_rect, leaves, borders);
                         b.collect(b_rect, leaves, borders);
@@ -235,18 +231,17 @@ impl Window {
                 if total == 0 {
                     return false;
                 }
-                let (first, gap, second) = Self::side_by_side(total, *ratio);
-                if gap > 0 {
+                let (first, second) = Self::side_by_side(total, *ratio);
+                if second > 0 && first > 0 {
                     if *seen == index {
-                        let usable = (total - gap) as f32;
                         let wanted = column.saturating_sub(area.x) as f32;
-                        *ratio = (wanted / usable).clamp(RATIO_MIN, RATIO_MAX);
+                        *ratio = (wanted / total as f32).clamp(RATIO_MIN, RATIO_MAX);
                         return true;
                     }
                     *seen += 1;
                 }
                 let a_rect = Rect::new(area.x, area.y, first, area.height);
-                let b_rect = Rect::new(area.x + first + gap, area.y, second, area.height);
+                let b_rect = Rect::new(area.x + first, area.y, second, area.height);
                 a.place_border(a_rect, index, column, seen)
                     || b.place_border(b_rect, index, column, seen)
             }

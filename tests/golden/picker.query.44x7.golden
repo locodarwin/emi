@@ -1,17 +1,17 @@
 SIZE=44x7
 SCREEN:
-read                                        
-notes/emi.md                                
-notes/roadmap.md                            
-docs/readme-notes.md                        
-archive/old-readme.md                       
-                                            
-                                            
+┌────────────────── read ──────────────────┐
+│notes/emi.md                              │
+│notes/roadmap.md                          │
+│docs/readme-notes.md                      │
+│archive/old-readme.md                     │
+│                                          │
+└──────────────────────────────────────────┘
 ATTRS:
-PPPP........................................
-pppppppppppp................................
-QQQQQQQQQQQQQQQQ............................
-pppppppppppppppppppp........................
-ppppppppppppppppppppp.......................
-............................................
-............................................
++++++++++++++++++++SSSSSS+++++++++++++++++++
++pppppppppppp+++++++++++++++++++++++++++++++
++QQQQQQQQQQQQQQQQ+++++++++++++++++++++++++++
++pppppppppppppppppppp+++++++++++++++++++++++
++ppppppppppppppppppppp++++++++++++++++++++++
+++++++++++++++++++++++++++++++++++++++++++++
+++++++++++++++++++++++++++++++++++++++++++++

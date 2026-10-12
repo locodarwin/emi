@@ -1,17 +1,17 @@
 SIZE=44x7
 SCREEN:
-type to filter files…                       
-notes/emi.md                                
-notes/roadmap.md                            
-docs/readme-notes.md                        
-archive/old-readme.md                       
-                                            
-                                            
+┌───────── type to filter files… ──────────┐
+│notes/emi.md                              │
+│notes/roadmap.md                          │
+│docs/readme-notes.md                      │
+│archive/old-readme.md                     │
+│                                          │
+└──────────────────────────────────────────┘
 ATTRS:
-PPPPPPPPPPPPPPPPPPPPP.......................
-QQQQQQQQQQQQ................................
-pppppppppppppppp............................
-pppppppppppppppppppp........................
-ppppppppppppppppppppp.......................
-............................................
-............................................
+++++++++++SSSSSSSSSSSSSSSSSSSSSSS+++++++++++
++QQQQQQQQQQQQ+++++++++++++++++++++++++++++++
++pppppppppppppppp+++++++++++++++++++++++++++
++pppppppppppppppppppp+++++++++++++++++++++++
++ppppppppppppppppppppp++++++++++++++++++++++
+++++++++++++++++++++++++++++++++++++++++++++
+++++++++++++++++++++++++++++++++++++++++++++

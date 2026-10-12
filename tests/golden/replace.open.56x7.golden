@@ -1,17 +1,17 @@
 SIZE=56x7
 SCREEN:
-[find: cat]  replace: dog                               
-[x] a.md:1  one cat two cat                             
-[x] sub/b.md:4  cat again                               
-[ ] c.md:2  no cat here                                 
-                                                        
-                                                        
-                                                        
+┌───────────── [find: cat]  replace: dog ──────────────┐
+│[x] a.md:1  one cat two cat                           │
+│[x] sub/b.md:4  cat again                             │
+│[ ] c.md:2  no cat here                               │
+│                                                      │
+│                                                      │
+└──────────────────────────────────────────────────────┘
 ATTRS:
-PPPPPPPPPPPPPPPPPPPPPPPPP...............................
-ppppppppppppppppppppppppppp.............................
-QQQQQQQQQQQQQQQQQQQQQQQQQ...............................
-ppppppppppppppppppppppp.................................
-........................................................
-........................................................
-........................................................
+++++++++++++++SSSSSSSSSSSSSSSSSSSSSSSSSSS+++++++++++++++
++ppppppppppppppppppppppppppp++++++++++++++++++++++++++++
++QQQQQQQQQQQQQQQQQQQQQQQQQ++++++++++++++++++++++++++++++
++ppppppppppppppppppppppp++++++++++++++++++++++++++++++++
+++++++++++++++++++++++++++++++++++++++++++++++++++++++++
+++++++++++++++++++++++++++++++++++++++++++++++++++++++++
+++++++++++++++++++++++++++++++++++++++++++++++++++++++++
