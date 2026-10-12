@@ -13,9 +13,10 @@ looks exactly like having set the value.
 
 ```toml
 theme     = "default"  # default, light or minimal
-wrap      = true       # whether a newly opened view soft-wraps; Alt-W still toggles one
+wrap      = true       # whether a newly opened view soft-wraps; Alt-Z still toggles one
 mouse     = true       # wheel scrolls, click focuses a window or picks a tab, drag selects in the editor
 outline   = true       # the heading outline is showing at startup; Ctrl-T hides it
+menu      = true       # the menu bar takes the top row; Alt-letters and F10 open the menus either way
 images    = "auto"     # draw pictures inline in a kitty-graphics terminal; "kitty" or "off"
 tab_width = 4          # cells a tab character is drawn across in the editor
 root      = "/home/shawn/notes"   # where the browser and picker start; "~/notes" works too

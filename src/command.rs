@@ -100,6 +100,8 @@ pub enum Command {
     ThemeMinimal,
     /// The next theme round: default, light, minimal, default again.
     ThemeNext,
+    /// The menu bar, opened at its first menu.
+    Menu,
     SaveSession,
     ClearSession,
 }
@@ -195,7 +197,7 @@ pub const TABLE: &[Spec] = &[
         command: Command::SplitRight,
         name: "split-right",
         description: "Split the window to the right",
-        keys: "Alt-V",
+        keys: "Alt-R",
     },
     Spec {
         command: Command::CloseWindow,
@@ -291,13 +293,13 @@ pub const TABLE: &[Spec] = &[
         command: Command::ToggleWrap,
         name: "toggle-wrap",
         description: "Turn soft wrap on or off for this view",
-        keys: "Alt-W",
+        keys: "Alt-Z",
     },
     Spec {
         command: Command::ToggleFrontmatter,
         name: "toggle-frontmatter",
         description: "Collapse or expand the frontmatter block",
-        keys: "Alt-F",
+        keys: "Alt-M",
     },
     Spec {
         command: Command::Outline,
@@ -466,6 +468,12 @@ pub const TABLE: &[Spec] = &[
         name: "theme-minimal",
         description: "Use no color, only weight",
         keys: "",
+    },
+    Spec {
+        command: Command::Menu,
+        name: "menu",
+        description: "The menus",
+        keys: "F10",
     },
     Spec {
         command: Command::ThemeNext,
@@ -786,6 +794,10 @@ impl Command {
                 app.set_theme(crate::core::config::ThemeName::Minimal);
                 Outcome::Done
             }
+            Command::Menu => {
+                app.open_menu(0);
+                Outcome::Done
+            }
             Command::ThemeNext => {
                 use crate::core::config::ThemeName;
                 app.set_theme(match app.config.theme {
@@ -899,6 +911,7 @@ mod tests {
         Command::ThemeDefault,
         Command::ThemeLight,
         Command::ThemeMinimal,
+        Command::Menu,
         Command::ThemeNext,
         Command::SaveSession,
         Command::ClearSession,

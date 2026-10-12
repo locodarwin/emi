@@ -13,8 +13,8 @@ the next key it reads as an Alt chord.
 FILES and KEYS are comma-separated; either may be empty. A key token is one
 character typed as is, or one of: Enter Esc Tab Backspace Space Comma Up Down
 Left Right Home End PgUp PgDn, C-x for control-x, or a longer word typed
-literally; F1..F8; S-, A- and C- before a cursor key, a page key, Delete or
-F1..F8 for Shift, Alt and Ctrl (`S-Right`, `C-PgDn`, `S-F3`), A-x for Alt-x.
+literally; F1..F12; S-, A- and C- before a cursor key, a page key, Delete or
+F1..F12 for Shift, Alt and Ctrl (`S-Right`, `C-PgDn`, `S-F3`), A-x for Alt-x.
 A token `~N` sleeps N tenths of a second. `M:<kind>:<col>:<row>` is the
 mouse, as SGR 1006 encodes it, with the cell counted from zero as emi
 counts it: the kind is `press`, `drag`, `release` or `shift` (a press with
@@ -37,10 +37,12 @@ NAMED = {
     "Home": "\x1b[H", "End": "\x1b[F", "PgUp": "\x1b[5~", "PgDn": "\x1b[6~",
     "F1": "\x1bOP", "F2": "\x1bOQ", "F3": "\x1bOR", "F4": "\x1bOS",
     "F5": "\x1b[15~", "F6": "\x1b[17~", "F7": "\x1b[18~", "F8": "\x1b[19~",
+    "F9": "\x1b[20~", "F10": "\x1b[21~", "F11": "\x1b[23~", "F12": "\x1b[24~",
 }
 # Modified cursor keys, xterm style: S- is Shift (2), A- is Alt (3), C- is Ctrl (5).
 CURSOR_FINAL = {"Up": "A", "Down": "B", "Right": "C", "Left": "D", "Home": "H", "End": "F"}
-TILDE_CODE = {"PgUp": "5", "PgDn": "6", "Delete": "3", "F5": "15", "F6": "17", "F7": "18", "F8": "19"}
+TILDE_CODE = {"PgUp": "5", "PgDn": "6", "Delete": "3", "F5": "15", "F6": "17", "F7": "18", "F8": "19",
+              "F9": "20", "F10": "21", "F11": "23", "F12": "24"}
 MOD_CODE = {"S": "2", "A": "3", "C": "5"}
 # SGR 1006 mouse: button code, then whether the final byte is a press (M)
 # or a release (m). A drag is the button with the motion bit, 32.

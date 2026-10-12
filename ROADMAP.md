@@ -1207,6 +1207,32 @@ shows its key.
    run an item, `Esc` closes, `F10` opens, `menu = false` loses the row,
    and `Alt-Z` toggles wrap.
 
+**Built 2026-10-12, the day it was settled; awaiting Shawn's approval.**
+What the build settled:
+
+- **The menus are names, the table is the truth.** `MENUS` holds command
+  names; `menu_rows` reads the description and key from the table, so a
+  renamed key shows in the menu without anyone remembering, and
+  `every_menu_item_is_a_command_the_table_has` holds the names.
+- **A menu is checked first in `dispatch`** after the confirmations and
+  the user's rebindings, and first in `dispatch_mouse_at`: it is on top of
+  everything, overlays included, and no picture draws while one is open.
+- **`open_menu(i)` toggles**: the letter that opened a menu closes it.
+- **The dropdown covers the tab row**, by design: it hangs from the bar.
+  `ui::menu_box` is the one arithmetic, used by the frame and carried to
+  the mouse in `Frame::menu`.
+- **`menu = false` keeps the keys.** The row goes, the dropdown hangs from
+  row 0 over the tabs.
+- **The tests open without the bar** (`open_one`, `open_app` set
+  `config.menu = false`), so the mouse tests' geometry from milestone 7
+  stands; the menu tests set it back.
+- **The pty driver did not know `F10`**, which typed `F`, `1`, `0`; it
+  knows `F9`..`F12` now.
+- Checked in the pty: the bar on row 0; `Alt-F` dropping File with the
+  keys at the right edge of the rows; `Alt-W` the Window menu with `Down`
+  twice; `F10` and five `Right`s and `Enter` opening the help; `menu =
+  false` losing the row with `Alt-G` still dropping Go.
+
 ## Open items
 
 - Parser: **comrak, settled during Milestone 1.** comrak 0.56.0 with `default-features = false` (the default features drag in a CLI, syntect-onig — a C regex build — and bon; none needed). Its AST has source positions on every node plus alerts/callouts, wiki links and math nodes that later milestones use. ratatui pinned to the 0.29 series for its stable, classic API; the 0.30 rewrite (no_std core, Termina) is a future upgrade item.

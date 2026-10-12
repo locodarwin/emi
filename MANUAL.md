@@ -40,6 +40,7 @@ terminal is handed back the way it was found.
 ## The screen
 
 ```
+  File   Edit   View   Go   Window   Help                       ← menu bar: Alt-letter or F10
  notes.md │ other.md                                           ← tab bar: one tab per view
 ┌───────── notes.md ─────────┐┌──────── other.md ─────────┐┌─── Outline ───┐
 │Heading                     ││Other file                 ││Heading        │
@@ -61,7 +62,8 @@ A transient message, such as `wrote notes.md`, appears on the focused window's
 last content row until the next key.
 
 The **outline** stands in its own box down the right of the screen; see
-[The outline](#the-outline).
+[The outline](#the-outline). The **menu bar** is the top row; see
+[The menus](#the-menus).
 
 The **tab bar** lists every view. Two windows on one file are two tabs with the
 same name. The active tab is highlighted.
@@ -90,11 +92,12 @@ something would surprise anyone who expected a viewer to behave like one.
 | `F7`, `F8` | export as HTML, as PDF |
 | `Alt-T` | the next theme |
 | `F9` | save the session |
-| `Alt-W` | soft wrap on or off, for this window |
-| `Alt-F` | collapse or expand the frontmatter block |
+| `Alt-Z` | soft wrap on or off, for this window |
+| `Alt-M` | collapse or expand the frontmatter block |
 | `Alt-I` | reveal the next image's path |
 | `Space` | tick the first task checkbox in view, and save |
 | `:` | the command line |
+| `F10` | the menus; `Alt` with a menu's first letter opens that one |
 | `Ctrl-?` | help: every key and command, in a window with a page each for the keys that work everywhere, reading, editing and the `:` commands; `Left`/`Right` turn the pages (`Ctrl-/` is the same chord; either closes it again) |
 | `Esc` | close whatever is open; with nothing open, nothing |
 
@@ -105,11 +108,11 @@ move any of them; `F1` opens the same help `Ctrl-?` does.
 tables and horizontal rules do not: they keep their columns, and `Left`/
 `Right` pan them sideways when they are wider than the window. The pan
 applies to those rows only, so prose stays put while the table beside it
-moves. With wrap off (`Alt-W`), nothing wraps, so `Left`/`Right` pan every
+moves. With wrap off (`Alt-Z`), nothing wraps, so `Left`/`Right` pan every
 row, prose included.
 
 **Frontmatter.** A `---`-delimited YAML block at the top of the file renders
-as itself, dimmed. `Alt-F` collapses it to a single row and back.
+as itself, dimmed. `Alt-M` collapses it to a single row and back.
 
 ### Searching in a file
 
@@ -145,7 +148,7 @@ touching the panel.
 
 `Ctrl-L` lists every link in the document: the text, an arrow, and the
 target. `→` marks a local file, `↗` an external URL. The arrows move, `Enter`
-follows the selected link in this window, `Alt-V` opens it in a new window to
+follows the selected link in this window, `Alt-R` opens it in a new window to
 the right, `Alt-S` in one below, `Ctrl-C` copies its target, `Esc` closes the
 list.
 
@@ -198,7 +201,7 @@ and an estimated reading time at about 200 words a minute. Any key closes it.
 | `Alt-B` | file browser |
 | `Ctrl-G` | search every file under the tree root |
 | `Alt-S` | split: a new window below, on the same file |
-| `Alt-V` | split: a new window to the right |
+| `Alt-R` | split: a new window to the right |
 | `F6`, `Shift-F6` | focus the next, previous window |
 | `Ctrl-W` | close the focused window |
 | `Alt-O` | keep only the focused window |
@@ -319,6 +322,31 @@ occurrence and writes the files, `n` or `Esc` declines. `Esc` in the list
 closes the overlay.
 Matching is literal and case-sensitive.
 
+## The menus
+
+The top row is a menu bar: `File`, `Edit`, `View`, `Go`, `Window`, `Help`.
+`Alt` with a menu's first letter opens it from anywhere, and so does a click
+on its name; `F10` (the `menu` command) opens the first. Every item is a
+command from the table below with its key beside it, so the menus are where
+to look up a key. `Left`/`Right` move between menus, `Up`/`Down` within one,
+`Enter` runs the item and closes the menu, `Esc` closes it, a click on an
+item runs it, a click anywhere else closes it. A letter does nothing in a
+menu, as nowhere else outside a text field. `menu = false` in the config
+file takes the row back; the `Alt` letters and `F10` still work, and the
+menu drops from where the bar would be.
+
+The menus took their letters in milestone 13: wrap is `Alt-Z`, the
+frontmatter `Alt-M` and split-right `Alt-R`.
+
+| Menu | Holds |
+| --- | --- |
+| File | the picker, the browser, save, save all, the exports, the session, quit |
+| Edit | edit, undo, redo, cut, copy, paste, select all, delete line, search, next and previous match, replace |
+| View | wrap, frontmatter, the outline, the links, statistics, the image path, the next theme |
+| Go | next and previous heading, the footnote jump, top, bottom, next and previous tab, search every file |
+| Window | split below and right, close, keep only, next and previous window, taller, shorter, wider, narrower, equalize |
+| Help | the help |
+
 ## The command line
 
 `:` opens a command line on the focused window's last content row. Type a
@@ -340,7 +368,7 @@ file; most have a key already.
 | `:export-html`, `:export html` | `F7` | write this file as standalone HTML |
 | `:export-pdf`, `:export pdf` | `F8` | write this file as a PDF, through a converter |
 | `:next-view`, `:previous-view` | `Ctrl-PgDn`, `Ctrl-PgUp` (`Tab`, `Shift-Tab` in the reader) | focus the next, previous view |
-| `:split-below`, `:split-right` | `Alt-S`, `Alt-V` | split the window |
+| `:split-below`, `:split-right` | `Alt-S`, `Alt-R` | split the window |
 | `:close-window` | `Ctrl-W` | close the focused window |
 | `:keep-only` | `Alt-O` | close every other window |
 | `:next-window`, `:previous-window` | `F6`, `Shift-F6` | focus the next, previous window |
@@ -349,8 +377,8 @@ file; most have a key already.
 | `:scroll-down`, `:scroll-up` | `Down`, `Up` | scroll one line |
 | `:page-down`, `:page-up` | `PgDn`, `PgUp` | scroll one page |
 | `:top`, `:bottom` | `Home`, `End` | go to the top, the end |
-| `:toggle-wrap` | `Alt-W` | soft wrap on or off for this view |
-| `:toggle-frontmatter` | `Alt-F` | collapse or expand the frontmatter |
+| `:toggle-wrap` | `Alt-Z` | soft wrap on or off for this view |
+| `:toggle-frontmatter` | `Alt-M` | collapse or expand the frontmatter |
 | `:outline` | `Ctrl-T` | hide or show the heading outline |
 | `:footnote-jump` | `Alt-J` | between a footnote and its definition |
 | `:image-path` | `Alt-I` | reveal the next image's path |
@@ -365,6 +393,7 @@ file; most have a key already.
 | `:browser` | `Alt-B` | file browser |
 | `:cross-file-search` | `Ctrl-G` | search every file in the tree |
 | `:help` | `Ctrl-?` | every key and command, in a window of four pages |
+| `:menu` | `F10` | the menus, opened at File |
 | `:edit` | `Enter` | edit the source |
 | `:read` | `Esc` | back to the rendered view |
 | `:undo`, `:redo` | `Ctrl-Z`, `Ctrl-Y` | undo, redo |
@@ -446,6 +475,7 @@ names the file.
 | `wrap` | `true` | whether a new view soft-wraps |
 | `mouse` | `true` | whether emi handles the mouse |
 | `outline` | `true` | whether the heading outline is showing at startup |
+| `menu` | `true` | whether the menu bar takes the top row |
 | `images` | `"auto"` | `"kitty"` or `"off"`: whether pictures are drawn inline |
 | `tab_width` | `4` | columns a tab is drawn across, in the editor and in code blocks |
 | `root` | the first file's directory | the tree root; `~` expands |

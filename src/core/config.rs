@@ -120,6 +120,9 @@ pub struct Config {
     /// default since milestone 12, on the right; `Ctrl-T` hides and shows
     /// it either way.
     pub outline: bool,
+    /// Whether the menu bar takes the top row. Off, the `Alt` letters and
+    /// `F10` still open the menus, dropped from where the bar would be.
+    pub menu: bool,
     /// Whether pictures are drawn inline, for a terminal that can. `auto`
     /// reads the environment for kitty, Ghostty, WezTerm or Konsole and says
     /// no under tmux; `kitty` says yes regardless; `off` keeps placeholders.
@@ -147,6 +150,7 @@ impl Default for Config {
             wrap: true,
             mouse: true,
             outline: true,
+            menu: true,
             images: Images::Auto,
             tab_width: 4,
             root: None,

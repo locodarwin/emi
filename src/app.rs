@@ -123,7 +123,11 @@ const HELP_PAGES: &[(&str, &[(&str, &str)])] = &[
             ("Ctrl-PgDn, Ctrl-PgUp", "next, previous tab"),
             ("Alt-1 .. Alt-9", "that tab"),
             ("Ctrl-W", "close the window"),
-            ("Alt-S, Alt-V", "split below, split to the right"),
+            ("Alt-S, Alt-R", "split below, split to the right"),
+            (
+                "F10, Alt-F .. Alt-H",
+                "the menus: File Edit View Go Window Help",
+            ),
             ("F6, Shift-F6", "next, previous window"),
             ("Alt-O", "close every other window"),
             ("Alt-=, Alt--", "the window taller, shorter"),
@@ -151,8 +155,8 @@ const HELP_PAGES: &[(&str, &[(&str, &str)])] = &[
             ("Ctrl-T", "outline"),
             ("Ctrl-L", "links"),
             ("Alt-Up, Alt-Down", "previous, next heading"),
-            ("Alt-W", "wrap on or off"),
-            ("Alt-F", "frontmatter shown or hidden"),
+            ("Alt-Z", "wrap on or off"),
+            ("Alt-M", "frontmatter shown or hidden"),
             ("Alt-I", "image path"),
             ("Space", "tick the first checkbox in view"),
             ("Ctrl-C", "copy the rendered view as text"),
@@ -187,6 +191,114 @@ const HELP_PAGES: &[(&str, &[(&str, &str)])] = &[
         ],
     ),
 ];
+
+/// The menus: a title, the letter that opens it with `Alt`, and the
+/// commands in it by their table names, so an item is the table's
+/// description and key and a test can hold every item to the table.
+pub const MENUS: &[(&str, char, &[&str])] = &[
+    (
+        "File",
+        'f',
+        &[
+            "picker",
+            "browser",
+            "save",
+            "save-all",
+            "export-html",
+            "export-pdf",
+            "save-session",
+            "clear-session",
+            "quit",
+        ],
+    ),
+    (
+        "Edit",
+        'e',
+        &[
+            "edit",
+            "undo",
+            "redo",
+            "cut",
+            "copy",
+            "paste",
+            "select-all",
+            "delete-line",
+            "search",
+            "find-next",
+            "find-previous",
+            "replace",
+        ],
+    ),
+    (
+        "View",
+        'v',
+        &[
+            "toggle-wrap",
+            "toggle-frontmatter",
+            "outline",
+            "links",
+            "stats",
+            "image-path",
+            "theme-next",
+        ],
+    ),
+    (
+        "Go",
+        'g',
+        &[
+            "next-heading",
+            "previous-heading",
+            "footnote-jump",
+            "top",
+            "bottom",
+            "next-view",
+            "previous-view",
+            "cross-file-search",
+        ],
+    ),
+    (
+        "Window",
+        'w',
+        &[
+            "split-below",
+            "split-right",
+            "close-window",
+            "keep-only",
+            "next-window",
+            "previous-window",
+            "taller",
+            "shorter",
+            "wider",
+            "narrower",
+            "equalize",
+        ],
+    ),
+    ("Help", 'h', &["help"]),
+];
+
+/// The menu titles, for the bar.
+pub fn menu_titles() -> Vec<&'static str> {
+    MENUS.iter().map(|(title, _, _)| *title).collect()
+}
+
+/// A menu's rows: what each command does and its key, from the table.
+pub fn menu_rows(index: usize) -> Vec<(String, String)> {
+    let Some((_, _, names)) = MENUS.get(index) else {
+        return Vec::new();
+    };
+    names
+        .iter()
+        .filter_map(|name| Command::table().iter().find(|spec| spec.name == *name))
+        .map(|spec| (spec.description.to_string(), spec.keys.to_string()))
+        .collect()
+}
+
+/// An open menu: which, and which row is selected.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MenuState {
+    pub index: usize,
+    pub selection: usize,
+}
 
 /// The command-line spellings that are not command names.
 const HELP_COMMAND_ALIASES: &[(&str, &str)] = &[
@@ -665,6 +777,9 @@ pub struct App {
     pub quit_save_all: bool,
     /// Transient feedback shown in the focused window until the next key.
     pub status_message: Option<String>,
+    /// The open menu, if one is; the bar itself is always there while
+    /// `config.menu` says so.
+    pub menu: Option<MenuState>,
     pub outline_open: bool,
     /// Whether the keys are the outline's: `Up`/`Down` move its selection and
     /// `Enter` jumps. Reached with `F6`, left with `Esc` or `Enter`.
@@ -778,6 +893,7 @@ impl App {
             confirm_quit: false,
             quit_names: Vec::new(),
             quit_save_all: false,
+            menu: None,
             outline_open: config.outline,
             outline_focused: false,
             outline_selection: 0,
@@ -821,7 +937,7 @@ impl App {
             config,
         })
         .map(|mut app| {
-            // `wrap` is the default for newly opened views; `Alt-W` still
+            // `wrap` is the default for newly opened views; `Alt-Z` still
             // toggles any individual view afterwards.
             if !app.config.wrap {
                 app.views[0].wrap = false;
@@ -1207,7 +1323,7 @@ impl App {
             // The help window is centered on the screen and spans the
             // windows, so no picture may draw while it is up; the other
             // overlays sit in the focused window only.
-            if self.help_open || (is_active && self.overlay_covers()) {
+            if self.help_open || self.menu.is_some() || (is_active && self.overlay_covers()) {
                 continue;
             }
             let prompt = is_active
@@ -2980,6 +3096,26 @@ impl App {
         self.invalidate_layout();
     }
 
+    /// Open a menu at its first row; the same letter again closes it.
+    pub fn open_menu(&mut self, index: usize) {
+        if self.menu.is_some_and(|menu| menu.index == index) {
+            self.menu = None;
+            return;
+        }
+        if index < MENUS.len() {
+            self.menu = Some(MenuState {
+                index,
+                selection: 0,
+            });
+        }
+    }
+
+    /// The rows of the menu bar and the tab bar above the windows: one for
+    /// the bar when the config shows it, one for the tabs.
+    fn menu_height(&self) -> usize {
+        usize::from(self.config.menu)
+    }
+
     /// Show or hide the heading outline. Hiding it while the keys are its
     /// gives them back to the document.
     pub fn toggle_outline(&mut self) {
@@ -3691,7 +3827,11 @@ fn run_loop(
         }
         let width = size.width as usize;
         let height = size.height as usize;
-        let body_height = height.saturating_sub(TAB_HEIGHT);
+        // The menu bar, if shown, is row 0; the tabs are under it; the
+        // windows take the rest.
+        let menu_h = app.menu_height();
+        let top = (menu_h + TAB_HEIGHT) as u16;
+        let body_height = height.saturating_sub(TAB_HEIGHT + menu_h);
         let panel_w = if app.outline_open {
             (width / 4).clamp(12, 40)
         } else {
@@ -3701,17 +3841,23 @@ fn run_loop(
         // right edge of the screen and the window tree takes what is left.
         let tree_area = Rect::new(
             0,
-            TAB_HEIGHT as u16,
+            top,
             (width.saturating_sub(panel_w)).max(1) as u16,
             body_height as u16,
         );
-        let panel_area = app.outline_open.then(|| {
-            Rect::new(
-                tree_area.width,
-                TAB_HEIGHT as u16,
-                panel_w as u16,
-                body_height as u16,
-            )
+        let panel_area = app
+            .outline_open
+            .then(|| Rect::new(tree_area.width, top, panel_w as u16, body_height as u16));
+        // The open menu's box, from the same arithmetic the mouse uses.
+        let menu_titles = menu_titles();
+        let menu_open = app.menu.map(|menu| {
+            let rows = menu_rows(menu.index);
+            // The dropdown hangs from row 0 either way: under the bar, or
+            // over the tabs when the config has no bar.
+            let bar_y = 0;
+            let screen = Rect::new(0, 0, size.width, size.height);
+            let area = ui::menu_box(screen, bar_y, &menu_titles, menu.index, &rows);
+            (menu, rows, area)
         });
         // While the keys are the document's, the outline marks the heading
         // being read; while they are the outline's, it marks its own cursor.
@@ -3927,7 +4073,7 @@ fn run_loop(
         let help_box = ui::help_box(Rect::new(0, 0, size.width, size.height), &help_pages);
         app.help_rows = help_box.height.saturating_sub(ui::HELP_FRAME_ROWS) as usize;
         terminal.draw(|frame| {
-            let tab_area = Rect::new(0, 0, size.width, TAB_HEIGHT as u16);
+            let tab_area = Rect::new(0, menu_h as u16, size.width, TAB_HEIGHT as u16);
             paint_tabs(
                 theme,
                 tab_area,
@@ -4140,6 +4286,21 @@ fn run_loop(
                 );
                 paint_prompt(theme, prompt_area, prompt, frame.buffer_mut(), None);
             }
+
+            // The menu bar, and an open menu over everything.
+            if menu_h > 0 {
+                ui::paint_menu_bar(
+                    theme,
+                    Rect::new(0, 0, size.width, 1),
+                    &menu_titles,
+                    app.menu.map(|menu| menu.index),
+                    frame.buffer_mut(),
+                    None,
+                );
+            }
+            if let Some((menu, rows, area)) = &menu_open {
+                ui::paint_menu(theme, *area, rows, menu.selection, frame.buffer_mut(), None);
+            }
         })?;
 
         if app.kitty {
@@ -4168,6 +4329,7 @@ fn run_loop(
                     leaves: &leaf_rects,
                     borders: &border_rects,
                     outline: panel_area,
+                    menu: menu_open.as_ref().map(|(_, _, area)| *area),
                 };
                 dispatch_mouse(app, mouse, &frame);
             }
@@ -4196,6 +4358,8 @@ struct Frame<'a> {
     borders: &'a [Rect],
     /// The outline panel, while it is open.
     outline: Option<Rect>,
+    /// The open menu's box, while one is.
+    menu: Option<Rect>,
 }
 
 /// Route a mouse event. A mouse cannot quit emi, so this returns nothing.
@@ -4206,6 +4370,40 @@ fn dispatch_mouse(app: &mut App, mouse: MouseEvent, frame: &Frame) {
 /// `dispatch_mouse` with the clock as an argument, so a test can decide
 /// whether two presses were a double-click.
 fn dispatch_mouse_at(app: &mut App, mouse: MouseEvent, frame: &Frame, now: Instant) {
+    let (column, row) = (mouse.column, mouse.row);
+    let menu_h = app.menu_height() as u16;
+    // The menus are on top of everything. A press on a title opens or
+    // closes it, on a row runs it, anywhere else closes the open one.
+    if let MouseEventKind::Down(MouseButton::Left) = mouse.kind {
+        let titles = menu_titles();
+        if row < menu_h
+            && let Some(index) = ui::menu_at(&titles, frame.width as usize, column as usize)
+        {
+            app.open_menu(index);
+            return;
+        }
+        if let Some(menu) = app.menu {
+            if let Some(area) = frame.menu
+                && column > area.x
+                && column + 1 < area.x + area.width
+                && row > area.y
+                && row + 1 < area.y + area.height
+            {
+                let index = (row - area.y - 1) as usize;
+                app.menu = None;
+                if let Some(name) = MENUS[menu.index].2.get(index)
+                    && let Some(command) = Command::parse(name)
+                {
+                    run_command(app, command);
+                }
+            } else {
+                app.menu = None;
+            }
+            return;
+        }
+    } else if app.menu.is_some() {
+        return;
+    }
     // While an overlay or a confirmation is up, the mouse does nothing. The
     // document underneath is not what the keys are talking to either, and a
     // click that moved the focus behind an overlay would be a change with
@@ -4217,7 +4415,6 @@ fn dispatch_mouse_at(app: &mut App, mouse: MouseEvent, frame: &Frame, now: Insta
         app.drag = None;
         return;
     }
-    let (column, row) = (mouse.column, mouse.row);
     match mouse.kind {
         // The wheel scrolls whatever the pointer is over and does not take
         // the focus, which is what a terminal, a browser and an editor all
@@ -4230,7 +4427,10 @@ fn dispatch_mouse_at(app: &mut App, mouse: MouseEvent, frame: &Frame, now: Insta
             app.scroll_view_by(view, down, WHEEL_STEP, content_height(area));
         }
         MouseEventKind::Down(MouseButton::Left) => {
-            if row < TAB_HEIGHT as u16 {
+            if row < menu_h {
+                return;
+            }
+            if row < menu_h + TAB_HEIGHT as u16 {
                 if let Some(tab) =
                     ui::tab_at(&app.tab_names(), frame.width as usize, column as usize)
                 {
@@ -4438,6 +4638,10 @@ fn dispatch(app: &mut App, key: KeyCode, modifiers: KeyModifiers, height: usize)
     if let Some(command) = rebound_command(app, key, modifiers, app.is_editing()) {
         return run_command(app, command);
     }
+    // An open menu is on top of everything and owns the keys.
+    if app.menu.is_some() {
+        return dispatch_menu(app, key, modifiers);
+    }
     // A pending `:` line owns the keyboard until it resolves or is canceled.
     if app.command.is_some() {
         return dispatch_command(app, key, modifiers);
@@ -4532,7 +4736,14 @@ fn global_chord(app: &mut App, key: KeyCode, modifiers: KeyModifiers) -> bool {
                 app.select_view(index);
             }
             KeyCode::Char('s') => app.split(SplitMode::Split(Direction::Stacked)),
-            KeyCode::Char('v') => app.split(SplitMode::Split(Direction::SideBySide)),
+            KeyCode::Char('r') => app.split(SplitMode::Split(Direction::SideBySide)),
+            // The menus' letters, which is why frontmatter, split-right
+            // and wrap moved off F, V and W in milestone 13.
+            KeyCode::Char(letter)
+                if let Some(index) = MENUS.iter().position(|(_, m, _)| *m == letter) =>
+            {
+                app.open_menu(index);
+            }
             // Not Ctrl-B: that is the prefix key of the multiplexer emi is
             // run under, and never arrives.
             KeyCode::Char('b') => app.open_browser(),
@@ -4561,6 +4772,7 @@ fn global_chord(app: &mut App, key: KeyCode, modifiers: KeyModifiers) -> bool {
         KeyCode::F(7) => chord(app, Command::ExportHtml),
         KeyCode::F(8) => chord(app, Command::ExportPdf),
         KeyCode::F(9) => chord(app, Command::SaveSession),
+        KeyCode::F(10) => app.open_menu(0),
         _ => {}
     }
     false
@@ -4669,12 +4881,12 @@ fn dispatch_reading(app: &mut App, key: KeyCode, modifiers: KeyModifiers, height
         match key {
             KeyCode::Up => app.step_heading(-1),
             KeyCode::Down => app.step_heading(1),
-            KeyCode::Char('w') => {
+            KeyCode::Char('z') => {
                 let wrap = app.active_view().wrap;
                 app.active_view_mut().wrap = !wrap;
                 app.invalidate_layout();
             }
-            KeyCode::Char('f') => {
+            KeyCode::Char('m') => {
                 let collapsed = app.active_view().frontmatter_collapsed;
                 app.active_view_mut().frontmatter_collapsed = !collapsed;
                 app.invalidate_layout();
@@ -4869,7 +5081,7 @@ fn dispatch_links(app: &mut App, key: KeyCode, modifiers: KeyModifiers) -> bool 
         KeyCode::Enter => app.follow_link(SplitMode::SameView),
         // The split chords, applied to the link: follow it into a new
         // window to the right or below.
-        KeyCode::Char('v') if alt => app.follow_link(SplitMode::Split(Direction::SideBySide)),
+        KeyCode::Char('r') if alt => app.follow_link(SplitMode::Split(Direction::SideBySide)),
         KeyCode::Char('s') if alt => app.follow_link(SplitMode::Split(Direction::Stacked)),
         KeyCode::Char('c') if ctrl => app.copy_selected_link(),
         KeyCode::Esc => app.links_open = false,
@@ -4997,6 +5209,63 @@ fn dispatch_help(app: &mut App, key: KeyCode, modifiers: KeyModifiers) -> bool {
 
 fn dispatch_stats(app: &mut App, _key: KeyCode) -> bool {
     app.stats_open = false;
+    false
+}
+
+/// Keys while a menu is open: `Left`/`Right` move between menus,
+/// `Up`/`Down` within one, `Enter` runs the row and closes, `Esc` closes,
+/// another menu's `Alt` letter switches to it. A letter does nothing.
+fn dispatch_menu(app: &mut App, key: KeyCode, modifiers: KeyModifiers) -> bool {
+    let Some(mut menu) = app.menu else {
+        return false;
+    };
+    let count = MENUS.len();
+    let rows = MENUS[menu.index].2.len();
+    let alt = modifiers.contains(KeyModifiers::ALT);
+    match key {
+        KeyCode::Esc => app.menu = None,
+        KeyCode::Right => {
+            menu.index = (menu.index + 1) % count;
+            menu.selection = 0;
+            app.menu = Some(menu);
+        }
+        KeyCode::Left => {
+            menu.index = (menu.index + count - 1) % count;
+            menu.selection = 0;
+            app.menu = Some(menu);
+        }
+        KeyCode::Down => {
+            menu.selection = (menu.selection + 1) % rows.max(1);
+            app.menu = Some(menu);
+        }
+        KeyCode::Up => {
+            menu.selection = (menu.selection + rows.max(1) - 1) % rows.max(1);
+            app.menu = Some(menu);
+        }
+        KeyCode::Home => {
+            menu.selection = 0;
+            app.menu = Some(menu);
+        }
+        KeyCode::End => {
+            menu.selection = rows.saturating_sub(1);
+            app.menu = Some(menu);
+        }
+        KeyCode::Enter => {
+            app.menu = None;
+            if let Some(name) = MENUS[menu.index].2.get(menu.selection)
+                && let Some(command) = Command::parse(name)
+            {
+                return run_command(app, command);
+            }
+        }
+        KeyCode::F(10) => app.menu = None,
+        KeyCode::Char(letter) if alt => {
+            if let Some(index) = MENUS.iter().position(|(_, m, _)| *m == letter) {
+                app.open_menu(index);
+            }
+        }
+        _ => {}
+    }
     false
 }
 
@@ -5230,9 +5499,13 @@ After
         );
     }
 
+    /// An app with no menu bar, so the screen is laid out as the tests
+    /// written before milestone 13 expect: the tabs on row 0, the windows
+    /// from row 1. A test of the bar sets `config.menu` back.
     fn open_one(tag: &str, body: &str) -> (App, PathBuf) {
         let path = temp_markdown(tag, body);
-        let app = App::open(&path).expect("open app");
+        let mut app = App::open(&path).expect("open app");
+        app.config.menu = false;
         (app, path)
     }
 
@@ -5253,6 +5526,7 @@ After
             leaves,
             borders,
             outline: None,
+            menu: None,
         }
     }
 
@@ -5362,6 +5636,7 @@ After
         std::fs::write(&host, "See [other](other.md) here.\n").expect("host");
 
         let mut app = App::open(&host).expect("open app");
+        app.config.menu = false;
         let pane = vec![(0, Rect::new(0, 0, 42, 11))];
         let only = frame(&pane, &[], 40);
         // `See ` is four columns, so the link starts at column 4.
@@ -5936,7 +6211,9 @@ After
 
     fn open_app(tag: &str, body: &str) -> App {
         let path = temp_markdown(tag, body);
-        App::open_with(&path, Config::default()).expect("open app")
+        let mut app = App::open_with(&path, Config::default()).expect("open app");
+        app.config.menu = false;
+        app
     }
 
     /// One undo step per edit, and every typed character is an edit.
@@ -6208,7 +6485,7 @@ After
         // A split, the window keys, and closing. The outline is hidden so
         // the cycle is the two windows.
         ctrl(&mut app, 't');
-        alt(&mut app, KeyCode::Char('v'));
+        alt(&mut app, KeyCode::Char('r'));
         assert_eq!(app.tree.leaves_len(), 2);
         let focused = app.active;
         plain(&mut app, KeyCode::F(6));
@@ -6241,12 +6518,12 @@ After
         )
         .unwrap();
         let mut app = App::open_with(&path, Config::default()).expect("open");
-        // The links list: Down moves, Alt-V follows into a split.
+        // The links list: Down moves, Alt-R follows into a split.
         ctrl(&mut app, 'l');
         plain(&mut app, KeyCode::Down);
         plain(&mut app, KeyCode::Up);
         assert_eq!(app.link_selection, 0);
-        alt(&mut app, KeyCode::Char('v'));
+        alt(&mut app, KeyCode::Char('r'));
         assert_eq!(app.tree.leaves_len(), 2);
         assert!(app.active_buffer().path.ends_with("inner.md"));
         // The browser: Left goes up a directory, Right into one.
@@ -6360,7 +6637,7 @@ After
         alt(&mut app, KeyCode::Char('c'));
         assert_eq!(app.clipboard.as_deref(), Some("# Title\n\nBody.\n"));
         // The window keys: split, make the first narrower, then equalize.
-        alt(&mut app, KeyCode::Char('v'));
+        alt(&mut app, KeyCode::Char('r'));
         let area = Rect::new(0, 1, 80, 23);
         let before = app.tree.rects(area)[0].1.width;
         alt(&mut app, KeyCode::Char(','));
@@ -6408,6 +6685,118 @@ After
         plain(&mut app, KeyCode::Enter);
         assert!(!app.outline_focused);
         assert_eq!(app.active_view().scroll, row);
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn every_menu_item_is_a_command_the_table_has() {
+        for (title, letter, names) in super::MENUS {
+            assert!(
+                title.to_lowercase().starts_with(*letter),
+                "{title} and {letter}"
+            );
+            for name in *names {
+                assert!(
+                    Command::parse(name).is_some(),
+                    "{name} in the {title} menu is not a command"
+                );
+            }
+            assert_eq!(super::menu_rows(0).len(), super::MENUS[0].2.len());
+        }
+    }
+
+    #[test]
+    fn the_menus_open_move_run_and_close() {
+        let mut app = open_app("menus", "# Title\n\nBody.\n");
+        assert!(Config::default().menu, "the bar is on by default");
+        // Alt-F opens File; Right goes to Edit; Left back; the same letter
+        // closes; another letter switches.
+        alt(&mut app, KeyCode::Char('f'));
+        assert_eq!(app.menu.map(|m| m.index), Some(0));
+        plain(&mut app, KeyCode::Right);
+        assert_eq!(app.menu.map(|m| (m.index, m.selection)), Some((1, 0)));
+        plain(&mut app, KeyCode::Left);
+        assert_eq!(app.menu.map(|m| m.index), Some(0));
+        alt(&mut app, KeyCode::Char('f'));
+        assert!(app.menu.is_none());
+        alt(&mut app, KeyCode::Char('v'));
+        assert_eq!(app.menu.map(|m| m.index), Some(2));
+        alt(&mut app, KeyCode::Char('h'));
+        assert_eq!(app.menu.map(|m| m.index), Some(5));
+        // A letter without Alt does nothing in a menu; Esc closes.
+        plain(&mut app, KeyCode::Char('q'));
+        assert_eq!(app.menu.map(|m| m.index), Some(5));
+        plain(&mut app, KeyCode::Esc);
+        assert!(app.menu.is_none());
+        // F10 opens File; Down to the first item is the picker... the
+        // View menu's first row is wrap: Enter runs it and closes.
+        plain(&mut app, KeyCode::F(10));
+        assert_eq!(app.menu.map(|m| m.index), Some(0));
+        plain(&mut app, KeyCode::Right);
+        plain(&mut app, KeyCode::Right);
+        let before = app.active_view().wrap;
+        plain(&mut app, KeyCode::Enter);
+        assert!(app.menu.is_none());
+        assert_eq!(app.active_view().wrap, !before);
+        // Up from the top wraps to the bottom; Down from the bottom to the top.
+        alt(&mut app, KeyCode::Char('h'));
+        plain(&mut app, KeyCode::Up);
+        assert_eq!(app.menu.map(|m| m.selection), Some(0));
+        alt(&mut app, KeyCode::Char('e'));
+        plain(&mut app, KeyCode::Up);
+        assert_eq!(
+            app.menu.map(|m| m.selection),
+            Some(super::MENUS[1].2.len() - 1)
+        );
+        plain(&mut app, KeyCode::Down);
+        assert_eq!(app.menu.map(|m| m.selection), Some(0));
+        // Quit from the File menu asks, as Ctrl-Q does.
+        plain(&mut app, KeyCode::Esc);
+        app.set_mode(Mode::Edit);
+        app.insert_char('X');
+        app.set_mode(Mode::Reading);
+        alt(&mut app, KeyCode::Char('f'));
+        plain(&mut app, KeyCode::End);
+        assert!(!plain(&mut app, KeyCode::Enter));
+        assert!(app.confirm_quit);
+    }
+
+    #[test]
+    fn the_moved_chords_still_do_what_they_did() {
+        let mut app = open_app("moved", "---\ntitle: x\n---\n\n# Title\n\nBody.\n");
+        let wrap = app.active_view().wrap;
+        alt(&mut app, KeyCode::Char('z'));
+        assert_eq!(app.active_view().wrap, !wrap);
+        let collapsed = app.active_view().frontmatter_collapsed;
+        alt(&mut app, KeyCode::Char('m'));
+        assert_eq!(app.active_view().frontmatter_collapsed, !collapsed);
+        alt(&mut app, KeyCode::Char('r'));
+        assert_eq!(app.tree.leaves_len(), 2);
+        // And the old letters open menus now.
+        alt(&mut app, KeyCode::Char('w'));
+        assert_eq!(app.menu.map(|m| m.index), Some(4));
+    }
+
+    #[test]
+    fn a_press_on_the_bar_opens_a_menu_and_a_press_on_a_row_runs_it() {
+        let (mut app, path) = open_one("menumouse", "# Title\n\nBody.\n");
+        app.config.menu = true;
+        let pane = vec![(0, Rect::new(0, 2, 80, 20))];
+        let mut only = frame(&pane, &[], 80);
+        // " File " starts at column 1 on the bar.
+        press(&mut app, &only, 1, 0);
+        assert_eq!(app.menu.map(|m| m.index), Some(0));
+        // The frame carries the box the menu was drawn in; a press on its
+        // third row is the third item, save.
+        only.menu = Some(Rect::new(1, 1, 40, 11));
+        press(&mut app, &only, 9, 4);
+        assert!(app.menu.is_none());
+        // A press elsewhere with a menu open only closes it.
+        press(&mut app, &only, 1, 0);
+        assert!(app.menu.is_some());
+        press(&mut app, &only, 60, 10);
+        assert!(app.menu.is_none());
+        assert_eq!(app.active_view().scroll, 0);
         let _ = std::fs::remove_file(&path);
     }
 
@@ -6909,8 +7298,8 @@ After
         let other = temp_markdown("cfg-wrap-2", "# Other\n");
         app.open_path(&other, 80).expect("open another");
         assert!(!app.active_view().wrap);
-        // And Alt-W still toggles this one view.
-        alt(&mut app, KeyCode::Char('w'));
+        // And Alt-Z still toggles this one view.
+        alt(&mut app, KeyCode::Char('z'));
         assert!(app.active_view().wrap);
     }
 

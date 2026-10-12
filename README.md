@@ -96,9 +96,9 @@ emi                      # reopen the session you last saved
 emi --help               # every key and every command
 ```
 
-`Ctrl-Q` quits, `Enter` starts editing, `Esc` comes back, and `F1` or `Ctrl-?`
-opens the help, every key on four pages, for when you would rather look than
-remember. There are no modes and no letter shortcuts: the cursor
+`Ctrl-Q` quits, `Enter` starts editing, `Esc` comes back, the menu bar on the
+top row shows every command with its key (`Alt` and a menu's letter, or
+`F10`), and `F1` or `Ctrl-?` opens the help, every key on four pages. There are no modes and no letter shortcuts: the cursor
 keys, the function keys and the usual chords. [`MANUAL.md`](MANUAL.md) has
 all of it.
 
@@ -111,7 +111,8 @@ all of it.
 | `Ctrl-T` | hide or show the outline panel, on the right from the start; `F6` puts the keys in it; `Alt-Up` `Alt-Down` step through headings |
 | `Ctrl-L` | the document's links |
 | `Ctrl-R` | replace across every open file |
-| `Alt-W` `Alt-F` `Alt-I` | wrap, frontmatter, reveal the next image's path |
+| `Alt-Z` `Alt-M` `Alt-I` | wrap, frontmatter, reveal the next image's path |
+| `F10`, `Alt-F`..`Alt-H` | the menus: File Edit View Go Window Help |
 | `Space` | tick the first task checkbox in view, and save |
 | `Enter` `F2` `Ctrl-E` | edit the source |
 | `Ctrl-?` | help: every key and command, in a window of four pages |
@@ -129,7 +130,7 @@ false` in the config gives the terminal its own text selection back.
 | --- | --- |
 | `Tab` `Shift-Tab`, `Ctrl-PgDn` `Ctrl-PgUp` | next or previous tab |
 | `Alt-1`..`Alt-9` | go to that tab |
-| `Alt-S` / `Alt-V` | split below / to the right |
+| `Alt-S` / `Alt-R` | split below / to the right |
 | `F6` / `Shift-F6` | focus the next / previous window |
 | `Ctrl-W` | close this window |
 | `Ctrl-O` | fuzzy file picker |
@@ -184,7 +185,8 @@ is optional.
 
 ```toml
 theme     = "default"            # or "light", or "minimal" (weight, no color)
-wrap      = true                 # soft wrap new views; Alt-W still toggles one
+wrap      = true                 # soft wrap new views; Alt-Z still toggles one
+menu      = true                 # the menu bar on the top row
 mouse     = true                 # wheel scrolls; click focuses; drag selects in the editor
 outline   = true                 # the heading outline is showing at startup
 tab_width = 4

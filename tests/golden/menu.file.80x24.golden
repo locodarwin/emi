@@ -1,0 +1,51 @@
+SIZE=80x24
+SCREEN:
+  File   Edit   View   Go   Window   Help                                       
+ ┌───────────────────────────────────────────────────┐                          
+┌│ Fuzzy file picker                          Ctrl-O │─────────────────────────┐
+││ File browser                                Alt-B │                         │
+││ Write this file                            Ctrl-S │                         │
+││ Write every changed file                          │                         │
+││ Write this file as standalone HTML             F7 │                         │
+││ Write this file as a PDF, through a converter  F8 │                         │
+││ Remember these files, windows and cursors      F9 │                         │
+││ Forget the saved session                          │                         │
+││ Leave, asking about unsaved changes        Ctrl-Q │                         │
+│└───────────────────────────────────────────────────┘                         │
+│                                                                              │
+│Five                                                                          │
+│                                                                              │
+│Six                                                                           │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+└───────────────────────── Ln 1/13  |  100%  |  wrap ──────────────────────────┘
+ATTRS:
+aAAAAAAaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+A+++++++++++++++++++++++++++++++++++++++++++++++++++++aaaaaaaaaaaaaaaaaaaaaaaaaa
+++ppppppppppppppppppppppppppppppppppppppppppppppppppp+++++++++++++++++++++++++++
+++ppppppppppppppppppppppppppppppppppppppppppppppppppp+++++++++++++++++++++++++++
+++QQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQ+++++++++++++++++++++++++++
+++ppppppppppppppppppppppppppppppppppppppppppppppppppp+++++++++++++++++++++++++++
+++ppppppppppppppppppppppppppppppppppppppppppppppppppp+++++++++++++++++++++++++++
+++ppppppppppppppppppppppppppppppppppppppppppppppppppp+++++++++++++++++++++++++++
+++ppppppppppppppppppppppppppppppppppppppppppppppppppp+++++++++++++++++++++++++++
+++ppppppppppppppppppppppppppppppppppppppppppppppppppp+++++++++++++++++++++++++++
+++ppppppppppppppppppppppppppppppppppppppppppppppppppp+++++++++++++++++++++++++++
+++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
+++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
++5555+++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
+++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
++666++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
+++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
+++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
+++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
+++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
+++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
+++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
+++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
+++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++

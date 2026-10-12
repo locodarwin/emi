@@ -419,6 +419,141 @@ pub fn edit_status_text(status: &EditStatus) -> String {
     text
 }
 
+// -- the menu bar -----------------------------------------------------------
+
+/// Where each menu name sits on the bar: `(index, start column, width)`,
+/// each name with a space either side and a gap between names, clipped to
+/// the bar.
+pub fn menu_spans(titles: &[&str], width: usize) -> Vec<(usize, usize, usize)> {
+    let mut out = Vec::new();
+    let mut x = 1usize;
+    for (index, title) in titles.iter().enumerate() {
+        if x >= width {
+            break;
+        }
+        let len = (title.chars().count() + 2).min(width - x);
+        out.push((index, x, len));
+        x += len + 1;
+    }
+    out
+}
+
+/// The menu a column on the bar belongs to, if any.
+pub fn menu_at(titles: &[&str], width: usize, column: usize) -> Option<usize> {
+    menu_spans(titles, width)
+        .into_iter()
+        .find(|(_, start, len)| column >= *start && column < start + len)
+        .map(|(index, _, _)| index)
+}
+
+/// Paint the menu bar: every title with its first letter underlined, which
+/// is the `Alt` letter that opens it, and the open menu's title lit.
+pub fn paint_menu_bar(
+    theme: &Theme,
+    area: Rect,
+    titles: &[&str],
+    open: Option<usize>,
+    buf: &mut Buffer,
+    mut roles: Option<&mut Vec<Vec<Role>>>,
+) {
+    if area.width == 0 || area.height == 0 {
+        return;
+    }
+    let width = area.width as usize;
+    let bar = theme.style(Role::Tab);
+    for x in area.x..area.x + area.width {
+        buf[(x, area.y)].set_symbol(" ").set_style(bar);
+    }
+    mark_row(
+        &mut roles,
+        area.y as usize,
+        area.x as usize,
+        width,
+        Role::Tab,
+    );
+    for (index, start, len) in menu_spans(titles, width) {
+        let (style, role) = if open == Some(index) {
+            (theme.style(Role::TabActive), Role::TabActive)
+        } else {
+            (bar, Role::Tab)
+        };
+        let label = format!(" {} ", titles[index]);
+        let x = area.x + start as u16;
+        buf.set_stringn(x, area.y, &label, len, style);
+        // The mnemonic: the first letter, underlined.
+        if len > 1 {
+            buf[(x + 1, area.y)].set_style(style.add_modifier(Modifier::UNDERLINED));
+        }
+        mark_row(&mut roles, area.y as usize, x as usize, len, role);
+    }
+}
+
+/// Where an open menu drops: a box under its title on the bar, as wide as
+/// its widest row plus the padding and the frame, as tall as its rows plus
+/// the frame, kept on the screen.
+pub fn menu_box(
+    screen: Rect,
+    bar_y: u16,
+    titles: &[&str],
+    index: usize,
+    rows: &[(String, String)],
+) -> Rect {
+    let start = menu_spans(titles, screen.width as usize)
+        .into_iter()
+        .find(|(i, _, _)| *i == index)
+        .map_or(0, |(_, start, _)| start) as u16;
+    let widest = rows
+        .iter()
+        .map(|(does, keys)| {
+            UnicodeWidthStr::width(does.as_str()) + 2 + UnicodeWidthStr::width(keys.as_str())
+        })
+        .max()
+        .unwrap_or(0) as u16;
+    let width = (widest + 4).min(screen.width.max(4));
+    let height = (rows.len() as u16 + 2).min(screen.height.saturating_sub(bar_y + 1).max(3));
+    let x = (screen.x + start).min(screen.x + screen.width.saturating_sub(width));
+    Rect::new(x, bar_y + 1, width, height)
+}
+
+/// Paint an open menu into `area`, the box `menu_box` gave: each row is
+/// what the command does with its key at the right edge, the selected row
+/// lit.
+pub fn paint_menu(
+    theme: &Theme,
+    area: Rect,
+    rows: &[(String, String)],
+    selection: usize,
+    buf: &mut Buffer,
+    mut roles: Option<&mut Vec<Vec<Role>>>,
+) {
+    if area.width < 4 || area.height < 3 {
+        return;
+    }
+    clear_overlay_rows(buf, area, area.height);
+    let inner = paint_box(theme, area, "", "", true, buf, roles.as_deref_mut());
+    let width = inner.width as usize - 2;
+    for (i, (does, keys)) in rows.iter().take(inner.height as usize).enumerate() {
+        let (style, role) = if i == selection {
+            (theme.style(Role::PickerActive), Role::PickerActive)
+        } else {
+            (theme.style(Role::Picker), Role::Picker)
+        };
+        let keys_w = UnicodeWidthStr::width(keys.as_str());
+        let does_w = width.saturating_sub(keys_w + 2);
+        let does: String = does.chars().take(does_w).collect();
+        let line = format!(" {does:<does_w$}  {keys} ");
+        let y = inner.y + i as u16;
+        buf.set_stringn(inner.x, y, &line, inner.width as usize, style);
+        mark_row(
+            &mut roles,
+            y as usize,
+            inner.x as usize,
+            inner.width as usize,
+            role,
+        );
+    }
+}
+
 /// Where each tab sits on the bar: `(index, start column, width)`, clipped to
 /// the bar and skipping any tab that does not fit at all.
 ///

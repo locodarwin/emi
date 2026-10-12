@@ -11,7 +11,7 @@
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 
-use emi::app::help_pages;
+use emi::app::{help_pages, menu_rows, menu_titles};
 use emi::core::color::Depth;
 use emi::core::config::ThemeName;
 use emi::core::edit::{Cursor, display_column, line_at, selection_columns, source_doc};
@@ -21,9 +21,10 @@ use emi::core::model::Role;
 use emi::core::search::Pattern;
 use emi::core::stats;
 use emi::ui::{
-    EditStatus, Theme, edit_status_text, help_box, inner, paint, paint_box, paint_browser,
-    paint_cursor, paint_help, paint_list_overlay, paint_outline, paint_picker, paint_prompt,
-    paint_selection, paint_stats, paint_tabs, pane_title, status_text,
+    EditStatus, Theme, edit_status_text, help_box, inner, menu_box, paint, paint_box,
+    paint_browser, paint_cursor, paint_help, paint_list_overlay, paint_menu, paint_menu_bar,
+    paint_outline, paint_picker, paint_prompt, paint_selection, paint_stats, paint_tabs,
+    pane_title, status_text,
 };
 use emi::window::{Direction, Window};
 use ratatui::Terminal;
@@ -548,6 +549,57 @@ fn golden_reading_stats_overlay() {
         );
     });
     emit("stats.overlay", w, h, 0, &screen, &attr);
+}
+
+#[test]
+fn golden_menu_bar() {
+    // The bar on row 0 with the tabs under it, closed; and with the File
+    // menu dropped over a document, its keys at the right edge of the rows.
+    let md = read_fixture("headings");
+    let theme = Theme::default();
+    let titles = menu_titles();
+    let (w, h) = (80u16, 24u16);
+    for (key, open) in [("menu.closed", None), ("menu.file", Some(0usize))] {
+        let (screen, attr) = capture_with(w, h, |buf, roles| {
+            let doc = render(&md);
+            let pane = Rect::new(0, 2, w, h - 2);
+            let content = inner(pane);
+            let layout =
+                Layout::build(&doc, content.width as usize, true, false, DEFAULT_TAB_WIDTH);
+            paint_box(
+                &theme,
+                pane,
+                "headings.md",
+                &status_text(&layout, 0, 0, true, content.height as usize),
+                true,
+                buf,
+                Some(roles),
+            );
+            paint(&layout, &theme, content, 0, 0, None, buf, Some(roles));
+            paint_tabs(
+                &theme,
+                Rect::new(0, 1, w, 1),
+                &["headings.md".to_string()],
+                0,
+                buf,
+                Some(roles),
+            );
+            paint_menu_bar(
+                &theme,
+                Rect::new(0, 0, w, 1),
+                &titles,
+                open,
+                buf,
+                Some(roles),
+            );
+            if let Some(index) = open {
+                let rows = menu_rows(index);
+                let area = menu_box(Rect::new(0, 0, w, h), 0, &titles, index, &rows);
+                paint_menu(&theme, area, &rows, 2, buf, Some(roles));
+            }
+        });
+        emit(key, w, h, 0, &screen, &attr);
+    }
 }
 
 #[test]
