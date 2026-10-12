@@ -116,7 +116,7 @@ all of it.
 | `Alt-W` `Alt-F` `Alt-I` | wrap, frontmatter, reveal the next image's path |
 | `Space` | tick the first task checkbox in view, and save |
 | `Enter` `F2` `Ctrl-E` | edit the source |
-| `Ctrl-?` | help: every key, on screen |
+| `Ctrl-?` | help: every key, in a window |
 | `Ctrl-Q` | quit |
 
 The mouse works too: the wheel scrolls whatever the pointer is over, a click
@@ -135,7 +135,7 @@ false` in the config gives the terminal its own text selection back.
 | `F6` / `Shift-F6` | focus the next / previous window |
 | `Ctrl-W` | close this window |
 | `Ctrl-O` | fuzzy file picker |
-| `Ctrl-B` | file browser |
+| `Alt-B` | file browser |
 | `Ctrl-G` | search every file under the root |
 
 ## Writing

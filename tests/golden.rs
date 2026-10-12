@@ -11,6 +11,7 @@
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 
+use emi::app::KEYS_HELP;
 use emi::core::color::Depth;
 use emi::core::config::ThemeName;
 use emi::core::diag;
@@ -21,9 +22,9 @@ use emi::core::model::Role;
 use emi::core::search::Pattern;
 use emi::core::stats;
 use emi::ui::{
-    EditStatus, Theme, paint, paint_border, paint_browser, paint_cursor, paint_diagnostics,
-    paint_list_overlay, paint_outline, paint_picker, paint_prompt, paint_selection, paint_stats,
-    paint_status, paint_status_edit, paint_tabs,
+    EditStatus, Theme, help_box, paint, paint_border, paint_browser, paint_cursor,
+    paint_diagnostics, paint_help, paint_list_overlay, paint_outline, paint_picker, paint_prompt,
+    paint_selection, paint_stats, paint_status, paint_status_edit, paint_tabs,
 };
 use emi::window::{Direction, Window};
 use ratatui::Terminal;
@@ -564,6 +565,42 @@ fn golden_reading_stats_overlay() {
         );
     });
     emit("stats.overlay", w, h, 0, &screen, &attr);
+}
+
+#[test]
+fn golden_help_window() {
+    // A box centered on the whole screen over the document, not a panel in
+    // a pane: at 80x24 the key tables do not fit and the bottom edge says
+    // so; at 100x40 they do and it says only how to leave. The document is
+    // painted first so the golden shows the box covering it.
+    let md = read_fixture("headings");
+    let theme = Theme::default();
+    for (w, h, scroll) in [(80u16, 24u16, 0usize), (100, 40, 0), (80, 24, 10)] {
+        let (screen, attr) = capture_with(w, h, |buf, roles| {
+            let doc = render(&md);
+            let layout = Layout::build(&doc, w as usize, true, false, DEFAULT_TAB_WIDTH);
+            paint(
+                &layout,
+                &theme,
+                Rect::new(0, 0, w, h),
+                0,
+                0,
+                None,
+                buf,
+                Some(roles),
+            );
+            let screen = Rect::new(0, 0, w, h);
+            paint_help(
+                &theme,
+                help_box(screen, KEYS_HELP),
+                KEYS_HELP,
+                scroll,
+                buf,
+                Some(roles),
+            );
+        });
+        emit("help", w, h, scroll, &screen, &attr);
+    }
 }
 
 #[test]

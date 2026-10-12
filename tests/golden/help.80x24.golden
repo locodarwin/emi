@@ -1,0 +1,51 @@
+SIZE=80x24
+SCREEN:
+One                                                                             
+  ┌────────────────────────────────── Help ──────────────────────────────────┐  
+Tw│ Everywhere:                                                              │  
+  │   Ctrl-Q quit    Ctrl-S save    F1 / Ctrl-P palette    : command line    │  
+Te│   Ctrl-? help (also Ctrl-/)    Esc close what is open                    │  
+  │   Ctrl-O open a file    Alt-B browse    Ctrl-G search every file         │  
+Th│   Ctrl-PgDn / Ctrl-PgUp next / previous tab    Alt-1..9 that tab         │  
+  │   Ctrl-W close window    Alt-S / Alt-V split below / right               │  
+Fo│   F6 / Shift-F6 next / previous window                                   │  
+  │                                                                          │  
+Fi│ Reading:                                                                 │  
+  │   arrows, PgUp/PgDn, Home/End scroll; Left/Right pan; Tab next tab       │  
+Si│   Enter / F2 / Ctrl-E edit    Ctrl-F find; F3 / Shift-F3 next / previous │  
+  │   Ctrl-T outline    Ctrl-L links    Ctrl-D problems    Ctrl-R replace    │  
+  │   Alt-Up / Alt-Down headings    Alt-W wrap    Alt-F frontmatter          │  
+  │   Alt-I image path    Space tick the first checkbox in view              │  
+  │                                                                          │  
+  │ Editing:                                                                 │  
+  │   type; Enter, Tab, Backspace, Delete; arrows, Ctrl-Left/Right by word,  │  
+  │   Home/End, Ctrl-Home/End, PgUp/PgDn; Shift with any of those selects    │  
+  │   Ctrl-A select all    Ctrl-C copy    Ctrl-X cut    Ctrl-V paste         │  
+  │   Ctrl-K delete line    Ctrl-Z undo    Ctrl-Y redo    Ctrl-F find        │  
+  └──────────────── arrows and PgUp/PgDn scroll · Esc closes ────────────────┘  
+                                                                                
+ATTRS:
+111.............................................................................
+..oooooooooooooooooooooooooooooooooooSSSSSSooooooooooooooooooooooooooooooooooo..
+22oo........................................................................oo..
+..oo........................................................................oo..
+..oo........................................................................oo..
+..oo........................................................................oo..
+33oo........................................................................oo..
+..oo........................................................................oo..
+44oo........................................................................oo..
+..oo........................................................................oo..
+55oo........................................................................oo..
+..oo........................................................................oo..
+66oo........................................................................oo..
+..oo........................................................................oo..
+..oo........................................................................oo..
+..oo........................................................................oo..
+..oo........................................................................oo..
+..oo........................................................................oo..
+..oo........................................................................oo..
+..oo........................................................................oo..
+..oo........................................................................oo..
+..oo........................................................................oo..
+..oooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo..
+................................................................................

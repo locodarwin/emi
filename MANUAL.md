@@ -84,7 +84,7 @@ something would surprise anyone who expected a viewer to behave like one.
 | `Alt-I` | reveal the next image's path |
 | `Space` | tick the first task checkbox in view, and save |
 | `:` | the command line |
-| `Ctrl-?` | help: every key, on screen (`Ctrl-/` is the same chord) |
+| `Ctrl-?` | help: every key, in a window in the middle of the screen (`Ctrl-/` is the same chord; either closes it again) |
 | `Esc` | close whatever is open; with nothing open, nothing |
 
 Reading statistics, the footnote jump, export and copying the rendered
@@ -207,7 +207,7 @@ such as `hunspell -d en_GB -l`; see the configuration section.
 | `Ctrl-PgDn`, `Ctrl-PgUp` | next and previous tab, anywhere |
 | `Alt-1`..`Alt-9` | go to that tab |
 | `Ctrl-O` | fuzzy file picker |
-| `Ctrl-B` | file browser |
+| `Alt-B` | file browser |
 | `Ctrl-G` | search every file under the tree root |
 | `Alt-S` | split: a new window below, on the same file |
 | `Alt-V` | split: a new window to the right |
@@ -239,7 +239,7 @@ closes.
 
 ### The browser
 
-`Ctrl-B` lists the directory of the current file: subdirectories first,
+`Alt-B` lists the directory of the current file: subdirectories first,
 then markdown files. `Up`/`Down` move, `Enter` or `Right` opens a file or
 enters a directory, `Left` or `Backspace` goes up a directory, `Esc` closes.
 
@@ -374,9 +374,9 @@ to a key in the config file.
 | `:replace` | `Ctrl-R` | find and replace across open files |
 | `:toggle-task` | `Space` | tick the first task checkbox in view |
 | `:picker` | `Ctrl-O` | fuzzy file picker |
-| `:browser` | `Ctrl-B` | file browser |
+| `:browser` | `Alt-B` | file browser |
 | `:cross-file-search` | `Ctrl-G` | search every file in the tree |
-| `:help` | `Ctrl-?` | every key, on screen |
+| `:help` | `Ctrl-?` | every key, in a window |
 | `:edit` | `Enter` | edit the source |
 | `:read` | `Esc` | back to the rendered view |
 | `:undo`, `:redo` | `Ctrl-Z`, `Ctrl-Y` | undo, redo |

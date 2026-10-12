@@ -952,6 +952,30 @@ longer text.
    in the middle of a 100x30 screen and scrolls in a 60x16 one, `Ctrl-?`
    closes it, and `Alt-B` opens the browser.
 
+**Built 2026-10-12, the day it was asked for; awaiting Shawn's approval.**
+What the build settled:
+
+- **The box borrows two theme roles rather than adding one.** The border
+  and the hint are `OutlineItem`, the accent colour in every palette; the
+  title is `StatusLine`. A new slot would be a line in `SLOTS` and in all
+  three palettes, for one window.
+- **The scroll clamps to the last page**, through `App::help_rows`, which
+  the frame sets from `help_box` before drawing. Before a first frame it is
+  zero and the clamp is the last line, which is what the older test expects
+  and what no one will see.
+- **No picture under the help**, in any window. The other overlays only
+  blank the focused window's pictures; the help spans windows.
+- **`Ctrl-B` now does nothing.** Not rebound to anything else: a key the
+  multiplexer takes should not have a second meaning that appears only
+  outside it.
+- Three goldens: `help.80x24` (the tables do not fit; the bottom edge says
+  how to scroll), `help.80x24.s10` (scrolled) and `help.100x40` (they fit;
+  the edge says only `Esc closes`), each over a document so the box is
+  seen covering it.
+- Checked in the pty: the box centered in 100x30 with the hint in its
+  bottom edge; 60x16 scrolled to the end with `End`; `Ctrl-?` twice leaving
+  the document; `Alt-B` opening the browser.
+
 ### Milestone 12 - An Alt menu bar (planned, not started)
 
 **Chosen by Shawn on 2026-10-12** with milestone 11, as the way to reach

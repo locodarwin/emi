@@ -387,7 +387,7 @@ pub const TABLE: &[Spec] = &[
         command: Command::Browser,
         name: "browser",
         description: "File browser",
-        keys: "Ctrl-B",
+        keys: "Alt-B",
     },
     Spec {
         command: Command::CrossFileSearch,

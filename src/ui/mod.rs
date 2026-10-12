@@ -877,19 +877,103 @@ pub fn paint_stats(
     paint_overlay_lines(theme, area, &lines, buf, roles);
 }
 
-/// Paint the help overlay: the key tables, from `scroll`, under a title that
-/// says how to leave.
+/// The widest a help box gets, border included. Past this the key tables
+/// are a ribbon across the screen rather than a window on it.
+const HELP_MAX_WIDTH: u16 = 84;
+
+/// Where the help window goes: a box centered in `screen`, as wide as the
+/// longest line of `text` plus a column of padding each side and the
+/// border, cut to the screen less a two-column margin and to
+/// `HELP_MAX_WIDTH`; as tall as the text plus the border, cut to the screen
+/// less a row above and below. Computed before the frame is drawn, as every
+/// overlay's geometry is, so the app can know how many rows the box shows.
+pub fn help_box(screen: Rect, text: &str) -> Rect {
+    let longest = text.lines().map(UnicodeWidthStr::width).max().unwrap_or(0) as u16;
+    let lines = text.lines().count() as u16;
+    let width = (longest + 4)
+        .min(HELP_MAX_WIDTH)
+        .min(screen.width.saturating_sub(4))
+        .max(screen.width.min(4));
+    let height = (lines + 2)
+        .min(screen.height.saturating_sub(2))
+        .max(screen.height.min(3));
+    let x = screen.x + (screen.width.saturating_sub(width)) / 2;
+    let y = screen.y + (screen.height.saturating_sub(height)) / 2;
+    Rect::new(x, y, width, height)
+}
+
+/// Paint the help window into `area`, the box `help_box` gave: a border
+/// with `Help` set into its top edge, the key tables from `scroll` inside a
+/// column of padding, and a hint in the bottom edge that says how to leave,
+/// and how to scroll when there is more than fits.
 pub fn paint_help(
     theme: &Theme,
     area: Rect,
     text: &str,
     scroll: usize,
     buf: &mut Buffer,
-    roles: Option<&mut Vec<Vec<Role>>>,
+    mut roles: Option<&mut Vec<Vec<Role>>>,
 ) {
-    let mut lines = vec!["Help  (Esc closes, arrows and PgUp/PgDn scroll)".to_string()];
-    lines.extend(text.lines().skip(scroll).map(String::from));
-    paint_overlay_lines(theme, area, &lines, buf, roles);
+    if area.width < 3 || area.height < 3 {
+        return;
+    }
+    let rows = area.height as usize - 2;
+    let lines: Vec<&str> = text.lines().collect();
+    let hint = if lines.len() > rows {
+        " arrows and PgUp/PgDn scroll \u{b7} Esc closes "
+    } else {
+        " Esc closes "
+    };
+    clear_overlay_rows(buf, area, area.height);
+    let border = theme.style(Role::OutlineItem);
+    let right = area.x + area.width - 1;
+    let bottom = area.y + area.height - 1;
+    for y in area.y..=bottom {
+        let (left_glyph, right_glyph, fill) = if y == area.y {
+            ("\u{250c}", "\u{2510}", "\u{2500}")
+        } else if y == bottom {
+            ("\u{2514}", "\u{2518}", "\u{2500}")
+        } else {
+            ("\u{2502}", "\u{2502}", " ")
+        };
+        buf.set_stringn(area.x, y, left_glyph, 1, border);
+        for x in area.x + 1..right {
+            buf.set_stringn(x, y, fill, 1, border);
+        }
+        buf.set_stringn(right, y, right_glyph, 1, border);
+        mark_row(
+            &mut roles,
+            y as usize,
+            area.x as usize,
+            area.width as usize,
+            Role::OutlineItem,
+        );
+    }
+    // The title in the top edge and the hint in the bottom one, each cut to
+    // the edge less its corners.
+    let inner = area.width as usize - 2;
+    let title = " Help ";
+    let title_x = area.x + 1 + ((inner.saturating_sub(title.len())) / 2) as u16;
+    buf.set_stringn(title_x, area.y, title, inner, theme.style(Role::StatusLine));
+    mark_row(
+        &mut roles,
+        area.y as usize,
+        title_x as usize,
+        title.len().min(inner),
+        Role::StatusLine,
+    );
+    let hint_len = hint.chars().count().min(inner);
+    let hint_x = area.x + 1 + (inner - hint_len) as u16 / 2;
+    buf.set_stringn(hint_x, bottom, hint, inner, border);
+    // The text, one column in from the border on each side.
+    let text_x = area.x + 2;
+    let text_w = area.width as usize - 4;
+    let plain = theme.style(Role::Plain);
+    for (i, line) in lines.iter().skip(scroll).take(rows).enumerate() {
+        let y = area.y + 1 + i as u16;
+        buf.set_stringn(text_x, y, line, text_w, plain);
+        mark_row(&mut roles, y as usize, text_x as usize, text_w, Role::Plain);
+    }
 }
 
 /// Paint the diagnostics overlay: one line per problem, selection active.

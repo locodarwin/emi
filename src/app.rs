@@ -111,7 +111,7 @@ pub const KEYS_HELP: &str = "\
 Everywhere:
   Ctrl-Q quit    Ctrl-S save    F1 / Ctrl-P palette    : command line
   Ctrl-? help (also Ctrl-/)    Esc close what is open
-  Ctrl-O open a file    Ctrl-B browse    Ctrl-G search every file
+  Ctrl-O open a file    Alt-B browse    Ctrl-G search every file
   Ctrl-PgDn / Ctrl-PgUp next / previous tab    Alt-1..9 that tab
   Ctrl-W close window    Alt-S / Alt-V split below / right
   F6 / Shift-F6 next / previous window
@@ -606,6 +606,9 @@ pub struct App {
     pub stats_open: bool,
     /// The help overlay, and how far it is scrolled.
     pub help_open: bool,
+    /// How many rows of the key tables the help window showed in the last
+    /// frame, so its scroll stops at the last page and not the last line.
+    pub help_rows: usize,
     pub help_scroll: usize,
     pub stats: ReadingStats,
     pub diag_open: bool,
@@ -705,6 +708,7 @@ impl App {
             image_reveal: 0,
             stats_open: false,
             help_open: false,
+            help_rows: 0,
             help_scroll: 0,
             stats: ReadingStats {
                 words: 0,
@@ -1110,7 +1114,10 @@ impl App {
                 continue;
             }
             let is_active = view_index == self.active;
-            if is_active && self.overlay_covers() {
+            // The help window is centered on the screen and spans the
+            // windows, so no picture may draw while it is up; the other
+            // overlays sit in the focused window only.
+            if self.help_open || (is_active && self.overlay_covers()) {
                 continue;
             }
             let prompt = is_active
@@ -3938,6 +3945,10 @@ fn run_loop(
 
         let views = &app.views;
         let buffers = &app.buffers;
+        // The help window is centered on the whole screen, not in a pane,
+        // and the dispatcher needs to know how much of the text it shows.
+        let help_box = ui::help_box(Rect::new(0, 0, size.width, size.height), KEYS_HELP);
+        app.help_rows = help_box.height.saturating_sub(2) as usize;
         terminal.draw(|frame| {
             let tab_area = Rect::new(0, 0, size.width, TAB_HEIGHT as u16);
             paint_tabs(
@@ -4138,7 +4149,7 @@ fn run_loop(
             } else if app.help_open {
                 paint_help(
                     theme,
-                    active_area,
+                    help_box,
                     KEYS_HELP,
                     app.help_scroll,
                     frame.buffer_mut(),
@@ -4541,7 +4552,6 @@ fn global_chord(app: &mut App, key: KeyCode, modifiers: KeyModifiers) -> bool {
             }
             KeyCode::Char('p') => app.open_palette(),
             KeyCode::Char('o') => app.open_picker(),
-            KeyCode::Char('b') => app.open_browser(),
             KeyCode::Char('g') => app.open_file_search(),
             KeyCode::Char('r') => app.open_replace(),
             KeyCode::Char('t') => app.outline_open = !app.outline_open,
@@ -4567,6 +4577,9 @@ fn global_chord(app: &mut App, key: KeyCode, modifiers: KeyModifiers) -> bool {
             }
             KeyCode::Char('s') => app.split(SplitMode::Split(Direction::Stacked)),
             KeyCode::Char('v') => app.split(SplitMode::Split(Direction::SideBySide)),
+            // Not Ctrl-B: that is the prefix key of the multiplexer emi is
+            // run under, and never arrives.
+            KeyCode::Char('b') => app.open_browser(),
             _ => {}
         }
         return false;
@@ -5008,9 +5021,17 @@ fn dispatch_search(app: &mut App, key: KeyCode, modifiers: KeyModifiers) -> bool
 /// Keys over the help overlay: scroll it, or close it. Chords still work,
 /// so Ctrl-Q from the help quits.
 fn dispatch_help(app: &mut App, key: KeyCode, modifiers: KeyModifiers) -> bool {
-    let last = KEYS_HELP.lines().count().saturating_sub(1);
+    // As far as the last page, not the last line; before the window has
+    // been drawn once there is no page, and the last line will do.
+    let last = KEYS_HELP
+        .lines()
+        .count()
+        .saturating_sub(app.help_rows.max(1));
+    let ctrl = modifiers.contains(KeyModifiers::CONTROL);
     match key {
         KeyCode::Esc => app.help_open = false,
+        // The key that opened it closes it, in all three spellings.
+        KeyCode::Char('?' | '/' | '7') if ctrl => app.help_open = false,
         KeyCode::Down => app.help_scroll = (app.help_scroll + 1).min(last),
         KeyCode::Up => app.help_scroll = app.help_scroll.saturating_sub(1),
         KeyCode::PageDown => app.help_scroll = (app.help_scroll + 10).min(last),
@@ -6058,7 +6079,7 @@ After
             ctrl(&mut app, 'o');
             assert!(app.picker.is_some());
             plain(&mut app, KeyCode::Esc);
-            ctrl(&mut app, 'b');
+            alt(&mut app, KeyCode::Char('b'));
             assert!(app.browser.is_some());
             plain(&mut app, KeyCode::Esc);
             ctrl(&mut app, 'g');
@@ -6279,7 +6300,7 @@ After
         assert_eq!(app.tree.leaves_len(), 2);
         assert!(app.active_buffer().path.ends_with("inner.md"));
         // The browser: Left goes up a directory, Right into one.
-        ctrl(&mut app, 'b');
+        alt(&mut app, KeyCode::Char('b'));
         let dir_shown = app.browser.as_ref().unwrap().dir.clone();
         plain(&mut app, KeyCode::Left);
         assert_ne!(app.browser.as_ref().unwrap().dir, dir_shown);
@@ -6332,6 +6353,26 @@ After
         ctrl(&mut app, '?');
         assert!(app.help_open);
         assert!(ctrl(&mut app, 'q'));
+    }
+
+    #[test]
+    fn the_help_closes_on_its_own_chord_and_scrolls_by_the_page() {
+        // Ctrl-? toggles, in every spelling a terminal gives it; and once
+        // the window has been drawn, End stops at the last page rather than
+        // leaving one line in a box of blanks.
+        let mut app = open_app("helpwin", "# Title\n");
+        for ch in ['?', '/', '7'] {
+            ctrl(&mut app, '?');
+            assert!(app.help_open);
+            ctrl(&mut app, ch);
+            assert!(!app.help_open, "Ctrl-{ch} closes the help");
+        }
+        ctrl(&mut app, '?');
+        app.help_rows = 10;
+        plain(&mut app, KeyCode::End);
+        assert_eq!(app.help_scroll, super::KEYS_HELP.lines().count() - 10);
+        plain(&mut app, KeyCode::Down);
+        assert_eq!(app.help_scroll, super::KEYS_HELP.lines().count() - 10);
     }
 
     #[test]
@@ -7066,11 +7107,11 @@ After
     fn a_chord_can_be_rebound_too() {
         let path = temp_markdown("bind-4", "# Title\n");
         let config = Config {
-            keys: Some(bindings(&[("reader", "Ctrl-B", "stats")])),
+            keys: Some(bindings(&[("reader", "Alt-B", "stats")])),
             ..Config::default()
         };
         let mut app = App::open_with(&path, config).expect("open");
-        dispatch(&mut app, KeyCode::Char('b'), KeyModifiers::CONTROL, 20);
+        dispatch(&mut app, KeyCode::Char('b'), KeyModifiers::ALT, 20);
         assert!(app.stats_open, "the binding should have opened stats");
         assert!(
             app.browser.is_none(),
