@@ -38,7 +38,7 @@ is in scope; a few items carry a rider.
 - **Images** - placeholder only in v1: alt text plus a reveal-path key; inline preview via terminal graphics revisited later. **Revisited in milestone 8:** drawn inline over the kitty graphics protocol.
 - **Math** - TeX (`$...$`, `$$...$$`) rendered as readable styled text; no external renderer.
 - **Footnotes** - definitions at the document end with bidirectional jump between reference and definition.
-- **Mouse** - wheel scroll, clicking links/checkboxes/tabs, dragging split borders; keyboard remains fully sufficient.
+- **Mouse** - wheel scroll, clicking links/checkboxes/tabs, dragging split borders; keyboard remains fully sufficient. **Milestone 10:** a drag, a double-click and a triple-click select in the editor.
 - **Export** - standalone HTML in v1, and PDF by handing that HTML to a converter found on `PATH`.
 - **Diagnostics** - structural only: broken internal links, unclosed code fences, invalid tables, with a jumpable problem list. Spellcheck deferred. **Milestone 8:** spelling joins the list, through hunspell or aspell.
 - **Clipboard** - system clipboard in edit mode: paste, copy selection, copy the document.
@@ -462,9 +462,9 @@ agenda.
 
 ### Milestone 8 - Deferred features, a dependency refresh, hardening
 
-**Complete, and approved by Shawn on 2026-10-11.** The pictures are his to
-look at in a kitty window; `samples/photo.md`, added with milestone 9's
-help key, is the file to open for that.
+**Complete, and approved by Shawn on 2026-10-11.** The pictures were
+looked at in a kitty window on 2026-10-12, over `samples/photo.md`, and
+draw correctly.
 
 **Started 2026-10-11**, the day milestone 7 was approved. The handoff offered
 four directions and Shawn took three: the features the plan deferred, the
@@ -737,8 +737,8 @@ are not used either.
    it says in a pty, and nothing in the binary answers to a bare letter
    outside a text field.
 
-**Built 2026-10-11, the same day it was asked for; awaiting Shawn's
-approval.** What the build settled, beyond the table:
+**Built 2026-10-11, the same day it was asked for, and approved by Shawn
+as built on 2026-10-12.** What the build settled, beyond the table:
 
 - **A selection is CUA-shaped**: from the anchor to the cursor, stopping
   short of the character under the cursor, which is what a selection drawn
@@ -789,6 +789,82 @@ approval.** What the build settled, beyond the table:
   `F1`, `Alt-W`, `Alt-Down`; two files with `Ctrl-PgUp` and `Alt-1`;
   `Alt-V`, `F6`, `Ctrl-W`; `Ctrl-Right`, `Ctrl-End`, `Ctrl-A`, `Delete`,
   `Ctrl-Z`; and every overlay chord.
+
+### Milestone 10 - The mouse selects text
+
+**Started 2026-10-12**, the day milestones 8 and 9 were approved. The
+handoff's first item after the keymap: the editor has one state and a
+selection is an anchor, and a mouse that can place the cursor but not drag
+one out is the obvious gap. Nothing else moves in this milestone; it is
+small by design, so it can be approved the day it is built.
+
+What the mouse does in the editor when this is done: a press places the
+cursor and drops any selection, as it does now; a drag from that press
+selects from where the press landed to wherever the pointer is, scrolling
+the pane when the pointer is pulled past its top or bottom row; releasing
+ends the drag and leaves the selection standing, so `Ctrl-C` and `Ctrl-X`
+take it and typing replaces it; a press and a release on the same cell
+select nothing; a double-click selects the word under the pointer, and a
+third click the line; a click with `Shift` held extends the selection to
+the click, as `Shift` with an arrow does. In the reader nothing changes:
+there is no cursor to drag, a click still follows a link, ticks a checkbox
+or moves the focus, and a drag on prose still does nothing. The border drag
+from milestone 7 keeps working beside the new one.
+
+1. The drag. `App::drag_border` becomes a `Drag` with two arms, a border
+   and a text drag; the text arm records the view and the cursor the press
+   landed on. `dispatch_mouse`'s press arm starts one when the click was in
+   an editor, the drag arm moves the cursor to the pointer - through the
+   same `char_at_column` arithmetic the click uses, clamped to the pane's
+   rows and the line's end - and sets the anchor at the press cursor the
+   first time the pointer moves off it, so a press that never moves selects
+   nothing. A pointer above the pane means the row above the scroll, below
+   it the row below the last, and `ensure_cursor_visible` turns that into a
+   scroll, so the pane follows a drag past its edge as long as the pointer
+   keeps moving, which is when a terminal sends drag events. The release
+   arm ends either kind of drag; an overlay opening mid-drag ends it too,
+   as it already does the border's.
+   A defect found while reading for this: `click_in_editor` calls
+   `set_cursor`, which leaves the anchor alone, so a plain click with a
+   selection standing moved the cursor and kept the anchor - it extended
+   the selection rather than dropping it, which no editor does. The click
+   drops it, and `Shift` with the click is what keeps it.
+2. Clicks that count. `App::register_click(column, row, now)` returns how
+   many presses have landed on the same cell within the double-click
+   interval, since crossterm reports presses and not counts; it takes the
+   time as an argument so a test can hand it one. Two select the word under
+   the pointer - the run of the same `word_class` around the click, so a
+   double-click on whitespace takes the whitespace, and one on `.` takes
+   the punctuation run, as `Ctrl-Left` and `Ctrl-Right` would carve it -
+   through a new `edit::word_bounds`; three select the line, newline
+   included, so that `Ctrl-X` on a triple-click takes the line out whole.
+   A fourth press starts over at one. A drag that follows a double-click
+   extends from the word's anchor by character, not by word: the by-word
+   extension is a refinement that costs state for a gesture nobody has
+   asked for.
+3. `Shift` with a press extends. The anchor is set where the cursor is if
+   there is none, and the cursor goes to the click. This arrives only where
+   the terminal passes a shifted click through: kitty, Ghostty and most
+   others keep `Shift` for their own selection, which is the escape hatch
+   the manual already documents, so the feature is one arm and a sentence,
+   not a promise.
+4. The pty driver learns the mouse: `M:<kind>:<col>:<row>` tokens, where
+   the kind is `press`, `drag`, `release` or `shift`, written as SGR 1006
+   sequences the way a terminal writes them, so a drag can be checked on a
+   screen and not only in a unit test.
+5. Docs: MANUAL's mouse section and the editor's key table gain the
+   gestures; README's mouse paragraph and CONFIG_EXAMPLES' note on
+   `mouse = false` are reworded, since the reason that note gave for turning
+   the mouse off - selecting text with it - is now a reason to leave it on;
+   this file's feature list; HANDOFF.
+6. **Done when:** the gate is green, and in a pty a drag selects, a drag
+   past the bottom scrolls, a double-click selects a word, a triple-click
+   a line, a plain click drops a selection, and a border still drags.
+
+Left out, deliberately: the X11 primary selection (emi's clipboard is OSC 52
+and a select-to-copy would write it on every drag event); a drag in the
+reader (nothing to select; the reader renders, the editor holds the text);
+a right or middle button (nothing for them to do).
 
 ## Open items
 
