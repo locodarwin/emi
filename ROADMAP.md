@@ -18,7 +18,7 @@ vault under `10-projects/code/emi.md`.
 Settled by Shawn on 2026-10-09, one decision at a time. "In" means the feature
 is in scope; a few items carry a rider.
 
-- **Editing model** - edit the raw source in-UI via a view/edit toggle; rendered reading is the default mode.
+- **Editing model** - edit the raw source in-UI via a view/edit toggle; rendered reading is the default mode. **Milestone 9:** the editor itself has no modes.
 - **Heading outline / TOC** - H1-H6 outline panel; selecting a heading jumps the view to it.
 - **In-file search** - incremental, live highlight of every match, Enter cycles, `/` opens the prompt; regex later. **Milestone 8:** the query is a regular expression.
 - **Cross-file search** - full-text over a directory of markdown files, results by file and line, hit opens at the match.
@@ -31,7 +31,7 @@ is in scope; a few items carry a rider.
 - **Code highlighting** - fenced and indented code, syntax-highlighted; curated language set in v1 (AutoIt, C, C++, C#, Python, Markdown), more later.
 - **Soft wrap** - word-boundary wrap to the pane width, per-view toggle; code and tables scroll horizontally instead.
 - **Themes and config** - two or three built-in themes plus a config file for keybindings and defaults; colors resolve against the terminal palette.
-- **Keybindings** - both vim-modal and modeless (CUA) keymaps, selectable in config; vim is the default.
+- **Keybindings** - both vim-modal and modeless (CUA) keymaps, selectable in config; vim is the default. **Reversed in milestone 9:** one keymap, chords and cursor keys, no modes.
 - **Undo/redo** - per-buffer linear history within a session, surviving view/edit toggles.
 - **Session persistence** - session file records open files, layout, and cursor positions; no-arg `emi` restores it; explicit save/clear commands.
 - **Frontmatter** - leading `---` YAML is detected and rendered as a distinct collapsible metadata block, editable in source mode.
@@ -664,6 +664,78 @@ Keys and settings added in Milestone 8:
 | `a` (diagnostics) | add the selected misspelling to `~/.config/emi/words` |
 | `spell`, `spell_command` | spellcheck on or off; a checker command replacing the probe |
 | `images` | `auto`, `kitty` or `off` |
+
+### Milestone 9 - One keymap: no modes, no vim
+
+**Started 2026-10-11.** Shawn, on using the binary: "the keybinds aren't
+sane. I think that's due to the VI motions and the modal editor mode. Let's
+rip that out and stick cursor keys, sane CTRL keys, etc." The vim keymap,
+the three editor modes, the counts and operators, `--keymap`, `EMI_KEYMAP`
+and the `keymap` setting all go. What is left is one keymap, chosen by
+Shawn from two offered the same day: chords and the cursor keys only, with
+no letter shortcuts anywhere - not even in the reader, which never takes
+typing. The alternative, letters as reader-only extras, was declined.
+
+The table. Everywhere: `Ctrl-Q` quit (asking about unsaved changes),
+`Ctrl-S` save, `F1` or `Ctrl-P` the palette, `:` the command line, `Ctrl-O`
+the file picker, `Ctrl-B` the browser, `Ctrl-PgDn`/`Ctrl-PgUp` next and
+previous tab, `Alt-1`..`Alt-9` that tab, `Ctrl-W` close the window,
+`Alt-S`/`Alt-V` split below and to the right, `F6`/`Shift-F6` next and
+previous window, `Esc` close whatever is open. In the reader: the arrows,
+`PgUp`/`PgDn`, `Home`/`End` scroll and `Left`/`Right` pan; `Tab`/`Shift-Tab`
+also switch tabs; `Enter`, `F2` or `Ctrl-E` edit the source at this line;
+`Ctrl-F` find, `F3`/`Shift-F3` next and previous; `Ctrl-G` search every
+file; `Ctrl-R` find and replace; `Ctrl-T` the outline; `Ctrl-L` the links;
+`Ctrl-D` the problems; `Alt-Up`/`Alt-Down` previous and next heading;
+`Alt-W` wrap; `Alt-F` frontmatter; `Alt-I` image path; `Space` ticks the
+first checkbox in view. In the editor, which has one state: typing inserts;
+`Enter`, `Tab`, `Backspace`, `Delete`; the arrows, `Ctrl-Left`/`Ctrl-Right`
+by word, `Home`/`End`, `Ctrl-Home`/`Ctrl-End`, `PgUp`/`PgDn`; `Shift` with
+any of those selects; `Ctrl-A` selects all; `Ctrl-C`, `Ctrl-X`, `Ctrl-V`
+copy, cut, paste (the line, with nothing selected); `Ctrl-K` deletes the
+line; `Ctrl-Z`, `Ctrl-Y` undo, redo; `Ctrl-F` finds in the source and moves
+the cursor; `Esc`, `F2` or `Ctrl-E` return to the reader. Statistics, the
+footnote jump, export, copy-rendered and window resizing are palette and
+`:` commands, and a `[keys.reader]` or `[keys.editor]` table can put any
+of them on a key.
+
+Two collisions in the first draft, resolved here rather than discovered
+in a terminal: `Alt-Down` was both "split below" and "next heading" (the
+splits moved to `Alt-S`/`Alt-V`), and `Tab` was both "next tab" and "insert
+a tab" (in the editor it inserts; `Ctrl-PgDn` switches from anywhere).
+Chords that terminals cannot send reliably - `Ctrl-Shift-anything`,
+`Ctrl-digit`, `Ctrl-Tab` - are not used. `Ctrl-Z` is used: raw mode turns
+off `ISIG`, so the terminal delivers it as a key rather than a suspend,
+which the earlier worry about it did not account for. `Ctrl-H`, `Ctrl-I`,
+`Ctrl-J` and `Ctrl-M` are Backspace, Tab, Enter and Enter to a terminal and
+are not used either.
+
+1. The editor has one state. `Mode` is `Reading` or `Edit`; a selection is
+   an anchor, grown by `Shift` with a movement key and dropped by a movement
+   without it; typing, `Backspace`, `Delete` and paste replace a selection,
+   as every CUA editor does. The vim dispatchers, `Pending`, the counts and
+   the operators go, with the tests that drove them rewritten for the keys
+   that replace them or dropped where the thing they tested is gone.
+   `Ctrl-F` in the editor is new: the search bar, over the source lines,
+   moving the cursor to each match.
+2. The reader's keys, the global chords, and `Esc` meaning "close this",
+   never "quit". The `Ctrl-W` prefix goes; `Ctrl-W` closes the window.
+   The window resize keys become commands (`taller`, `shorter`, `wider`,
+   `narrower`), reachable from the palette and by rebinding.
+3. The config and the command line: `keymap`, `--keymap`, `EMI_KEYMAP`,
+   `:keymap-*`, `:yank-line` and `:paste-before` go; `cut`, `select-all`,
+   `delete-line`, `find-next`, `find-previous` and the resize commands
+   arrive; `[keys.normal]`/`[keys.insert]` become `[keys.reader]`/
+   `[keys.editor]`, with the old names accepted as aliases so a config file
+   written for milestone 5 still loads. A saved session's `mode` of
+   `normal`, `insert` or `visual` restores as `edit`.
+4. The goldens: the editor's status line says `EDIT`, or `SELECT` with a
+   selection; `edit.visual*` become `edit.select*`; `edit.normal` goes.
+5. Docs: MANUAL, README, CONFIG_EXAMPLES, `usage()`, HANDOFF, this file.
+   The manual test's flag list drops `--keymap` and `EMI_KEYMAP`.
+6. **Done when:** the gate is green, every key in the table above does what
+   it says in a pty, and nothing in the binary answers to a bare letter
+   outside a text field.
 
 ## Open items
 
