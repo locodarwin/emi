@@ -62,7 +62,7 @@ Planned shape, mirrors what Molly proved out.
 - **Layout is its own layer (added Milestone 2).** `core/layout` turns the parsed rows into per-width display rows: it applies word-boundary soft wrap, marks rows that must not wrap (code, tables, rules, frontmatter) so `ui` pans them horizontally, and keeps a map from each display row back to its source line for the status line and diagnostics. `ui` and `app` talk to the layout, not to the raw document rows.
 - **Parser.** comrak (0.56, `default-features = false`): GFM plus footnotes, tables, task lists, strikethrough, alerts/callouts, wiki links and math out of the box, and source positions on every node. Chosen over pulldown-cmark during Milestone 1 because it hands us a tree with offsets instead of an event stream to rebuild.
 - **Semantic roles, not colors.** The renderer resolves roles (heading level, emphasis, code, link, blockquote, callout, table, metadata) through a theme to 16/256/truecolor based on terminal detection.
-- **Buffer, view, session.** A buffer is a file, a view is a pane onto one, a session is open files plus layout plus cursor positions. Tabs and splits live on the same window tree, one view per leaf, status line per window, tab bar per screen.
+- **Buffer, view, session.** A buffer is a file, a view is a pane onto one, a session is open files plus layout plus cursor positions. Tabs and splits live on the same window tree, one view per leaf, status line per window, tab bar per screen. **Milestone 16:** side-by-side boxes share one edge; the tab bar shows only with two or more tabs.
 - **Editing.** Raw source editing over the same buffer the renderer reads, with two keymaps, per-buffer undo, and an explicit save model.
 
 ## Conventions
@@ -1484,6 +1484,42 @@ Left out, deliberately: sharing a stacked pair's horizontal edge (the
 title and the status would fight for it); dropping the tab row entirely
 (with three tabs open, nothing else lists them); a `Window` menu entry per
 tab (more chrome, and the row already does it).
+
+**Built 2026-10-12, the day it was planned**, in one commit after the
+plan's plus the docs. What the build settled:
+
+- **The join is in `paint_box`, by the arms of the glyphs.** `box_arms`
+  reads a light box glyph as a set of up, down, left and right arms;
+  `box_glyph` writes one back; `join_frame_cell` draws the union when the
+  cell already holds a box glyph and this box's glyph differs or this box
+  is not focused. So the layout only has to overlap the rects and every
+  meeting of frames comes out right: `┬` and `┴` where two boxes share a
+  column, `├` where a stacked pair's corners meet a tall neighbour's
+  edge, `┤` on the far side. The focused box's style wins the shared cell
+  whichever painted last, and only the box that owns the cell marks its
+  role for the goldens.
+- **The overlap is one column and nothing else moves.** `side_by_side`
+  still returns `(first, second)`; `side_by_side_rects` puts the second
+  pane at `first - 1` with `second + 1` columns. The right pane gains one
+  content column, which the split golden shows as a reflowed paragraph.
+  `place_border` adds one to the pointer's column so the edge lands under
+  it.
+- **The outline panel overlaps the tree's last column the same way**, in
+  the frame, by one line of arithmetic; the panel golden paints the panel
+  alone and did not move.
+- **`TAB_HEIGHT` stays as the row's height; `App::tab_height()` is that
+  or zero.** The mouse reads it where it read the constant, so with one
+  tab a press on the top row reaches whatever is there, which is the
+  window.
+- **One golden moved**, `split.sidebyside.60x10`, and was read: the two
+  edges became `┬ │ ┴`, the right pane's prose reflowed one column wider,
+  the shared edge carries the focused pane's attribute.
+- Checked in the pty: a single file with no tab row, the box under the
+  menu bar; `Alt-R` giving `┌─ a.md ─┬─ a.md ─┬─ Outline ─┐` with `┴` on
+  the bottom row, the outline sharing the tree's edge; a press on the
+  shared edge at column 22 dragged to 12 leaving `┬` at column 12;
+  `Ctrl-O`, `Down`, `Enter` opening `b.md` with the tab row arriving above
+  the box. The unit tests: 545, from 542.
 
 ## Open items
 

@@ -41,13 +41,13 @@ terminal is handed back the way it was found.
 
 ```
   File   Edit   View   Go   Window   Help                       ← menu bar: Alt-letter or F10
- notes.md │ other.md                                           ← tab bar: one tab per view
-┌───────── notes.md ─────────┐┌──────── other.md ─────────┐┌─── Outline ───┐
-│Heading                     ││Other file                 ││Heading        │
-│                            ││                           ││  Second       │
-│Prose, wrapped to the       ││                           ││  Third        │
-│window's width.             ││                           ││               │
-└── Ln 1/40  |  0%  |  wrap ─┘└─ Ln 12/90  |  13%  |  wrap┘└───────────────┘
+ notes.md │ other.md                                           ← tab bar: shown with two or more tabs
+┌───────── notes.md ─────────┬──────── other.md ──────────┬─── Outline ───┐
+│Heading                     │Other file                  │Heading        │
+│                            │                            │  Second       │
+│Prose, wrapped to the       │                            │  Third        │
+│window's width.             │                            │               │
+└── Ln 1/40  |  0%  |  wrap ─┴─ Ln 12/90  |  13%  |  wrap ┴───────────────┘
 ```
 
 Every window is drawn in its own **box**. The top edge carries the file
@@ -66,8 +66,9 @@ The **outline** stands in its own box down the right of the screen; see
 [The outline](#the-outline). The **menu bar** is the top row; see
 [The menus](#the-menus).
 
-The **tab bar** lists every view. Two windows on one file are two tabs with the
-same name. The active tab is highlighted.
+The **tab bar** lists every view, and shows only while there are two or more
+of them: one tab's name is already in its box. Two windows on one file are
+two tabs with the same name. The active tab is highlighted.
 
 ## Reading
 
@@ -216,10 +217,11 @@ window are still tabs; `Tab` or a number brings one into the focused window.
 Two windows on one file share its text and its undo history and have their own
 cursors.
 
-Every window has its own box, so side-by-side windows meet edge to edge and
-stacked ones do too. The mouse drags the right-hand window's left edge to
-resize a side-by-side pair. A window too small for a box gets what fits of
-one.
+Every window has its own box. Side-by-side windows share the edge between
+them, one line with `┬` above and `┴` below, lit for the window that has the
+keys; stacked windows keep two edges, since the upper one's status and the
+lower one's name each need a row. The mouse drags the shared edge to resize
+a side-by-side pair. A window too small for a box gets what fits of one.
 
 **The tree root** is the directory of the first file opened, or `root` in the
 config file. The picker, the browser, cross-file search and bare link names

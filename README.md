@@ -56,7 +56,7 @@ prefer.
 - **Editing** in the raw source with the keys every editor has: arrows,
   `Shift` to select, `Ctrl-C`/`X`/`V`, `Ctrl-Z`. No modes. Undo and redo per
   file, explicit saves.
-- **Getting around**: tabs, splits, every window in its own box, an outline
+- **Getting around**: tabs (the row shows with two or more), splits sharing one edge, every window in its own box, an outline
   panel on the right, a fuzzy file picker, a
   file browser, regex search in one file or literal search across all of
   them, and replace-all.
