@@ -1207,8 +1207,8 @@ shows its key.
    run an item, `Esc` closes, `F10` opens, `menu = false` loses the row,
    and `Alt-Z` toggles wrap.
 
-**Built 2026-10-12, the day it was settled; awaiting Shawn's approval.**
-What the build settled:
+**Built 2026-10-12, the day it was settled, and approved by Shawn on
+2026-10-12.** What the build settled:
 
 - **The menus are names, the table is the truth.** `MENUS` holds command
   names; `menu_rows` reads the description and key from the table, so a
