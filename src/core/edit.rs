@@ -286,6 +286,21 @@ pub fn word_bounds(text: &str, cursor: Cursor) -> (Cursor, Cursor) {
     (Cursor::new(cursor.line, from), Cursor::new(cursor.line, to))
 }
 
+/// A whole line as a start and an exclusive end: the next line's start,
+/// so the newline is in and cutting the span takes the line out whole, or
+/// the end of the text on its last line, which has no newline to take.
+/// `Cursor::new(line + 1, 0).clamp(text)` was that until the last line,
+/// where the clamp pulled it back to column zero and the span was empty.
+pub fn line_span(text: &str, line: usize) -> (Cursor, Cursor) {
+    let line = line.min(line_count(text).saturating_sub(1));
+    let end = if line + 1 < line_count(text) {
+        Cursor::new(line + 1, 0)
+    } else {
+        Cursor::new(line, line_at(text, line).chars().count())
+    };
+    (Cursor::new(line, 0), end)
+}
+
 /// `b`: the start of the previous word.
 pub fn word_prev(text: &str, cursor: Cursor) -> Cursor {
     let cursor = cursor.clamp(text);

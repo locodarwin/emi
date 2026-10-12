@@ -1552,10 +1552,10 @@ impl App {
                 }
                 // The line with its newline, so cutting a triple-click
                 // takes the line out whole rather than leaving a blank one.
-                3 => (
-                    Some(Cursor::new(line, 0)),
-                    Cursor::new(line + 1, 0).clamp(text),
-                ),
+                3 => {
+                    let (from, to) = edit::line_span(text, line);
+                    (Some(from), to)
+                }
                 _ => (None, target),
             }
         };
@@ -8864,6 +8864,31 @@ After
             "and only it"
         );
         assert!(app.replace.is_some(), "and ran no replacement");
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn a_triple_click_on_the_last_line_of_a_file_without_a_newline_takes_the_line() {
+        // `Cursor::new(line + 1, 0).clamp(text)` on the last line is column
+        // zero of that same line, and the selection was empty.
+        let (mut app, path) = open_one("triple-last", "first\nlast line");
+        app.set_mode(Mode::Edit);
+        let pane = editor_pane();
+        let only = frame(&pane, &[], 40);
+        let t0 = std::time::Instant::now();
+        for i in 0..3 {
+            dispatch_mouse_at(
+                &mut app,
+                mouse_at(MouseEventKind::Down(MouseButton::Left), sc(2), 2),
+                &only,
+                t0 + std::time::Duration::from_millis(i * 100),
+            );
+        }
+        assert_eq!(
+            selected(&app).as_deref(),
+            Some("last line"),
+            "the whole last line"
+        );
         let _ = std::fs::remove_file(path);
     }
 }
