@@ -866,6 +866,44 @@ and a select-to-copy would write it on every drag event); a drag in the
 reader (nothing to select; the reader renders, the editor holds the text);
 a right or middle button (nothing for them to do).
 
+**Built 2026-10-12, the day it was planned; awaiting Shawn's approval.**
+What the build settled:
+
+- **The anchor is set when the pointer leaves the press cell and dropped
+  if it comes back.** So a press that never moves is a click, a drag out
+  and back is a click, and the status line never says `SELECT` over an
+  empty span - which also matters because `Ctrl-C` over an empty selection
+  would copy nothing where it should copy the line. An anchor that was
+  already somewhere else, from a `Shift` press or a double-click, is kept
+  and extended from, so a drag after a double-click grows from the word's
+  start.
+- **The click sets the goal column to the click.** `set_cursor` keeps the
+  goal at least as far right as the cursor had been, which is right after a
+  clamp and wrong after a click: `Down` from a click at column 7 should aim
+  at column 7, not at wherever the cursor had been furthest.
+- **A text drag goes with the window it focused.** A key between the press
+  and the next report can open an overlay, move the focus or close the
+  editor; the drag arm checks that the view is still the focused editor and
+  drops the drag otherwise, rather than selecting in whatever now has that
+  index.
+- **The clock is an argument.** `dispatch_mouse` dates the press itself;
+  `dispatch_mouse_at` takes the time, so a test can make two presses a
+  double-click or not. The test helper that presses dates each press ten
+  seconds after the last, because two real presses in one test are always
+  inside the 400ms interval - which the first run of the tests found.
+- **The pty driver's `M:` token counts cells from zero**, as emi and its
+  unit tests do, and adds the one SGR 1006 wants.
+- Checked in the pty, with the driver: a drag across two lines and `SELECT`
+  in the status line; a double-click on `second` and the seven marked
+  cells; a triple-click and `Ctrl-X` taking `second.word here` out whole
+  with `copied selection (1 line(s))`; a drag to the row below the pane
+  three times over a forty-line file, scrolling it to line 13; `Shift-Right`
+  three times, a plain click dropping the selection, and a `Shift` press
+  extending from the click; `Alt-V` and a press on the border at column 30
+  dragged to 15. The unit tests: 552, from 545.
+- **Found in the docs on the way**: README's config example still said `z`
+  toggles wrap, a vim key milestone 9 removed. It says `Alt-W`.
+
 ## Open items
 
 - Parser: **comrak, settled during Milestone 1.** comrak 0.56.0 with `default-features = false` (the default features drag in a CLI, syntect-onig — a C regex build — and bon; none needed). Its AST has source positions on every node plus alerts/callouts, wiki links and math nodes that later milestones use. ratatui pinned to the 0.29 series for its stable, classic API; the 0.30 rewrite (no_std core, Termina) is a future upgrade item.

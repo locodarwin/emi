@@ -282,7 +282,9 @@ selected.
 | `Esc`, `F2`, `Ctrl-E` | back to the reader |
 
 A selection runs from where it started to the cursor, and a movement without
-`Shift` drops it. The chords that work everywhere - the palette, the picker,
+`Shift` drops it. The mouse draws one too: a drag, a double-click on a word,
+a triple-click on a line, or `Shift` with a click; see [The
+mouse](#the-mouse). The chords that work everywhere - the palette, the picker,
 the browser, the tabs, the windows, quitting - work here too; `:` types a
 colon, so the command line is the reader's and the palette's.
 
@@ -394,15 +396,23 @@ rewritten.
 
 On by default. The wheel scrolls the window under the pointer, without moving
 the focus. A click on a window focuses it; a click on a link follows it, on a
-checkbox ticks it, in the editor places the cursor, and on a tab selects it. A
-press on the `│` border between two side-by-side windows and a drag moves it.
-A click on prose does nothing but focus. While an overlay is open the mouse
-does nothing at all.
+checkbox ticks it, and on a tab selects it. A press on the `│` border between
+two side-by-side windows and a drag moves it. A click on prose does nothing
+but focus. While an overlay is open the mouse does nothing at all.
+
+In the editor the mouse selects. A click places the cursor and drops any
+selection; a drag selects from the press to the pointer, and pulling the
+pointer past the top or bottom of the window scrolls it; a double-click
+selects the word under the pointer and a third click the line; a click with
+`Shift` held extends the selection to the click, where the terminal passes a
+shifted click through (most keep `Shift` for their own selection). What the
+mouse selects is what `Ctrl-C`, `Ctrl-X` and typing act on, the same as a
+selection drawn with `Shift` and an arrow.
 
 While emi is holding the mouse, the terminal's own click-and-drag text
-selection goes to emi instead. Most terminals give it back on Shift-drag, and
-emi's own copying never needed the mouse; `mouse = false` in the config file
-turns mouse handling off entirely.
+selection goes to emi instead, which in the editor is the point; in the
+reader, most terminals give their own back on Shift-drag. `mouse = false` in
+the config file turns mouse handling off entirely.
 
 ## Copy and paste
 

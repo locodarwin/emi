@@ -121,7 +121,8 @@ all of it.
 
 The mouse works too: the wheel scrolls whatever the pointer is over, a click
 follows a link or ticks a checkbox, a click on a window or a tab focuses it,
-and the border between two side-by-side windows can be dragged. `mouse =
+the border between two side-by-side windows can be dragged, and in the editor
+a drag selects text, a double-click a word and a triple-click a line. `mouse =
 false` in the config gives the terminal its own text selection back.
 
 ## Tabs, splits and files
@@ -182,8 +183,8 @@ is optional.
 
 ```toml
 theme     = "default"            # or "light", or "minimal" (weight, no color)
-wrap      = true                 # soft wrap new views; `z` still toggles one
-mouse     = true                 # wheel scrolls; click focuses a window
+wrap      = true                 # soft wrap new views; Alt-W still toggles one
+mouse     = true                 # wheel scrolls; click focuses; drag selects in the editor
 tab_width = 4
 root      = "/home/you/notes"    # where the picker and browser start
 

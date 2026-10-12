@@ -14,7 +14,7 @@ looks exactly like having set the value.
 ```toml
 theme     = "default"  # default, light or minimal
 wrap      = true       # whether a newly opened view soft-wraps; Alt-W still toggles one
-mouse     = true       # wheel scrolls, click focuses a window or picks a tab
+mouse     = true       # wheel scrolls, click focuses a window or picks a tab, drag selects in the editor
 spell     = true       # misspelled prose shows up in the problems list (Ctrl-D)
 images    = "auto"     # draw pictures inline in a kitty-graphics terminal; "kitty" or "off"
 tab_width = 4          # cells a tab character is drawn across in the editor
@@ -25,10 +25,12 @@ Every key is optional. `root` defaults to the directory of the first file
 opened; the rest default to the values above.
 
 `mouse = false` is worth knowing about: while emi is holding the mouse, the
-terminal's own click-and-drag text selection goes to emi instead. Most
-terminals still give it back on Shift-drag, and `:copy plain|ansi|source` and
-the editor's `Ctrl-C` never needed the mouse, but anyone who selects text
-with the mouse out of habit can have it back.
+terminal's own click-and-drag text selection goes to emi instead. In the
+editor that is the point - a drag selects, and `Ctrl-C` copies it - but in
+the reader there is nothing to select, and anyone who wants the terminal's
+own selection over the rendered page can have it back: most terminals still
+give it on Shift-drag, and `mouse = false` gives it always. `:copy
+plain|ansi|source` never needed the mouse either way.
 
 Precedence, for the one setting that has more than one source: the theme is
 the `--theme` flag, then this file, then `default`. A flag has to win or it
