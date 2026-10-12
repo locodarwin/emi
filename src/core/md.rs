@@ -1524,6 +1524,65 @@ mod tests {
         (dir, embeds)
     }
 
+    /// Not a test: a measurement, for the question of whether embedded
+    /// files should be cached across renders. Run it with
+    /// `cargo test --release --lib embed_render_timing -- --ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn embed_render_timing() {
+        let note: String = (0..2000)
+            .map(|i| format!("Line {i} of the note, with a few words in it.\n"))
+            .collect();
+        let names: Vec<String> = (0..20).map(|i| format!("n{i}.md")).collect();
+        let host: String = names
+            .iter()
+            .map(|name| format!("![[{}]]\n\n", name.trim_end_matches(".md")))
+            .collect();
+        let mut files: Vec<(&str, &str)> = vec![("host.md", host.as_str())];
+        for name in &names {
+            files.push((name.as_str(), note.as_str()));
+        }
+        let (dir, embeds) = embed_tree(&files);
+        let probe = super::render_in(&host, Some(embeds.clone()));
+        let notes: Vec<String> = probe
+            .rows
+            .iter()
+            .flat_map(|row| row.spans.iter())
+            .filter(|span| span.text.starts_with("embed "))
+            .map(|span| span.text.clone())
+            .take(3)
+            .collect();
+        println!(
+            "rows rendered: {}; embed notes: {notes:?}",
+            probe.rows.len()
+        );
+        let runs = 20;
+        let start = std::time::Instant::now();
+        for _ in 0..runs {
+            let doc = super::render_in(&host, Some(embeds.clone()));
+            assert!(doc.rows.len() > 20);
+        }
+        let with_embeds = start.elapsed() / runs;
+        let flat: String = note.repeat(20);
+        let start = std::time::Instant::now();
+        for _ in 0..runs {
+            let doc = super::render(&flat);
+            assert!(doc.rows.len() > 20);
+        }
+        let flat_time = start.elapsed() / runs;
+        let start = std::time::Instant::now();
+        for _ in 0..runs {
+            for name in &names {
+                std::fs::read_to_string(dir.path().join(name)).unwrap();
+            }
+        }
+        let reads = start.elapsed() / runs;
+        println!(
+            "render with 20 embeds of 2000 lines: {with_embeds:?}; the same text flat: {flat_time:?}; reading the 20 files: {reads:?}"
+        );
+        drop(dir);
+    }
+
     fn render_embedded(files: &[(&str, &str)]) -> crate::core::model::RenderedDoc {
         let (dir, embeds) = embed_tree(files);
         let doc = super::render_in(files[0].1, Some(embeds));

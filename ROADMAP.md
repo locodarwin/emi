@@ -602,6 +602,32 @@ two small features; then the one large one; then the hunt.
    embedded content stay uncollected, deliberately, as recorded. Then the
    corpus over everything on the machine and a pty session over real files,
    with each defect found committed on its own.
+   **Done 2026-10-11.** The ZWJ fix is three loops that counted characters
+   now counting grapheme clusters: the painter writes a cluster into one
+   cell, the word breaker cuts between clusters, and the editor's column
+   math and `h`/`l` step over a cluster rather than into it. The width
+   table had the answer all along - unicode-width gives a ZWJ sequence
+   the width of one emoji, but only when asked about the whole string -
+   so the fix needed no table of its own, and `unicode-segmentation`
+   was already compiled for ratatui. The two wide goldens that reach the
+   new fixture line moved, as meant. Terminals still disagree; emi draws
+   what kitty draws, and the pty's emulator, which draws six columns,
+   shows the tail of a family overwritten - which is what such a
+   terminal would show.
+   The embed cache was measured and not built: twenty embeds of two
+   thousand lines render in 9.7ms, the same text flat in 12.1ms, and
+   reading the twenty files takes 89 microseconds, under one percent of
+   the render. A cache would save nothing anyone could notice and would
+   need an mtime check that costs about what the read does. The
+   measurement stays in `md.rs` as an ignored test.
+   The corpus, with two stages added for this milestone (the spelling
+   tokenizer over every document, and the picture reservation over every
+   document naming an image), ran clean over 3555 files and 43MB in 16
+   seconds. The pty session: the regex search and its literal fallback
+   over the README, `D` over the README with the real hunspell (thirty
+   words, every one a term the README uses and the dictionary lacks),
+   the family emoji under the editor's caret, and the pictures as task 4
+   describes.
 6. Docs: `MANUAL.md` for the new keys, commands and settings (the manual test
    enforces the command and flag half), `README.md`, `CONFIG_EXAMPLES.md`,
    `HANDOFF.md` rewritten, this file closed.

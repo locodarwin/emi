@@ -24,11 +24,12 @@ use emi::core::config::ThemeName;
 use emi::core::diag;
 use emi::core::edit::source_doc;
 use emi::core::export;
-use emi::core::layout::Layout;
+use emi::core::layout::{ImagePlan, Layout};
 use emi::core::md::{Embeds, render_in};
 use emi::core::model::Role;
 use emi::core::search::Pattern;
 use emi::core::search::find_in_lines;
+use emi::core::spell;
 use emi::core::stats;
 use emi::ui::{Theme, export_css, paint};
 use ratatui::Terminal;
@@ -188,6 +189,27 @@ fn exercise(path: &Path, text: &str, root: &Path) -> Vec<String> {
     }
     if let Err(e) = stage("stats", || stats::compute(text)) {
         problems.push(e);
+    }
+    if let Err(e) = stage("spell words", || spell::words_of(&doc)) {
+        problems.push(e);
+    }
+    // A picture plan that knows every image the document names, so the
+    // reservation path runs on every file that has one.
+    if !doc.images.is_empty() {
+        let plan = ImagePlan {
+            cell: (10, 20),
+            max_rows: 12,
+            sizes: doc
+                .images
+                .iter()
+                .map(|image| (image.target.clone(), (640, 480)))
+                .collect(),
+        };
+        if let Err(e) = stage("layout with images", || {
+            Layout::build_with_images(&doc, 80, true, false, TAB_WIDTH, Some(&plan))
+        }) {
+            problems.push(e);
+        }
     }
     if let Err(e) = stage("search", || find_in_lines("the", &doc.source_lines)) {
         problems.push(e);

@@ -522,8 +522,9 @@ once each, at most 1024 pixels on the longer side, and placed again whenever
 the screen moves.
 
 **Wide characters.** CJK text, emoji and combining marks occupy the columns
-they take up. A ZWJ emoji sequence (a family, a flag) takes one cell per
-member, which is as far as emi goes without grapheme segmentation.
+they take up, by grapheme cluster: a family emoji joined with ZWJ is one
+glyph in two columns, in the reader, the editor and the cursor's motions.
+Terminals disagree about such sequences; emi draws them as kitty does.
 
 **Small terminals.** emi draws nothing in a terminal with no columns or rows
 and waits for a resize; from 1x1 up it draws what fits.

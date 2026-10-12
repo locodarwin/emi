@@ -9,7 +9,8 @@
 
 use std::collections::HashMap;
 
-use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
+use unicode_segmentation::UnicodeSegmentation;
+use unicode_width::UnicodeWidthStr;
 
 use crate::core::edit;
 use crate::core::model::{RenderedDoc, Role, Span, push_span};
@@ -497,9 +498,11 @@ fn split_word(word: &Word, width: usize) -> Vec<Word> {
     };
     let mut cur_w = 0usize;
     for (role, text) in &word.pieces {
-        for ch in text.chars() {
-            let ch_w = UnicodeWidthChar::width(ch).unwrap_or(0);
-            if cur_w + ch_w > width && !current.pieces.is_empty() {
+        // A cut between the parts of a grapheme cluster would leave half a
+        // glyph on each row, so the cut falls between clusters.
+        for cluster in text.graphemes(true) {
+            let cluster_w = UnicodeWidthStr::width(cluster);
+            if cur_w + cluster_w > width && !current.pieces.is_empty() {
                 out.push(std::mem::replace(
                     &mut current,
                     Word {
@@ -509,8 +512,8 @@ fn split_word(word: &Word, width: usize) -> Vec<Word> {
                 ));
                 cur_w = 0;
             }
-            current.push(*role, ch.encode_utf8(&mut [0u8; 4]));
-            cur_w += ch_w;
+            current.push(*role, cluster);
+            cur_w += cluster_w;
         }
     }
     if !current.pieces.is_empty() {
@@ -1121,5 +1124,34 @@ mod image_tests {
         assert_eq!(planned.images[1].target, "b.png");
         assert_eq!((planned.images[1].cols, planned.images[1].rows), (20, 5));
         assert_eq!(planned.images[1].row, planned.images[0].row + 5);
+    }
+}
+
+#[cfg(test)]
+mod cluster_tests {
+    use super::Layout;
+    use crate::core::md::render;
+    use unicode_segmentation::UnicodeSegmentation;
+    use unicode_width::UnicodeWidthStr;
+
+    const FAMILY: &str = "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}";
+
+    #[test]
+    fn an_overlong_word_breaks_between_clusters() {
+        // Three families: one word, six columns, fifteen characters. At
+        // four columns it breaks after the second family, never inside one.
+        let doc = render(&format!("{FAMILY}{FAMILY}{FAMILY}\n"));
+        let layout = Layout::build(&doc, 4, true, false, 4);
+        let texts: Vec<String> = layout
+            .rows
+            .iter()
+            .filter(|row| !row.blank)
+            .map(Layout::row_text)
+            .collect();
+        assert_eq!(texts.len(), 2, "{texts:?}");
+        assert_eq!(texts[0].graphemes(true).count(), 2);
+        assert_eq!(UnicodeWidthStr::width(texts[0].as_str()), 4);
+        assert_eq!(texts[1].graphemes(true).count(), 1);
+        assert_eq!(texts[1], FAMILY);
     }
 }

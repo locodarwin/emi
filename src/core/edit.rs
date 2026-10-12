@@ -11,7 +11,8 @@
 //! [`Cursor::byte_offset`], which always lands on a char boundary.
 
 use crate::core::model::{RenderedDoc, Role, Row, Span};
-use unicode_width::UnicodeWidthChar;
+use unicode_segmentation::UnicodeSegmentation;
+use unicode_width::UnicodeWidthStr;
 
 /// A position in the source text: 0-based line, 0-based char column.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -89,11 +90,19 @@ fn floor_boundary(text: &str, offset: usize) -> usize {
 
 // -- motions -----------------------------------------------------------------
 
-/// Left by one char, wrapping to the end of the previous line.
+/// Left by one grapheme cluster, wrapping to the end of the previous line.
+/// A cluster rather than a character, so the cursor never lands between
+/// the parts of a family emoji or on a combining mark.
 pub fn move_left(text: &str, cursor: Cursor) -> Cursor {
     let cursor = cursor.clamp(text);
     if cursor.col > 0 {
-        return Cursor::new(cursor.line, cursor.col - 1);
+        let line = line_at(text, cursor.line);
+        let start = clusters(line, 1)
+            .map(|(start, _, _)| start)
+            .take_while(|&start| start < cursor.col)
+            .last()
+            .unwrap_or(0);
+        return Cursor::new(cursor.line, start);
     }
     if cursor.line == 0 {
         return cursor;
@@ -102,14 +111,19 @@ pub fn move_left(text: &str, cursor: Cursor) -> Cursor {
     Cursor::new(cursor.line - 1, previous.chars().count())
 }
 
-/// Right by one char, wrapping to the start of the next line. In insert mode
-/// the caller wants to stop *before* the newline; `move_right` crosses it,
-/// which is the normal-mode behavior.
+/// Right by one grapheme cluster, wrapping to the start of the next line.
+/// In insert mode the caller wants to stop *before* the newline;
+/// `move_right` crosses it, which is the normal-mode behavior.
 pub fn move_right(text: &str, cursor: Cursor) -> Cursor {
     let cursor = cursor.clamp(text);
     let line = line_at(text, cursor.line);
-    if cursor.col < line.chars().count() {
-        return Cursor::new(cursor.line, cursor.col + 1);
+    let count = line.chars().count();
+    if cursor.col < count {
+        let next = clusters(line, 1)
+            .map(|(start, _, _)| start)
+            .find(|&start| start > cursor.col)
+            .unwrap_or(count);
+        return Cursor::new(cursor.line, next);
     }
     if cursor.line + 1 >= line_count(text) {
         return cursor;
@@ -606,17 +620,31 @@ pub fn is_task_line(text: &str, line: usize) -> bool {
 
 // -- the editor's view of the source ----------------------------------------
 
-/// How many columns `ch` occupies in the editor.
+/// How many columns one grapheme cluster occupies in the editor.
 ///
 /// A tab is worth `tab_width` columns rather than the one it counts as in the
 /// buffer. This is display only: the text keeps its tabs, and every cursor
 /// position stays a character offset, so nothing downstream has to know.
-fn char_width(ch: char, tab_width: usize) -> usize {
-    if ch == '\t' {
+fn cluster_width(cluster: &str, tab_width: usize) -> usize {
+    if cluster == "\t" {
         tab_width.max(1)
     } else {
-        UnicodeWidthChar::width(ch).unwrap_or(0)
+        UnicodeWidthStr::width(cluster)
     }
+}
+
+/// The grapheme clusters of a line: each one's first character offset, its
+/// character count, and its width in columns. The cursor is a character
+/// offset and a cell is a column, and a cluster is where the two meet: a
+/// family emoji is five characters, one cluster, two columns.
+fn clusters(line: &str, tab_width: usize) -> impl Iterator<Item = (usize, usize, usize)> + '_ {
+    let mut at = 0usize;
+    line.graphemes(true).map(move |cluster| {
+        let start = at;
+        let count = cluster.chars().count();
+        at += count;
+        (start, count, cluster_width(cluster, tab_width))
+    })
 }
 
 /// The character offset a display column lands on: the inverse of
@@ -629,10 +657,9 @@ fn char_width(ch: char, tab_width: usize) -> usize {
 /// `clamp_cursor` will pull it back from in normal mode.
 pub fn char_at_column(line: &str, column: usize, tab_width: usize) -> usize {
     let mut at = 0usize;
-    for (index, ch) in line.chars().enumerate() {
-        let width = char_width(ch, tab_width);
+    for (start, _, width) in clusters(line, tab_width) {
         if column < at + width {
-            return index;
+            return start;
         }
         at += width;
     }
@@ -669,10 +696,13 @@ pub fn selection_columns(
     ((first.line, from), (far.line, to))
 }
 
+/// The display column of character offset `col`. An offset inside a
+/// cluster counts the whole cluster: a caret cannot sit between the parts
+/// of one, so it sits after.
 pub fn display_column(line: &str, col: usize, tab_width: usize) -> usize {
-    line.chars()
-        .take(col)
-        .map(|ch| char_width(ch, tab_width))
+    clusters(line, tab_width)
+        .take_while(|&(start, _, _)| start < col)
+        .map(|(_, _, width)| width)
         .sum()
 }
 
@@ -1333,5 +1363,49 @@ mod tests {
         assert!(is_task_line("- [ ] yes", 0));
         assert!(!is_task_line("- plain", 0));
         assert!(!is_task_line("prose", 0));
+    }
+}
+
+#[cfg(test)]
+mod cluster_tests {
+    use super::{Cursor, char_at_column, display_column, move_left, move_right};
+
+    const FAMILY: &str = "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}";
+
+    #[test]
+    fn a_family_is_five_characters_one_cluster_and_two_columns() {
+        let line = format!("a {FAMILY} b");
+        assert_eq!(FAMILY.chars().count(), 5);
+        assert_eq!(display_column(&line, 2, 4), 2);
+        // Any offset inside the cluster sits after it.
+        assert_eq!(display_column(&line, 3, 4), 4);
+        assert_eq!(display_column(&line, 7, 4), 4);
+        assert_eq!(display_column(&line, 8, 4), 5);
+        assert_eq!(display_column(&line, 9, 4), 6);
+        // A column on either half of the glyph is the cluster's start.
+        assert_eq!(char_at_column(&line, 2, 4), 2);
+        assert_eq!(char_at_column(&line, 3, 4), 2);
+        assert_eq!(char_at_column(&line, 4, 4), 7);
+        assert_eq!(char_at_column(&line, 5, 4), 8);
+    }
+
+    #[test]
+    fn the_cursor_steps_over_a_cluster_not_into_it() {
+        let text = format!("a{FAMILY}b\n");
+        let at = move_right(&text, Cursor::new(0, 0));
+        assert_eq!(at, Cursor::new(0, 1));
+        let at = move_right(&text, at);
+        assert_eq!(at, Cursor::new(0, 6), "past the whole family");
+        let at = move_right(&text, at);
+        assert_eq!(at, Cursor::new(0, 7));
+        assert_eq!(move_left(&text, Cursor::new(0, 7)), Cursor::new(0, 6));
+        assert_eq!(move_left(&text, Cursor::new(0, 6)), Cursor::new(0, 1));
+        // From inside the cluster, left goes to its start.
+        assert_eq!(move_left(&text, Cursor::new(0, 3)), Cursor::new(0, 1));
+        assert_eq!(move_left(&text, Cursor::new(0, 1)), Cursor::new(0, 0));
+        // Combining marks ride with their base: é as e + U+0301.
+        let text = "e\u{301}x\n";
+        assert_eq!(move_right(text, Cursor::new(0, 0)), Cursor::new(0, 2));
+        assert_eq!(display_column(text, 2, 4), 1);
     }
 }

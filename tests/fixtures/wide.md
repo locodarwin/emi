@@ -12,7 +12,8 @@ Mixed 日本語 and English, which is where the column math goes wrong.
 | 一 | one |
 | 二 | two |
 
-Café and naïve carry combining marks, and 🎯 is two columns wide.
+Café and naïve carry combining marks, and 🎯 is two columns wide. A family
+👨‍👩‍👧 is one cluster of five characters and two columns.
 
 ```c
 int 幅 = 2;

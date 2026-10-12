@@ -10,7 +10,8 @@ use std::path::Path;
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier, Style};
-use unicode_width::UnicodeWidthChar;
+use unicode_segmentation::UnicodeSegmentation;
+use unicode_width::UnicodeWidthStr;
 
 use crate::core::diag::Diagnostic;
 use crate::core::layout::Layout;
@@ -95,42 +96,48 @@ fn draw_row(
 
     'spans: for span in &row.spans {
         let style = theme.style(span.role);
-        for ch in span.text.chars() {
-            let Some(w) = UnicodeWidthChar::width(ch) else {
+        // By grapheme cluster, not by character: a family emoji is one
+        // cluster of several characters joined by ZWJ, and one glyph two
+        // columns wide. Per character it was three glyphs and six columns,
+        // and the width table said so too, since a ZWJ sequence has the
+        // width of one emoji only when measured whole.
+        for cluster in span.text.graphemes(true) {
+            let n = cluster.chars().count();
+            if cluster.chars().all(char::is_control) {
                 // A control character has no width and no cell. The layout
                 // expands tabs before a row gets here, so this is the
                 // fallback for anything else: written into a cell, a control
                 // character does whatever the terminal does with it, and
                 // the width arithmetic has counted it as nothing.
-                gci += 1;
+                gci += n;
                 continue;
-            };
+            }
+            let w = UnicodeWidthStr::width(cluster);
             if w == 0 {
-                // A combining mark is part of the character before it, not a
-                // cell of its own: `e` then U+0301 is one `é` in one cell.
-                // With no cell to join, there is no base to combine with and
-                // nothing a terminal could draw.
+                // A combining mark with nothing before it in this span is
+                // part of the cell before it, not a cell of its own. With no
+                // cell to join there is nothing a terminal could draw.
                 if let Some(at) = last {
                     let cell = &mut buf[at];
                     let mut symbol = cell.symbol().to_string();
-                    symbol.push(ch);
+                    symbol.push_str(cluster);
                     cell.set_symbol(&symbol);
                 }
-                gci += 1;
+                gci += n;
                 continue;
             }
 
             let start = x;
             let here = gci;
             x += w;
-            gci += 1;
+            gci += n;
 
             if start + w <= origin {
                 // Wholly behind the pan.
                 continue;
             }
 
-            let matched = hits.iter().any(|(from, to)| here >= *from && here < *to);
+            let matched = hits.iter().any(|(from, to)| here < *to && here + n > *from);
             let style = if matched {
                 theme.style(Role::Match)
             } else {
@@ -161,7 +168,7 @@ fn draw_row(
 
             let at = (area.x + col as u16, y);
             let cell = &mut buf[at];
-            cell.set_symbol(&ch.to_string());
+            cell.set_symbol(cluster);
             cell.set_style(style);
             // The columns a wide glyph covers have to be empty, or ratatui
             // emits them as writes of their own and the terminal, which has
@@ -1062,6 +1069,29 @@ mod tests {
             let mut buf = Buffer::empty(area);
             paint(&layout, &Theme::default(), area, 0, 0, None, &mut buf, None);
         }
+    }
+
+    #[test]
+    fn a_family_emoji_is_one_cell_two_columns_wide() {
+        let family = "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}";
+        let doc = render(&format!("a {family} b\n"));
+        let layout = Layout::build(&doc, 10, true, false, 4);
+        let area = Rect::new(0, 0, 10, 1);
+        let mut buf = Buffer::empty(area);
+        paint(&layout, &Theme::default(), area, 0, 0, None, &mut buf, None);
+        assert_eq!(buf[(0, 0)].symbol(), "a");
+        assert_eq!(
+            buf[(2, 0)].symbol(),
+            family,
+            "the whole cluster in one cell"
+        );
+        assert_eq!(buf[(3, 0)].symbol(), "", "the second column is the glyph's");
+        assert_eq!(buf[(4, 0)].symbol(), " ");
+        assert_eq!(buf[(5, 0)].symbol(), "b");
+        // A search hit on the character after the family lands on its cell.
+        let roles = roles_of(&format!("a {family} b\n"), 10, 1, "b");
+        assert_eq!(roles[0][5], Role::Match);
+        assert_eq!(roles[0][2], Role::Plain);
     }
 
     #[test]
