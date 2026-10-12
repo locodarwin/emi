@@ -120,8 +120,9 @@ with or without modifiers.
 
 ### Command names
 
-Any name from the command table. `F1` or `Ctrl-P` opens the palette,
-which lists all of them with their descriptions and their keys:
+Any name from the command table. `Ctrl-?` or `F1` opens the help, whose
+Commands page lists the ones with no key of their own and whose other pages
+list the keys; the names are:
 
 ```
 save            save-all          quit               quit-force

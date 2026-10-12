@@ -56,14 +56,13 @@ prefer.
 - **Editing** in the raw source with the keys every editor has: arrows,
   `Shift` to select, `Ctrl-C`/`X`/`V`, `Ctrl-Z`. No modes. Undo and redo per
   file, explicit saves.
-- **Getting around**: tabs, splits, an outline panel, a fuzzy file picker, a
+- **Getting around**: tabs, splits, every window in its own box, an outline
+  panel on the right, a fuzzy file picker, a
   file browser, regex search in one file or literal search across all of
   them, and replace-all.
-- **Problems**: unclosed fences, ragged tables, broken links and, with
-  hunspell or aspell installed, misspelled prose, in one jumpable list.
 - **Export** to one standalone HTML file, or to PDF through whichever
   converter your machine already has.
-- **Configurable** theme, wrap, tab width, spelling, pictures and
+- **Configurable** theme, wrap, tab width, outline, pictures and
   keybindings, in one
   TOML file. Sessions remember your files, windows and cursors.
 
@@ -97,9 +96,9 @@ emi                      # reopen the session you last saved
 emi --help               # every key and every command
 ```
 
-`Ctrl-Q` quits, `Enter` starts editing, `Esc` comes back, and `F1` or `Ctrl-P`
-opens a palette of every command with its key, for when you would rather
-look than remember. There are no modes and no letter shortcuts: the cursor
+`Ctrl-Q` quits, `Enter` starts editing, `Esc` comes back, and `F1` or `Ctrl-?`
+opens the help, every key on four pages, for when you would rather look than
+remember. There are no modes and no letter shortcuts: the cursor
 keys, the function keys and the usual chords. [`MANUAL.md`](MANUAL.md) has
 all of it.
 
@@ -135,6 +134,9 @@ false` in the config gives the terminal its own text selection back.
 | `Ctrl-W` | close this window |
 | `Ctrl-O` | fuzzy file picker |
 | `Alt-B` | file browser |
+| `F4` | reading statistics |
+| `F7`, `F8` | export as HTML, as PDF |
+| `Alt-T` | the next theme |
 | `Ctrl-G` | search every file under the root |
 
 ## Writing
@@ -158,7 +160,7 @@ Saving is always something you asked for. A file with unsaved edits wears a
 
 ## Commands
 
-Type `:` and the name, or pick it out of the palette.
+Type `:` and the name; most have a key too, which the help lists.
 
 | Command | Does |
 | --- | --- |
@@ -191,8 +193,8 @@ root      = "/home/you/notes"    # where the picker and browser start
 [export]
 pdf_command = "weasyprint {html} {pdf}"   # optional; emi probes for one itself
 
-[keys.normal]
-Z = "stats"                      # any key, any command name from the palette
+[keys.reader]
+Z = "stats"                      # any key, any command name from the table
 ```
 
 A flag beats the environment beats the file. A missing config file is fine; a

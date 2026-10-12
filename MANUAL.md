@@ -40,22 +40,28 @@ terminal is handed back the way it was found.
 ## The screen
 
 ```
- notes.md │ other.md                                  ← tab bar: one tab per view
-Heading                                   │Other file  ← two windows, side by side,
-                                          │             with a border between them
-Prose, wrapped to the window's width.     │
-                                          │
-notes.md  |  Ln 1/40  |  0%  |  wrap      │other.md  |  Ln 12/90  |  13%  |  wrap
+ notes.md │ other.md                                           ← tab bar: one tab per view
+┌───────── notes.md ─────────┐┌──────── other.md ─────────┐┌─── Outline ───┐
+│Heading                     ││Other file                 ││Heading        │
+│                            ││                           ││  Second       │
+│Prose, wrapped to the       ││                           ││  Third        │
+│window's width.             ││                           ││               │
+└── Ln 1/40  |  0%  |  wrap ─┘└─ Ln 12/90  |  13%  |  wrap┘└───────────────┘
 ```
 
-Every window ends in its own **status line**: the file name, the source line at
-the top of the window over the file's line count, how far down the file that
-is, and `wrap` when soft wrap is on. A file with unsaved edits wears `[+]` in
-front of its name. In the editor the status line shows the mode (`NORMAL`,
-`INSERT`, `VISUAL`) and the cursor's column over the line's width instead.
+Every window is drawn in its own **box**. The top edge carries the file
+name, with `[+]` in front while it holds unsaved edits; the bottom edge
+carries the status: the source line at the top of the window over the file's
+line count, how far down the file that is, and `wrap` when soft wrap is on.
+In the editor the bottom edge shows the cursor's line and column over the
+line's width, and `EDIT`, or `SELECT` while something is selected. The box of
+the window that has the keys is bright; the others are dim.
 
 A transient message, such as `wrote notes.md`, appears on the focused window's
-last row until the next key.
+last content row until the next key.
+
+The **outline** stands in its own box down the right of the screen; see
+[The outline](#the-outline).
 
 The **tab bar** lists every view. Two windows on one file are two tabs with the
 same name. The active tab is highlighted.
@@ -77,8 +83,13 @@ something would surprise anyone who expected a viewer to behave like one.
 | `Ctrl-T` | hide or show the outline panel |
 | `Alt-Up`, `Alt-Down` | previous and next heading |
 | `Ctrl-L` | the document's links |
-| `Ctrl-D` | problems in this document |
 | `Ctrl-R` | find and replace across open files |
+| `Ctrl-C` | copy the rendered page as text; `Alt-C` copies the raw source |
+| `F4` | reading statistics |
+| `Alt-J` | jump between a footnote and its definition |
+| `F7`, `F8` | export as HTML, as PDF |
+| `Alt-T` | the next theme |
+| `F9` | save the session |
 | `Alt-W` | soft wrap on or off, for this window |
 | `Alt-F` | collapse or expand the frontmatter block |
 | `Alt-I` | reveal the next image's path |
@@ -87,10 +98,8 @@ something would surprise anyone who expected a viewer to behave like one.
 | `Ctrl-?` | help: every key and command, in a window with a page each for the keys that work everywhere, reading, editing and the `:` commands; `Left`/`Right` turn the pages (`Ctrl-/` is the same chord; either closes it again) |
 | `Esc` | close whatever is open; with nothing open, nothing |
 
-Reading statistics, the footnote jump, export and copying the rendered
-document have no key of their own: they are in the palette (`F1` or
-`Ctrl-P`) and on the `:` line, and a `[keys.reader]` entry in the config
-file can put any of them on a key.
+Every command has a key, and a `[keys.reader]` entry in the config file can
+move any of them; `F1` opens the same help `Ctrl-?` does.
 
 **Soft wrap and panning.** Prose wraps to the window's width. Code blocks,
 tables and horizontal rules do not: they keep their columns, and `Left`/
@@ -109,7 +118,7 @@ over the editor. Typing filters as you go, and every match in view is
 highlighted. `Enter` jumps to the next match and the bar shows `(n/m)`;
 `Esc` closes the bar and the highlights. The search is remembered: `F3` and
 `Shift-F3` go to the next and previous match with the bar closed, and say
-which in the status line. In the editor a match is where the cursor goes.
+which in the window's bottom edge. In the editor a match is where the cursor goes.
 
 The query is a regular expression, matched without regard to case: `colou?r`
 finds both spellings, `^## ` finds the second-level headings, `\d{4}` finds a
@@ -156,7 +165,7 @@ A bare name with no extension then tries `name.md` beside the file, then any
 Footnotes render as `[1]`, `[2]` in the text and gather at the end of the
 document under a rule. The footnote jump goes from the first reference at or below the top
 of the window to its definition, and from a definition back to its first
-reference; `:footnote-jump` in the palette or on the command line, with no
+reference; `Alt-J` or `:footnote-jump`, with no
 key of its own. A footnote defined but never referenced does not render at all.
 
 Images render as `[image: alt text]` placeholders. `Alt-I` scrolls the next
@@ -173,35 +182,10 @@ does not pass the pictures through by default, and `images = "off"` in the
 config keeps the placeholders everywhere; `images = "kitty"` draws even where
 the environment does not say the terminal can.
 
-### Statistics and problems
+### Statistics
 
-`:stats`, from the palette or the command line, shows the word count,
-character count, source line count and an estimated reading time at about
-200 words a minute. Any key closes it.
-
-`Ctrl-D` lists the problems emi can see in the source: a code fence that
-never closes, a table row whose cell count disagrees with its delimiter row,
-a link to a local file that does not exist, and a word the spellchecker does
-not know. `Up`/`Down` move, `Enter` jumps to the line, `Ctrl-A` adds the
-selected misspelling to your word list, `Esc` closes. Problems are listed in
-line order, and nothing inside a fenced code block is a problem.
-
-### Spelling
-
-The spellchecker is a program on your `PATH`: `hunspell` if it is there,
-then `aspell`. With neither installed nothing is checked and the problems
-list's title says so. Only prose is checked - plain, emphasized, strong,
-struck and linked text, headings and table cells - and never code, math,
-URLs, paths, frontmatter, or the inside of an embed, whose problems belong
-to its own file. A word that is one letter, all capitals or has a capital
-inside it (an acronym, a name, an identifier) is left alone. The problems
-list's title names the checker, as `spelling: hunspell -l`.
-
-Your own words live in `words` beside the config file, one per line;
-`Ctrl-A` on a spelling problem appends to it. A lowercase word in the list also covers
-its capitalized form at the start of a sentence. `spell = false` in the
-config turns the pass off, and `spell_command` names a checker of your own,
-such as `hunspell -d en_GB -l`; see the configuration section.
+`F4` or `:stats` shows the word count, character count, source line count
+and an estimated reading time at about 200 words a minute. Any key closes it.
 
 ## Files, tabs and windows
 
@@ -217,8 +201,10 @@ such as `hunspell -d en_GB -l`; see the configuration section.
 | `Alt-V` | split: a new window to the right |
 | `F6`, `Shift-F6` | focus the next, previous window |
 | `Ctrl-W` | close the focused window |
-| `:keep-only` | keep only the focused window |
-| `:taller`, `:shorter`, `:wider`, `:narrower`, `:equalize` | resize, from the palette or the command line; the mouse drags a border too |
+| `Alt-O` | keep only the focused window |
+| `Alt-=`, `Alt--` | the focused window taller, shorter |
+| `Alt-.`, `Alt-,` | the focused window wider, narrower |
+| `Alt-0` | every window the same size |
 
 A **view** is one tab: a file plus a scroll position, a wrap setting and, in
 the editor, a cursor. A **window** is a view on screen. Views that are not in a
@@ -226,9 +212,10 @@ window are still tabs; `Tab` or a number brings one into the focused window.
 Two windows on one file share its text and its undo history and have their own
 cursors.
 
-Side-by-side windows are separated by a `│` border, which the mouse can drag.
-Stacked windows are separated by the upper one's status line. A window too
-narrow for a border does without one.
+Every window has its own box, so side-by-side windows meet edge to edge and
+stacked ones do too. The mouse drags the right-hand window's left edge to
+resize a side-by-side pair. A window too small for a box gets what fits of
+one.
 
 **The tree root** is the directory of the first file opened, or `root` in the
 config file. The picker, the browser, cross-file search and bare link names
@@ -262,7 +249,7 @@ reader, which re-renders the document from the buffer. Nothing is written to
 disk until you ask.
 
 The editor has one state. Typing inserts; there is no mode to enter first and
-none to leave. The status line reads `EDIT`, or `SELECT` while something is
+none to leave. The window's bottom edge reads `EDIT`, or `SELECT` while something is
 selected.
 
 | Key | Does |
@@ -288,9 +275,9 @@ selected.
 A selection runs from where it started to the cursor, and a movement without
 `Shift` drops it. The mouse draws one too: a drag, a double-click on a word,
 a triple-click on a line, or `Shift` with a click; see [The
-mouse](#the-mouse). The chords that work everywhere - the palette, the picker,
+mouse](#the-mouse). The chords that work everywhere - the picker,
 the browser, the tabs, the windows, quitting - work here too; `:` types a
-colon, so the command line is the reader's and the palette's.
+colon, so the command line is the reader's.
 
 ### Undo
 
@@ -302,7 +289,7 @@ edit. History is per file, so two windows on one file share it.
 ### Saving and quitting
 
 Saving is always explicit: `Ctrl-S`, `:w`, or `:wall` for every changed file.
-A file with unsaved edits shows `[+]` in its status line and its tab.
+A file with unsaved edits shows `[+]` in its title and its tab.
 
 The one exception is a checkbox toggle, which writes the file as it toggles,
 because a tick made while reading is a change you meant to keep. It is still
@@ -332,16 +319,14 @@ occurrence and writes the files, `n` or `Esc` declines. `Esc` in the list
 closes the overlay.
 Matching is literal and case-sensitive.
 
-## The command line and the palette
+## The command line
 
-`:` opens a command line on the focused window's last row. Type a command
-name and `Enter`; `Backspace` edits, `Esc` cancels. `F1` or `Ctrl-P`
-opens the **palette**, which lists every command with its description and
-key. Type to filter it, `↑`/`↓` (or `PgUp`/`PgDn`) move, `Enter` runs,
-`Esc` closes.
+`:` opens a command line on the focused window's last content row. Type a
+command name and `Enter`; `Backspace` edits, `Esc` cancels. The help
+(`Ctrl-?` or `F1`) lists every command on its Commands page.
 
-Every command below can be typed after `:`, picked from the palette, or bound
-to a key in the config file.
+Every command below can be typed after `:` or bound to a key in the config
+file; most have a key already.
 
 | Command | Key | Does |
 | --- | --- | --- |
@@ -373,7 +358,6 @@ to a key in the config file.
 | `:search` | `Ctrl-F` | search this file |
 | `:find-next`, `:find-previous` | `F3`, `Shift-F3` | the next, previous match of the last search |
 | `:stats` | `F4` | reading statistics |
-| `:diagnostics` | `Ctrl-D` | problems in this document |
 | `:links` | `Ctrl-L` | this document's links |
 | `:replace` | `Ctrl-R` | find and replace across open files |
 | `:toggle-task` | `Space` | tick the first task checkbox in view |
@@ -401,8 +385,8 @@ rewritten.
 
 On by default. The wheel scrolls the window under the pointer, without moving
 the focus. A click on a window focuses it; a click on a link follows it, on a
-checkbox ticks it, and on a tab selects it. A press on the `│` border between
-two side-by-side windows and a drag moves it. A click on prose does nothing
+checkbox ticks it, on a tab selects it, and on an outline entry jumps to it.
+A press on the edge where two side-by-side windows meet and a drag moves it. A click on prose does nothing
 but focus. While an overlay is open the mouse does nothing at all.
 
 In the editor the mouse selects. A click places the cursor and drops any

@@ -1098,6 +1098,57 @@ Shawn can say otherwise.
    `Alt-T` turns the theme, `Alt-B` the browser in a box, and a side-by-side
    split drags at the shared edge.
 
+**Built 2026-10-12, the day it was asked for; awaiting Shawn's approval.**
+Six commits, one a task, plus a defect found on the way. What the build
+settled:
+
+- **Spelling went with the problems list**, as the plan said it would, and
+  the handoff says so where Shawn will read it. `Role::Diagnostic` stayed
+  for the one thing still painted in it, an embed that cannot be read.
+- **`:q` with unsaved changes used to quit.** `Command::Quit` called
+  `request_quit`, which raises the prompt and answers no, and returned
+  `Outcome::Quit` regardless, so the loop broke with the prompt on screen
+  for no one. `Ctrl-Q` read the answer; the colon line and the palette did
+  not. Found by the test that moved from the palette to the colon line;
+  fixed in its own commit, `01cf84b`.
+- **`freshen_all` is what `rebuild_diagnostics` was without the
+  diagnostics**: the four callers still wanted every buffer rendered.
+- **The chords run the command table** (`chord(app, Command::X)`), not a
+  second copy of each action, so a rebinding and the `:` line and the key
+  cannot drift.
+- **`theme-next` cycles by the config's theme**, so `Alt-T` after
+  `--theme light` goes to minimal, which is what the status line said it
+  would.
+- **The outline needed a focus model** the moment it was always on screen:
+  `outline_focused`, the last stop in `focus_window`'s cycle, with `Enter`
+  and `Esc` giving the keys back and `Ctrl-T` dropping focus with the
+  panel. The panel marks `current_heading()` - the last heading at or
+  above the top of the window - while the keys are the document's, and
+  starts there when `F6` enters it. It is no longer an overlay, so the
+  mouse works while it is open, and a click on an entry jumps.
+- **`ui::inner` is the frame's thickness**, and nothing else knows it.
+  `paint_box` returns it. The side-by-side gap column went: the two boxes'
+  edges separate the panes, and the drag handle is the right-hand pane's
+  left edge, which `Window::layout` still reports as a border rect so the
+  mouse code did not change shape.
+- **The status moved into the bottom edge and the name into the top.**
+  `status_text` and `edit_status_text` are the texts; `pane_title` the
+  name with `[+]`. A one-row box is a bottom edge, which is what the
+  editor goldens paint under their content.
+- **`BorderFocus` is a new theme slot**, the accent in both coloured
+  palettes and bold in the minimal one. The focused box's title is
+  `StatusLine`, as the help's is.
+- **The tests speak in content columns.** The mouse tests' panes are
+  outer rects whose boxes leave the old content rects inside, and the
+  press, drag and release helpers add the box's column.
+- 28 goldens moved: every box, every edge, every overlay; read one by one.
+  523 unit tests, 31 golden functions over 108 snapshots, 4 manual checks.
+- Checked in the pty: every window boxed at startup with the outline on
+  the right; `F6`, `Down`, `Down`, `Enter` jumping to the third heading;
+  `Ctrl-T` hiding the panel; `Alt-V` and `Alt-B` giving a boxed browser
+  beside a boxed document; the editor with a selection and `SELECT` in
+  the bottom edge; the outline's box lit by `F6`.
+
 ### Milestone 13 - An Alt menu bar (planned, not started)
 
 Was milestone 12 until the asks above came in; the plan is unchanged and
