@@ -1513,8 +1513,9 @@ impl App {
     /// click: one press places the cursor and drops any selection, a second
     /// on the same cell takes the word under it, a third the line, and a
     /// press with `Shift` held extends the selection to the click as
-    /// `Shift` with an arrow does. Returns the cursor the click left, which
-    /// is where a drag that follows it starts from.
+    /// `Shift` with an arrow does. A press below the last line is a press
+    /// at the end of the text. Returns where the press landed, which is
+    /// where a drag that follows it grows from.
     ///
     /// Source rows are one per line, so the display row is the line. The
     /// column is translated through `char_at_column`, the inverse of the
@@ -1530,18 +1531,24 @@ impl App {
         offset: u16,
         shift: bool,
         clicks: u8,
-    ) -> Option<Cursor> {
+    ) -> Cursor {
         let view = &self.views[view_index];
         let line = view.scroll + offset as usize;
         let text = &self.buffers[view.buffer].text;
-        if line >= edit::line_count(text) {
-            return None;
-        }
-        // Every editor row is fixed, so the pan always applies.
-        let within = (column.saturating_sub(area.x)) as usize + view.x_scroll;
-        let tab_width = view.tab_width;
-        let col = edit::char_at_column(edit::line_at(text, line), within, tab_width);
-        let target = Cursor::new(line, col);
+        let count = edit::line_count(text);
+        let target = if line >= count {
+            // Below the last line is the end of the text, which is where
+            // every editor puts a click there. It did nothing until
+            // milestone 14.
+            let last = count.saturating_sub(1);
+            Cursor::new(last, edit::line_at(text, last).chars().count())
+        } else {
+            // Every editor row is fixed, so the pan always applies.
+            let within = (column.saturating_sub(area.x)) as usize + view.x_scroll;
+            let col = edit::char_at_column(edit::line_at(text, line), within, view.tab_width);
+            Cursor::new(line, col)
+        };
+        let line = target.line;
         let (anchor, cursor) = if shift {
             (view.anchor.or(Some(view.cursor)), target)
         } else {
@@ -1566,7 +1573,9 @@ impl App {
         // motion should aim from now; `set_cursor` would keep an older,
         // further goal.
         view.goal_col = cursor.col;
-        Some(cursor)
+        // The drag that may follow grows from where the press landed, not
+        // from the cursor a double-click left at the word's end.
+        target
     }
 
     /// Count a press: how many in a row have landed on this cell within the
@@ -1595,16 +1604,28 @@ impl App {
     /// Move the cursor to the pointer during a text drag, growing the
     /// selection from the cursor the press left. A pointer above the pane
     /// means the row above the scroll and one below it the row below the
-    /// last, so the pane follows a drag past its edge for as long as the
-    /// pointer keeps moving, which is for as long as a terminal reports a
-    /// drag.
+    /// last, so the pane follows a drag past its edge; the event loop
+    /// applies the last position again on a tick while the pointer stands
+    /// still there, since a terminal reports a drag only while it moves.
     ///
-    /// The anchor is set the first time the pointer leaves the press cell
-    /// and dropped if it comes back, so a press that never moved selects
-    /// nothing and the status line does not say `SELECT` over an empty
-    /// span. An anchor that was already somewhere else - a `Shift` press
-    /// or a double-click put it there - is kept and extended from.
-    fn drag_text(&mut self, view_index: usize, origin: Cursor, area: Rect, column: u16, row: u16) {
+    /// By character, the anchor is set the first time the pointer leaves
+    /// the press cell and dropped if it comes back, so a press that never
+    /// moved selects nothing and the status line does not say `SELECT`
+    /// over an empty span. An anchor that was already somewhere else - a
+    /// `Shift` press put it there - is kept and extended from. By word or
+    /// by line, after a double- or triple-click, the selection runs from
+    /// the origin's word or line to the pointer's, whole, turning around
+    /// when the pointer is before the origin; the pointer back inside the
+    /// origin's word or line leaves that word or line selected.
+    fn drag_text(
+        &mut self,
+        view_index: usize,
+        origin: Cursor,
+        unit: Unit,
+        area: Rect,
+        column: u16,
+        row: u16,
+    ) {
         // `area` is the content rectangle, inside the box.
         let height = (area.height as usize).max(1);
         let width = (area.width as usize).max(1);
@@ -1624,13 +1645,40 @@ impl App {
             (column - area.x) as usize + view.x_scroll
         };
         let col = edit::char_at_column(edit::line_at(text, line), within, view.tab_width);
-        let cursor = Cursor::new(line, col);
+        let pointer = Cursor::new(line, col);
+        let before = (pointer.line, pointer.col) < (origin.line, origin.col);
+        let (anchor, cursor) = match unit {
+            Unit::Char => {
+                let anchor = if view.anchor.is_none_or(|anchor| anchor == origin) {
+                    (pointer != origin).then_some(origin)
+                } else {
+                    view.anchor
+                };
+                (anchor, pointer)
+            }
+            Unit::Word => {
+                let (from, to) = edit::word_bounds(text, origin);
+                let (at_from, at_to) = edit::word_bounds(text, pointer);
+                if before {
+                    (Some(to), at_from)
+                } else {
+                    (Some(from), at_to)
+                }
+            }
+            Unit::Line => {
+                let (from, to) = edit::line_span(text, origin.line);
+                let (at_from, at_to) = edit::line_span(text, pointer.line);
+                if pointer.line < origin.line {
+                    (Some(to), at_from)
+                } else {
+                    (Some(from), at_to)
+                }
+            }
+        };
         let view = &mut self.views[view_index];
-        if view.anchor.is_none_or(|anchor| anchor == origin) {
-            view.anchor = (cursor != origin).then_some(origin);
-        }
+        view.anchor = anchor;
         view.cursor = cursor;
-        view.goal_col = col;
+        view.goal_col = cursor.col;
         self.ensure_cursor_visible(height, width);
     }
 
@@ -4312,6 +4360,30 @@ fn run_loop(
             }
         }
 
+        let frame = Frame {
+            width: size.width,
+            tree: tree_area,
+            leaves: &leaf_rects,
+            borders: &border_rects,
+            outline: panel_area,
+            menu: menu_open.as_ref().map(|(_, _, area)| *area),
+            overlay: app.overlay_box(active_area, help_box),
+        };
+        // A text drag held past the pane's edge scrolls on by itself: a
+        // terminal reports a drag only while the pointer moves, so while
+        // one is held there the loop waits a tick instead of blocking and
+        // applies the pointer's last position again when nothing arrived.
+        if matches!(
+            app.drag,
+            Some(Drag::Text {
+                pointer: Some(_),
+                ..
+            })
+        ) && !event::poll(DRAG_TICK)?
+        {
+            drag_tick(app, &frame);
+            continue;
+        }
         match event::read()? {
             Event::Key(key) => {
                 // A transient message lasts until the next key.
@@ -4323,15 +4395,6 @@ fn run_loop(
             }
             Event::Mouse(mouse) => {
                 app.status_message = None;
-                let frame = Frame {
-                    width: size.width,
-                    tree: tree_area,
-                    leaves: &leaf_rects,
-                    borders: &border_rects,
-                    outline: panel_area,
-                    menu: menu_open.as_ref().map(|(_, _, area)| *area),
-                    overlay: app.overlay_box(active_area, help_box),
-                };
                 dispatch_mouse(app, mouse, &frame);
             }
             Event::Resize(..) => {}
@@ -4485,11 +4548,19 @@ fn dispatch_mouse_at(app: &mut App, mouse: MouseEvent, frame: &Frame, now: Insta
             if app.views[view].mode.is_edit() {
                 let shift = mouse.modifiers.contains(KeyModifiers::SHIFT);
                 let clicks = app.register_click(column, row, now);
-                if let Some(origin) =
-                    app.click_in_editor(view, inner, column, row - inner.y, shift, clicks)
-                {
-                    app.drag = Some(Drag::Text { view, origin });
-                }
+                let origin = app.click_in_editor(view, inner, column, row - inner.y, shift, clicks);
+                // A `Shift` press extends by character whatever its count.
+                let unit = if shift {
+                    Unit::Char
+                } else {
+                    Unit::from_clicks(clicks)
+                };
+                app.drag = Some(Drag::Text {
+                    view,
+                    origin,
+                    unit,
+                    pointer: None,
+                });
             } else {
                 app.click_in_document(view, inner, column, row);
             }
@@ -4498,18 +4569,12 @@ fn dispatch_mouse_at(app: &mut App, mouse: MouseEvent, frame: &Frame, now: Insta
             Some(Drag::Border(index)) => {
                 app.tree.set_border(frame.tree, index, column);
             }
-            Some(Drag::Text { view, origin }) => {
-                // A key between the press and now may have closed the
-                // window or moved the focus; the drag was over the window
-                // it focused and goes with it.
-                let area = frame.leaves.iter().find(|(index, _)| *index == view);
-                match area {
-                    Some(&(_, area)) if app.active == view && app.views[view].mode.is_edit() => {
-                        app.drag_text(view, origin, ui::inner(area), column, row);
-                    }
-                    _ => app.drag = None,
-                }
-            }
+            Some(Drag::Text {
+                view,
+                origin,
+                unit,
+                pointer: _,
+            }) => drag_to(app, frame, view, origin, unit, column, row),
             None => {}
         },
         MouseEventKind::Up(MouseButton::Left) => app.drag = None,
@@ -4742,14 +4807,92 @@ impl App {
     }
 }
 
+/// A text drag reaching `column`, `row`: from a drag report, or from a tick
+/// while the pointer stands past the pane's edge.
+///
+/// A key between the press and now may have closed the window or moved
+/// the focus; the drag was over the window it focused and goes with it.
+fn drag_to(
+    app: &mut App,
+    frame: &Frame,
+    view: usize,
+    origin: Cursor,
+    unit: Unit,
+    column: u16,
+    row: u16,
+) {
+    let area = frame.leaves.iter().find(|(index, _)| *index == view);
+    match area {
+        Some(&(_, area)) if app.active == view && app.views[view].mode.is_edit() => {
+            let inner = ui::inner(area);
+            app.drag_text(view, origin, unit, inner, column, row);
+            // Past the top or bottom edge the drag goes on by itself: the
+            // loop ticks on the pointer while it is held there.
+            let outside = row < inner.y || row >= inner.y + inner.height;
+            app.drag = Some(Drag::Text {
+                view,
+                origin,
+                unit,
+                pointer: outside.then_some((column, row)),
+            });
+        }
+        _ => app.drag = None,
+    }
+}
+
+/// One tick of a text drag held past the pane's edge. The pointer has not
+/// moved, so the terminal has sent nothing; applying its last position
+/// again scrolls one more row, as a drag report there would.
+fn drag_tick(app: &mut App, frame: &Frame) {
+    if let Some(Drag::Text {
+        view,
+        origin,
+        unit,
+        pointer: Some((column, row)),
+    }) = app.drag
+    {
+        drag_to(app, frame, view, origin, unit, column, row);
+    }
+}
+
+/// How often a drag held past the edge scrolls: about sixteen rows a
+/// second, which is the rate a terminal's own selection rolls at.
+const DRAG_TICK: Duration = Duration::from_millis(60);
+
 /// What the left button is holding between a press and its release.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Drag {
     /// A split border, as an index into the window tree's border list.
     Border(usize),
-    /// The text of an editor: the view, and the cursor the press left,
-    /// which becomes the anchor once the pointer moves off it.
-    Text { view: usize, origin: Cursor },
+    /// The text of an editor: the view, the cursor the press left (the
+    /// anchor once the pointer moves off it), what the press chose to grow
+    /// by, and the pointer's last position while it is above or below the
+    /// pane, which is what the event loop ticks on.
+    Text {
+        view: usize,
+        origin: Cursor,
+        unit: Unit,
+        pointer: Option<(u16, u16)>,
+    },
+}
+
+/// What a text drag grows the selection by: one click chooses characters,
+/// two words, three lines.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Unit {
+    Char,
+    Word,
+    Line,
+}
+
+impl Unit {
+    fn from_clicks(clicks: u8) -> Unit {
+        match clicks {
+            2 => Unit::Word,
+            3 => Unit::Line,
+            _ => Unit::Char,
+        }
+    }
 }
 
 /// A press, for counting the ones that follow it on the same cell.
@@ -5522,7 +5665,9 @@ mod tests {
     use super::SplitMode;
     use super::dispatch;
     use super::resolve_args;
-    use super::{Drag, ReplaceField, dispatch_mouse, dispatch_mouse_at, help_pages};
+    use super::{
+        Drag, ReplaceField, Unit, dispatch_mouse, dispatch_mouse_at, drag_tick, help_pages,
+    };
     use crate::core::config;
     use crate::core::config::{Config, Session, SessionView, ThemeName};
     use crate::core::edit::Cursor;
@@ -6101,7 +6246,9 @@ After
             app.drag,
             Some(Drag::Text {
                 view: 0,
-                origin: Cursor::new(0, 2)
+                origin: Cursor::new(0, 2),
+                unit: Unit::Char,
+                pointer: None,
             })
         );
         drag(&mut app, &only, 4, 2);
@@ -6228,9 +6375,10 @@ After
         at(&mut app, 6, 2, 3000);
         at(&mut app, 6, 2, 3100);
         assert_eq!(selected(&app).as_deref(), Some("."));
-        // A drag after a double-click grows from the word's start.
+        // A drag after a double-click grows by words, from the run's start
+        // to the end of the word under the pointer.
         drag(&mut app, &only, 13, 2);
-        assert_eq!(selected(&app).as_deref(), Some(".word h"));
+        assert_eq!(selected(&app).as_deref(), Some(".word here"));
         // Cutting a triple-click takes the line out whole.
         at(&mut app, 0, 3, 5000);
         at(&mut app, 0, 3, 5100);
@@ -8889,6 +9037,140 @@ After
             Some("last line"),
             "the whole last line"
         );
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn a_click_below_the_last_line_puts_the_cursor_at_the_end_of_the_text() {
+        let (mut app, path) = open_one("click-below", "first\nlast line");
+        app.set_mode(Mode::Edit);
+        let pane = editor_pane();
+        let only = frame(&pane, &[], 40);
+        // Row 7 is the pane's last content row; the text has two lines.
+        press(&mut app, &only, 5, 7);
+        assert_eq!(
+            app.active_view().cursor,
+            Cursor::new(1, 9),
+            "the end of the text"
+        );
+        assert_eq!(app.active_view().anchor, None);
+        assert!(
+            matches!(app.drag, Some(Drag::Text { origin, .. }) if origin == Cursor::new(1, 9)),
+            "and a drag starts there: {:?}",
+            app.drag
+        );
+        // Dragging up from there selects back to the pointer.
+        drag(&mut app, &only, 2, 1);
+        assert_eq!(selected(&app).as_deref(), Some("rst\nlast line"));
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn a_drag_held_below_the_pane_keeps_scrolling_on_a_tick() {
+        let long: String = (1..=40).map(|n| format!("line {n}\n")).collect();
+        let (mut app, path) = open_one("drag-tick", &long);
+        app.set_mode(Mode::Edit);
+        let pane = editor_pane();
+        let only = frame(&pane, &[], 40);
+        press(&mut app, &only, 2, 1);
+        // The pane shows eight rows; a drag to the row under it scrolls one.
+        drag(&mut app, &only, 2, 9);
+        assert_eq!(app.active_view().scroll, 1);
+        assert!(
+            matches!(
+                app.drag,
+                Some(Drag::Text {
+                    pointer: Some((_, 9)),
+                    ..
+                })
+            ),
+            "the pointer is held past the edge: {:?}",
+            app.drag
+        );
+        // Nothing arrives from the terminal; each tick scrolls one more.
+        drag_tick(&mut app, &only);
+        drag_tick(&mut app, &only);
+        assert_eq!(app.active_view().scroll, 3);
+        assert_eq!(app.active_view().cursor, Cursor::new(10, 2));
+        assert_eq!(app.active_view().anchor, Some(Cursor::new(0, 2)));
+        // Back inside the pane the drag is the pointer's again and a tick
+        // moves nothing.
+        drag(&mut app, &only, 2, 4);
+        assert!(matches!(app.drag, Some(Drag::Text { pointer: None, .. })));
+        drag_tick(&mut app, &only);
+        assert_eq!(app.active_view().scroll, 3);
+        assert_eq!(app.active_view().cursor, Cursor::new(6, 2));
+        // A tick with the button up does nothing either.
+        release(&mut app, &only, 2, 4);
+        drag_tick(&mut app, &only);
+        assert_eq!(app.drag, None);
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn a_drag_after_a_double_click_grows_by_words_and_after_a_triple_click_by_lines() {
+        let (mut app, path) = open_one("drag-words", "alpha beta gamma\ndelta epsilon\nzeta\n");
+        app.set_mode(Mode::Edit);
+        let pane = editor_pane();
+        let only = frame(&pane, &[], 40);
+        let t0 = std::time::Instant::now();
+        let at = |app: &mut App, column, row, ms| {
+            dispatch_mouse_at(
+                app,
+                mouse_at(MouseEventKind::Down(MouseButton::Left), sc(column), row),
+                &only,
+                t0 + std::time::Duration::from_millis(ms),
+            );
+        };
+        // Two presses on `beta`, then a drag into `gamma`.
+        at(&mut app, 7, 1, 0);
+        at(&mut app, 7, 1, 100);
+        assert_eq!(selected(&app).as_deref(), Some("beta"));
+        assert!(matches!(
+            app.drag,
+            Some(Drag::Text {
+                unit: Unit::Word,
+                ..
+            })
+        ));
+        drag(&mut app, &only, 13, 1);
+        assert_eq!(selected(&app).as_deref(), Some("beta gamma"), "whole words");
+        // Before the origin the selection turns around, from beta's end.
+        drag(&mut app, &only, 2, 1);
+        assert_eq!(selected(&app).as_deref(), Some("alpha beta"));
+        // Onto the next line.
+        drag(&mut app, &only, 8, 2);
+        assert_eq!(selected(&app).as_deref(), Some("beta gamma\ndelta epsilon"));
+        // Back inside the word that was double-clicked leaves it selected.
+        drag(&mut app, &only, 9, 1);
+        assert_eq!(selected(&app).as_deref(), Some("beta"));
+        release(&mut app, &only, 9, 1);
+
+        // Three presses on the second line, then a drag down and up.
+        at(&mut app, 3, 2, 10_000);
+        at(&mut app, 3, 2, 10_100);
+        at(&mut app, 3, 2, 10_200);
+        assert_eq!(selected(&app).as_deref(), Some("delta epsilon\n"));
+        assert!(matches!(
+            app.drag,
+            Some(Drag::Text {
+                unit: Unit::Line,
+                ..
+            })
+        ));
+        drag(&mut app, &only, 1, 3);
+        assert_eq!(
+            selected(&app).as_deref(),
+            Some("delta epsilon\nzeta\n"),
+            "whole lines"
+        );
+        drag(&mut app, &only, 10, 1);
+        assert_eq!(
+            selected(&app).as_deref(),
+            Some("alpha beta gamma\ndelta epsilon\n")
+        );
+        drag(&mut app, &only, 0, 2);
+        assert_eq!(selected(&app).as_deref(), Some("delta epsilon\n"));
         let _ = std::fs::remove_file(path);
     }
 }
