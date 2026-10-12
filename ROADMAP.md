@@ -40,11 +40,11 @@ is in scope; a few items carry a rider.
 - **Footnotes** - definitions at the document end with bidirectional jump between reference and definition.
 - **Mouse** - wheel scroll, clicking links/checkboxes/tabs, dragging split borders; keyboard remains fully sufficient. **Milestone 10:** a drag, a double-click and a triple-click select in the editor.
 - **Export** - standalone HTML in v1, and PDF by handing that HTML to a converter found on `PATH`.
-- **Diagnostics** - structural only: broken internal links, unclosed code fences, invalid tables, with a jumpable problem list. Spellcheck deferred. **Milestone 8:** spelling joins the list, through hunspell or aspell.
+- ~~**Diagnostics** - structural only: broken internal links, unclosed code fences, invalid tables, with a jumpable problem list. Spellcheck deferred. **Milestone 8:** spelling joins the list, through hunspell or aspell.~~ **Removed in milestone 12** at Shawn's ask, spelling with it.
 - **Clipboard** - system clipboard in edit mode: paste, copy selection, copy the document.
 - **Callouts** - Obsidian-style `> [!type]` blockquotes render as distinct callout blocks.
 - **Embeds** - `![[note]]` and `![[note#heading]]` transclude inline, recursively, with a depth cap and a cycle guard.
-- **Command palette** - fuzzy palette over every action plus a `:` command line (`:w`, `:q`, `:split file.md`).
+- ~~**Command palette** - fuzzy palette over every action plus a `:` command line (`:w`, `:q`, `:split file.md`).~~ **Milestone 12:** the palette is gone at Shawn's ask; the `:` line stays and every command has a key.
 - **Save model** - explicit, vim-style; edits stay in the buffer until an explicit save; modified indicator; quit-with-unsaved-changes prompt; checkbox toggles auto-write.
 - **Reading stats** - word and character counts plus estimated reading time.
 - **Copy rendered output** - command copies the rendered view as ANSI or plain text for pasting elsewhere.
@@ -1006,12 +1006,107 @@ What the build settled:
   at 60x16 scrolled, `help.editing` at 100x40. Checked in the pty: the
   Editing page at 100x30, the Commands page at 60x16 scrolled with `End`.
 
-### Milestone 12 - An Alt menu bar (planned, not started)
+### Milestone 12 - Less, and a frame on everything
 
-**Chosen by Shawn on 2026-10-12** with milestone 11, as the way to reach
-every command without a chord table in one's head, and the answer to the
-next chord a multiplexer eats. Planned here in outline; the details are to
-be settled with Shawn before any code, as every milestone's are.
+**Started 2026-10-12**, from Shawn after milestone 11: "the command pallet
+seems like a lot of overhead for nothing. get rid of it and make those
+features hotkeys instead. also the 'problems' feature is unnecessary bloat,
+kill that too. And put a window border around all windows - the outline
+window, the file browsing window, and the editor window itself. the outline
+window should be on the right side and always showing by default (with the
+hotkey toggling)." Four asks; the menu bar planned as milestone 12 moves to
+13 and waits behind them.
+
+The reading of the second ask that this milestone takes: the problems list
+is where spelling lives - milestone 8 put misspellings in it and nowhere
+else - so spelling goes with the list, and `spell`, `spell_command` and the
+words file with it. Spelling shown some other way, inline say, would be a
+new feature, and nothing here asks for one. Said plainly in the handoff so
+Shawn can say otherwise.
+
+1. The palette goes. `PaletteState`, `open_palette`, `refresh_palette`,
+   `palette_move`, `close_palette`, `palette_command`, `dispatch_palette`,
+   `ui::paint_palette`, the `palette` command, `F1`/`Ctrl-P`, five goldens,
+   the palette tests. `F1` becomes a second chord for the help, where
+   every terminal program puts it; `Ctrl-P` means nothing. The `:` line
+   stays: it is one row and the long tail of commands lives there.
+2. The problems list goes, and spelling with it. `core::diag`,
+   `core::spell`, `Diagnostic`, `Buffer::diagnostics`,
+   `rebuild_diagnostics`, `diag_open`, `diag_selection`, `Ctrl-D`, the
+   `diagnostics` command, `ui::paint_diagnostics`, two goldens, the corpus
+   stages, `spell` and `spell_command` in the config (an old config file
+   naming them is an error, as any unknown key is; CONFIG_EXAMPLES loses
+   them), the words file. `Role::Diagnostic` stays: an embed that cannot be
+   read is still painted as `[message]` in it. The broken-link pass was in
+   `diag.rs` and goes; following a link still says when the file is
+   missing, which is the moment it matters.
+3. What the palette reached gets a key. One meaning per key, none of the
+   six `Alt` letters the menu bar will want (`F E V G W H`), nothing a
+   terminal cannot send:
+
+   | Key | Was | Does |
+   | --- | --- | --- |
+   | `F1` | palette | help, with `Ctrl-?` |
+   | `F4` | `:stats` | reading statistics |
+   | `F7`, `F8` | `:export-html`, `:export-pdf` | export |
+   | `F9` | `:save-session` | save the session |
+   | `Ctrl-C` in the reader | `:copy-plain` | copy the rendered view as text |
+   | `Alt-C` | `:copy-source` | copy the raw source |
+   | `Alt-T` | `:theme-*` | the next theme: default, light, minimal, round again |
+   | `Alt-J` | `:footnote-jump` | between a footnote and its definition |
+   | `Alt-O` | `:keep-only` | close every other window |
+   | `Alt-=`, `Alt--` | `:taller`, `:shorter` | the window's height |
+   | `Alt-.`, `Alt-,` | `:wider`, `:narrower` | its width |
+   | `Alt-0` | `:equalize` | every window the same size |
+
+   `:copy ansi`, `:wall`, `:q!`, `:clear-session` and the three named
+   themes stay on the `:` line only: a key each would be keys for things
+   done once a month. `theme-next` is a new command so `Alt-T` is
+   rebindable like everything else.
+4. The outline on the right, open from the start. A `outline` config key,
+   `true` by default, sets `outline_open` at startup; the panel takes the
+   right edge and the window tree what is left. Since it is always there,
+   the arrows cannot be its while a document is being read: the panel is
+   **a window in the focus cycle** - `F6`/`Shift-F6` reach it, `Up`/`Down`
+   and `Enter` work in it when focused, `Esc` returns the focus to the
+   document, and a click on an entry jumps. `Ctrl-T` shows and hides it;
+   hiding it while it is focused focuses the document. The selection
+   follows the document's scroll as it does now.
+5. A frame on every window. Each pane is drawn inside a single-line box:
+   the file name in the top edge (with `[+]` when modified), the status
+   text - `Ln`, `%`, `wrap`, `EDIT`/`SELECT` - in the bottom edge, the
+   focused window's box in a new `BorderFocus` theme role and the others
+   in `Border`. The content is the pane less one cell each side;
+   `content_rect` is the one function that knows it, and the painter, the
+   mouse, the scroll heights and the overlays all go through it. The
+   side-by-side gap column goes - the two boxes' edges separate the
+   panes - and the drag handle is the right-hand pane's left edge. Stacked
+   panes meet edge to edge. The outline panel is a box titled `Outline`;
+   every overlay that is a list - the browser, the picker, the links, the
+   cross-file search, the replace list, the statistics - is a box over the
+   focused pane with its title in the top edge, through one `paint_box`,
+   the way the help already is. A pane under three cells in either
+   direction draws only what fits of its box.
+   Nearly every golden moves. Regenerate, then **read the diff**.
+6. Docs: MANUAL (the palette and problems sections go; the key tables,
+   the mouse, the outline, configuration), README, CONFIG_EXAMPLES, the
+   help pages, this file's feature list, HANDOFF.
+7. **Done when:** the gate is green; `cargo tree` shows no crate that only
+   the palette or the diagnostics used; and in a pty every window is boxed,
+   the outline is on the right at startup and `Ctrl-T` hides it, `F6`
+   reaches it and `Enter` jumps, `F1` opens the help, `F4` the statistics,
+   `Alt-T` turns the theme, `Alt-B` the browser in a box, and a side-by-side
+   split drags at the shared edge.
+
+### Milestone 13 - An Alt menu bar (planned, not started)
+
+Was milestone 12 until the asks above came in; the plan is unchanged and
+below. With the palette gone and every command on a key, the bar is for
+finding the keys rather than for reaching the commands, which is still the
+reason Shawn chose it.
+
+Planned in outline; the details are to be settled with Shawn before any
+code, as every milestone's are.
 
 - A menu bar as the screen's top row, above the tab bar: `File  Edit
   View  Go  Window  Help`, each with one letter underlined. `F10` or
