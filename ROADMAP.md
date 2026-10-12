@@ -1433,6 +1433,58 @@ plan's plus the docs. What the build settled:
   third lighting `c.md` with the picker still open. The unit tests: 542,
   from 537.
 
+### Milestone 16 - Less frame
+
+**Started 2026-10-12**, on Shawn's second "keep it rolling", after the
+milestone 15 report said the items left on the handoff's list were his
+taste calls. Taken as leave to call them by the taste he has shown - less
+chrome, in every round of feedback since milestone 9 - and to let him
+object to the result rather than answer questions first. Three calls, each
+recorded with its reason so he can reverse any one:
+
+- **Two side-by-side boxes share one edge.** `││` between two windows is a
+  double line that says nothing twice; one `│` with `┬` above and `┴`
+  below is what a frame around two rooms looks like. The stacked case
+  keeps two edges: the upper box's bottom edge carries its status and the
+  lower's top edge its title, and one row cannot carry both.
+- **The tab row shows only when there is something to choose between.**
+  With one tab open the row repeats the name already in the box's top
+  edge; with two or more it is the one place that lists them.
+- **The menu keeps covering the tab row, and the status stays in the
+  bottom edge**, as built; neither has drawn a word from Shawn and each
+  is the less-chrome reading already.
+
+1. The shared edge. `Window::collect` lays the second pane of a
+   side-by-side split one column to the left, over the first pane's right
+   edge, so the two boxes draw into one column; the drag handle is that
+   column. `place_border` moves the ratio by the same column, so a drag
+   still leaves the edge under the pointer. The outline panel overlaps
+   the tree's last column the same way. `paint_box` joins its frame onto
+   whatever box glyph a cell already holds - `┐` under `┌` is `┬`, `┘`
+   under `└` is `┴`, `│` beside a stacked pair's `└` and `┌` is `├` - by
+   the union of the glyphs' arms, and lets the focused box's style win
+   the shared cells whichever painted last. An overlay clears its cells
+   first, so it never joins onto the window under it. Every leaf gains
+   nothing or one column; nothing else in the layout moves.
+2. The tab row. `App::tab_height()` is one with two or more views and
+   zero with one; the frame, the mouse and the tests read it where they
+   read `TAB_HEIGHT`. Opening a second file brings the row in and the
+   windows move down a row, as a second tab in any editor with this rule
+   does; closing back to one takes it away.
+3. Docs: MANUAL's screen diagram and the windows and tabs passages;
+   README; the goldens that show a split or the outline, re-blessed and
+   read; this file's feature list; HANDOFF.
+4. **Done when:** the gate is green with the moved goldens read, and in a
+   pty a side-by-side split shows one edge between the windows with `┬`
+   and `┴` at its ends, the edge is lit for the focused window, a drag on
+   it still moves it, the outline shares the tree's edge, a single file
+   opens with no tab row and `Ctrl-O` to a second brings it in.
+
+Left out, deliberately: sharing a stacked pair's horizontal edge (the
+title and the status would fight for it); dropping the tab row entirely
+(with three tabs open, nothing else lists them); a `Window` menu entry per
+tab (more chrome, and the row already does it).
+
 ## Open items
 
 - Parser: **comrak, settled during Milestone 1.** comrak 0.56.0 with `default-features = false` (the default features drag in a CLI, syntect-onig — a C regex build — and bon; none needed). Its AST has source positions on every node plus alerts/callouts, wiki links and math nodes that later milestones use. ratatui pinned to the 0.29 series for its stable, classic API; the 0.30 rewrite (no_std core, Termina) is a future upgrade item.
