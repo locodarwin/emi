@@ -4091,6 +4091,9 @@ fn run_loop(
             })
             .unwrap_or_default();
         let status_message = app.status_message.clone();
+        // While an overlay is up the message sits in the overlay's bottom
+        // edge, where it was never shown before milestone 15.
+        let status_hint = status_message.as_deref().unwrap_or("");
         let confirm_text = app
             .confirm_create
             .as_ref()
@@ -4238,6 +4241,7 @@ fn run_loop(
                     "type to filter files…",
                     &picker_rows,
                     picker_selection,
+                    status_hint,
                     frame.buffer_mut(),
                     None,
                 );
@@ -4249,6 +4253,7 @@ fn run_loop(
                     "type to search files…",
                     &file_search_rows,
                     state.selection,
+                    status_hint,
                     frame.buffer_mut(),
                     None,
                 );
@@ -4260,6 +4265,7 @@ fn run_loop(
                     &replace_rows,
                     replace_selection,
                     Role::PickerActive,
+                    status_hint,
                     frame.buffer_mut(),
                     None,
                 );
@@ -4270,6 +4276,7 @@ fn run_loop(
                     dir,
                     &browser_rows,
                     browser_selection,
+                    status_hint,
                     frame.buffer_mut(),
                     None,
                 );
@@ -4281,6 +4288,7 @@ fn run_loop(
                     &link_rows,
                     link_selection,
                     Role::LinkActive,
+                    status_hint,
                     frame.buffer_mut(),
                     None,
                 );
@@ -4291,6 +4299,7 @@ fn run_loop(
                     &help_pages,
                     app.help_page,
                     app.help_scroll,
+                    status_hint,
                     frame.buffer_mut(),
                     None,
                 );
@@ -4300,6 +4309,7 @@ fn run_loop(
                     active_area,
                     &app.stats,
                     &active_buffer.path.display().to_string(),
+                    status_hint,
                     frame.buffer_mut(),
                     None,
                 );
@@ -4468,7 +4478,18 @@ fn dispatch_mouse_at(app: &mut App, mouse: MouseEvent, frame: &Frame, now: Insta
             }
             return;
         }
-    } else if app.menu.is_some() {
+    } else if let Some(mut menu) = app.menu {
+        // The wheel moves the highlight a row per notch, stopping at the
+        // ends as it does over a list; nothing else reaches past a menu.
+        let rows = MENUS[menu.index].2.len();
+        match mouse.kind {
+            MouseEventKind::ScrollDown => {
+                menu.selection = (menu.selection + 1).min(rows.saturating_sub(1));
+            }
+            MouseEventKind::ScrollUp => menu.selection = menu.selection.saturating_sub(1),
+            _ => {}
+        }
+        app.menu = Some(menu);
         return;
     }
     // While an overlay is up the mouse talks to it, as the keys do. The
@@ -4629,24 +4650,28 @@ fn overlay_mouse(app: &mut App, mouse: MouseEvent, frame: &Frame) {
                 app.close_list(list);
                 return;
             }
-            // The box is the overlay's edge and holds no row.
-            let inner = ui::inner(area);
-            if !within(inner, column, row) {
+            let Some(index) = app.list_row_at(list, area, column, row) else {
                 return;
-            }
-            let (len, selection) = app.list_state(list);
-            let index = ui::list_start(selection, inner.height as usize) + (row - inner.y) as usize;
-            if index >= len {
-                return;
-            }
+            };
             // A click in the replace list hands the keys to the list, as
             // `Enter` from a field does.
             if list == ListOverlay::Replace {
                 app.replace_set_field(ReplaceField::List);
             }
+            let (_, selection) = app.list_state(list);
             if index == selection {
                 app.activate_list_row(list);
             } else {
+                app.set_list_selection(list, index);
+            }
+        }
+        // A drag over a list moves its selection to the row under the
+        // pointer, so a press that slides lands where it is released;
+        // the release activates nothing, as a release never does.
+        MouseEventKind::Drag(MouseButton::Left) => {
+            if let Some(list) = app.open_list()
+                && let Some(index) = app.list_row_at(list, area, column, row)
+            {
                 app.set_list_selection(list, index);
             }
         }
@@ -4745,6 +4770,19 @@ impl App {
         }
     }
 
+    /// The row of the open list under a screen cell, if the cell is on a
+    /// row: the box's edge holds none, and nor does an empty row below the
+    /// last. The arithmetic the painter scrolls by.
+    fn list_row_at(&self, list: ListOverlay, area: Rect, column: u16, row: u16) -> Option<usize> {
+        let inner = ui::inner(area);
+        if !within(inner, column, row) {
+            return None;
+        }
+        let (len, selection) = self.list_state(list);
+        let index = ui::list_start(selection, inner.height as usize) + (row - inner.y) as usize;
+        (index < len).then_some(index)
+    }
+
     /// Select a row of the open list by index, as a click does.
     fn set_list_selection(&mut self, list: ListOverlay, index: usize) {
         match list {
@@ -4800,9 +4838,12 @@ impl App {
     /// last page of rows, not the last row. Before the window has been
     /// drawn once there is no page height, and the last row will do.
     fn help_last_row(&self) -> usize {
-        help_pages()
+        let pages = help_pages();
+        let screen = Rect::new(0, 0, self.screen_width, self.screen_height);
+        let text_w = ui::help_text_width(ui::help_box(screen, &pages));
+        pages
             .get(self.help_page)
-            .map_or(0, |page| page.rows.len())
+            .map_or(0, |page| page.wrapped(text_w).len())
             .saturating_sub(self.help_rows.max(1))
     }
 }
@@ -9171,6 +9212,95 @@ After
         );
         drag(&mut app, &only, 0, 2);
         assert_eq!(selected(&app).as_deref(), Some("delta epsilon\n"));
+        let _ = std::fs::remove_file(path);
+    }
+
+    // -- milestone 15: small things ------------------------------------------
+
+    #[test]
+    fn the_wheel_moves_an_open_menu_and_stops_at_its_ends() {
+        let (mut app, path) = open_one("menu-wheel", "# A\n");
+        app.config.menu = true;
+        app.open_menu(0);
+        let rows = super::MENUS[0].2.len();
+        assert!(rows > 2);
+        let (panes, _) = one_pane();
+        let frame = frame(&panes, &[], 80);
+        dispatch_mouse(&mut app, mouse_at(MouseEventKind::ScrollDown, 5, 5), &frame);
+        assert_eq!(app.menu.unwrap().selection, 1);
+        for _ in 0..rows + 3 {
+            dispatch_mouse(&mut app, mouse_at(MouseEventKind::ScrollDown, 5, 5), &frame);
+        }
+        assert_eq!(
+            app.menu.unwrap().selection,
+            rows - 1,
+            "stops where Down wraps"
+        );
+        dispatch_mouse(&mut app, mouse_at(MouseEventKind::ScrollUp, 5, 5), &frame);
+        assert_eq!(app.menu.unwrap().selection, rows - 2);
+        assert_eq!(app.views[0].scroll, 0, "the window under it did not scroll");
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn a_drag_over_a_list_moves_its_selection_and_the_release_opens_nothing() {
+        let root = temp_tree(&["a.md", "b.md", "c.md"]);
+        let mut app = App::open(&root.join("a.md")).expect("open a");
+        app.config.menu = false;
+        app.open_picker();
+        let (panes, area) = one_pane();
+        let frame = frame_over(&panes, &[], 80, area);
+        let inner = ui::inner(area);
+        let press = MouseEventKind::Down(MouseButton::Left);
+        let drag = MouseEventKind::Drag(MouseButton::Left);
+        let up = MouseEventKind::Up(MouseButton::Left);
+        // A press on the first row, which is selected already, would open
+        // it; dragging first means this press is a slide, and the test
+        // presses on the second row to keep the picker open.
+        dispatch_mouse(&mut app, mouse_at(press, inner.x, inner.y + 1), &frame);
+        assert_eq!(app.picker.as_ref().unwrap().selection, 1);
+        dispatch_mouse(&mut app, mouse_at(drag, inner.x, inner.y + 2), &frame);
+        assert_eq!(
+            app.picker.as_ref().unwrap().selection,
+            2,
+            "the row under the pointer"
+        );
+        dispatch_mouse(&mut app, mouse_at(drag, inner.x, inner.y + 6), &frame);
+        assert_eq!(
+            app.picker.as_ref().unwrap().selection,
+            2,
+            "an empty row is not a row"
+        );
+        dispatch_mouse(&mut app, mouse_at(drag, inner.x, inner.y), &frame);
+        assert_eq!(app.picker.as_ref().unwrap().selection, 0);
+        dispatch_mouse(&mut app, mouse_at(up, inner.x, inner.y), &frame);
+        assert!(app.picker.is_some(), "a release opens nothing");
+        assert_eq!(app.buffers.len(), 1);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn the_help_scrolls_further_on_a_narrow_screen_where_its_rows_wrap() {
+        let (mut app, path) = open_one("help-wrap", "# A\n");
+        app.help_open = true;
+        app.help_page = 3;
+        app.help_rows = 5;
+        app.screen_width = 120;
+        app.screen_height = 50;
+        let wide = app.help_last_row();
+        let pages = help_pages();
+        assert_eq!(
+            wide,
+            pages[3].rows.len() - 5,
+            "nothing wraps on a wide screen"
+        );
+        app.screen_width = 40;
+        app.screen_height = 24;
+        let narrow = app.help_last_row();
+        assert!(narrow > wide, "wrapped rows: {narrow} > {wide}");
+        // The box the painter uses agrees about the count.
+        let text_w = ui::help_text_width(ui::help_box(Rect::new(0, 0, 40, 24), &pages));
+        assert_eq!(narrow, pages[3].wrapped(text_w).len() - 5);
         let _ = std::fs::remove_file(path);
     }
 }

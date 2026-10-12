@@ -477,6 +477,7 @@ fn golden_overlays_cover_the_document_under_them() {
             area,
             &stats::compute(LONG_DOCUMENT),
             "long.md",
+            "",
             buf,
             Some(roles),
         );
@@ -544,6 +545,7 @@ fn golden_reading_stats_overlay() {
             Rect::new(0, 0, w, h),
             &stats,
             "headings.md",
+            "",
             buf,
             Some(roles),
         );
@@ -638,6 +640,7 @@ fn golden_help_window() {
                 &pages,
                 page,
                 scroll,
+                "",
                 buf,
                 Some(roles),
             );
@@ -1244,6 +1247,7 @@ fn golden_fuzzy_picker() {
                 "type to filter files…",
                 &rows,
                 selection,
+                "",
                 buf,
                 Some(roles),
             );
@@ -1269,6 +1273,7 @@ fn golden_file_browser() {
             Path::new("~/Projects/emi"),
             &rows,
             2,
+            "",
             buf,
             Some(roles),
         );
@@ -1294,6 +1299,7 @@ fn golden_links_overlay() {
             &rows,
             2,
             Role::LinkActive,
+            "",
             buf,
             Some(roles),
         );
@@ -1318,6 +1324,7 @@ fn golden_cross_file_search() {
             "type to search files…",
             &rows,
             1,
+            "",
             buf,
             Some(roles),
         );
@@ -1342,6 +1349,7 @@ fn golden_replace_all_overlay() {
             &rows,
             1,
             Role::PickerActive,
+            "",
             buf,
             Some(roles),
         );

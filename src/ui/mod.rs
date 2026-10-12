@@ -618,6 +618,7 @@ pub fn paint_list_overlay(
     rows: &[(String, Role)],
     selection: usize,
     active_role: Role,
+    status: &str,
     buf: &mut Buffer,
     mut roles: Option<&mut Vec<Vec<Role>>>,
 ) {
@@ -630,7 +631,7 @@ pub fn paint_list_overlay(
             buf[(x, y)].reset();
         }
     }
-    let inner = paint_box(theme, area, title, "", true, buf, roles.as_deref_mut());
+    let inner = paint_box(theme, area, title, status, true, buf, roles.as_deref_mut());
     if inner.width == 0 || inner.height == 0 {
         return;
     }
@@ -668,7 +669,9 @@ pub fn list_start(selection: usize, list_height: usize) -> usize {
     selection.saturating_sub(list_height / 2)
 }
 
-/// The fuzzy file picker overlay: the query is the box's title, matches follow.
+/// The fuzzy file picker overlay: the query is the box's title, matches
+/// follow, and `status` - a transient message, or nothing - sits in the
+/// bottom edge, as it does for every overlay since milestone 15.
 #[allow(clippy::too_many_arguments)]
 pub fn paint_picker(
     theme: &Theme,
@@ -677,6 +680,7 @@ pub fn paint_picker(
     hint: &str,
     rows: &[String],
     selection: usize,
+    status: &str,
     buf: &mut Buffer,
     roles: Option<&mut Vec<Vec<Role>>>,
 ) {
@@ -693,18 +697,21 @@ pub fn paint_picker(
         &pairs,
         selection,
         Role::PickerActive,
+        status,
         buf,
         roles,
     );
 }
 
 /// The file browser overlay: the current directory is the box's title.
+#[allow(clippy::too_many_arguments)]
 pub fn paint_browser(
     theme: &Theme,
     area: Rect,
     dir: &Path,
     rows: &[(String, Role)],
     selection: usize,
+    status: &str,
     buf: &mut Buffer,
     roles: Option<&mut Vec<Vec<Role>>>,
 ) {
@@ -715,6 +722,7 @@ pub fn paint_browser(
         rows,
         selection,
         Role::BrowserActive,
+        status,
         buf,
         roles,
     );
@@ -1021,6 +1029,7 @@ pub fn paint_stats(
     area: Rect,
     stats: &ReadingStats,
     name: &str,
+    status: &str,
     buf: &mut Buffer,
     roles: Option<&mut Vec<Vec<Role>>>,
 ) {
@@ -1031,7 +1040,7 @@ pub fn paint_stats(
         format!("Source lines: {}", stats.lines),
         format!("Reading time: ~{} min", stats.read_minutes),
     ];
-    paint_overlay_lines(theme, area, &lines, buf, roles);
+    paint_overlay_lines(theme, area, &lines, status, buf, roles);
 }
 
 /// One page of the help: a title for its tab and rows of a key, or the
@@ -1063,14 +1072,68 @@ impl HelpPage {
     }
 
     /// The page's rows as text lines, the key column padded so the two
-    /// columns line up: what `--help` prints and what the window paints.
+    /// columns line up and nothing wrapped: what `--help` prints.
     pub fn lines(&self) -> Vec<String> {
-        let key_w = self.key_width();
-        self.rows
-            .iter()
-            .map(|(key, does)| format!("{key:<key_w$}  {does}"))
-            .collect()
+        self.wrapped(usize::MAX)
     }
+
+    /// The page laid out for a text `width`: the key column padded as in
+    /// `lines`, the action column wrapped at what is left of the width
+    /// and its continuation rows indented under it, so the two columns
+    /// stay two columns on a narrow screen. A width with fewer than
+    /// `HELP_MIN_WRAP` columns for the action is not wrapped at all - there
+    /// is nothing to wrap into - and the painter cuts it as it did before
+    /// milestone 15.
+    pub fn wrapped(&self, width: usize) -> Vec<String> {
+        let key_w = self.key_width();
+        let indent = key_w + 2;
+        let avail = width.saturating_sub(indent);
+        let mut out = Vec::new();
+        for (key, does) in &self.rows {
+            if avail < HELP_MIN_WRAP || UnicodeWidthStr::width(does.as_str()) <= avail {
+                out.push(format!("{key:<key_w$}  {does}"));
+                continue;
+            }
+            for (i, piece) in wrap_words(does, avail).into_iter().enumerate() {
+                if i == 0 {
+                    out.push(format!("{key:<key_w$}  {piece}"));
+                } else {
+                    out.push(format!("{:indent$}{piece}", ""));
+                }
+            }
+        }
+        out
+    }
+}
+
+/// The fewest columns of action text worth wrapping into.
+const HELP_MIN_WRAP: usize = 10;
+
+/// Greedy word wrap by display width. A word wider than the width stands
+/// on a line of its own and is cut by whoever paints it.
+fn wrap_words(text: &str, width: usize) -> Vec<String> {
+    let mut lines = Vec::new();
+    let mut line = String::new();
+    let mut line_w = 0usize;
+    for word in text.split_whitespace() {
+        let w = UnicodeWidthStr::width(word);
+        if line.is_empty() {
+            line.push_str(word);
+            line_w = w;
+        } else if line_w + 1 + w <= width {
+            line.push(' ');
+            line.push_str(word);
+            line_w += 1 + w;
+        } else {
+            lines.push(std::mem::take(&mut line));
+            line.push_str(word);
+            line_w = w;
+        }
+    }
+    if !line.is_empty() || lines.is_empty() {
+        lines.push(line);
+    }
+    lines
 }
 
 /// The widest a help box gets, border included. Past this the key tables
@@ -1098,7 +1161,7 @@ fn help_tabs(pages: &[HelpPage]) -> Vec<String> {
 /// each tab its title with a space either side, a space between tabs.
 pub fn help_tab_at(pages: &[HelpPage], area: Rect, column: u16) -> Option<usize> {
     let text_x = area.x + 2;
-    let text_w = area.width.saturating_sub(4) as usize;
+    let text_w = help_text_width(area);
     let mut x = text_x;
     for (index, tab) in help_tabs(pages).iter().enumerate() {
         let len = tab.chars().count();
@@ -1111,6 +1174,12 @@ pub fn help_tab_at(pages: &[HelpPage], area: Rect, column: u16) -> Option<usize>
         x += len as u16 + 1;
     }
     None
+}
+
+/// The columns of text a help box `area` shows: inside the border, one
+/// column of padding each side.
+pub fn help_text_width(area: Rect) -> usize {
+    area.width.saturating_sub(4) as usize
 }
 
 /// Where the help window goes: a box centered in `screen`, as wide as the
@@ -1134,11 +1203,18 @@ pub fn help_box(screen: Rect, pages: &[HelpPage]) -> Rect {
         .unwrap_or(0)
         .max(tabs)
         .max(HELP_HINT.chars().count() + 2) as u16;
-    let longest = pages.iter().map(|page| page.rows.len()).max().unwrap_or(0) as u16;
     let width = (widest + 4)
         .min(HELP_MAX_WIDTH)
         .min(screen.width.saturating_sub(4))
         .max(screen.width.min(4));
+    // As tall as the longest page once its rows are wrapped at the width
+    // just chosen, so a narrow window grows down before it cuts.
+    let text_w = width.saturating_sub(4) as usize;
+    let longest = pages
+        .iter()
+        .map(|page| page.wrapped(text_w).len())
+        .max()
+        .unwrap_or(0) as u16;
     let height = (longest + HELP_FRAME_ROWS)
         .min(screen.height.saturating_sub(2))
         .max(screen.height.min(HELP_FRAME_ROWS + 1));
@@ -1158,6 +1234,7 @@ pub fn paint_help(
     pages: &[HelpPage],
     page: usize,
     scroll: usize,
+    status: &str,
     buf: &mut Buffer,
     mut roles: Option<&mut Vec<Vec<Role>>>,
 ) {
@@ -1173,7 +1250,11 @@ pub fn paint_help(
         theme,
         area,
         "Help",
-        HELP_HINT.trim(),
+        if status.is_empty() {
+            HELP_HINT.trim()
+        } else {
+            status
+        },
         true,
         buf,
         roles.as_deref_mut(),
@@ -1194,7 +1275,7 @@ pub fn paint_help(
     );
     // The tab strip, one column in: the page on show is lit.
     let text_x = area.x + 2;
-    let text_w = area.width as usize - 4;
+    let text_w = help_text_width(area);
     let mut x = text_x;
     for (index, tab) in help_tabs(pages).iter().enumerate() {
         let len = tab.chars().count();
@@ -1215,7 +1296,13 @@ pub fn paint_help(
     let Some(page) = pages.get(page) else {
         return;
     };
-    for (i, line) in page.lines().iter().skip(scroll).take(rows).enumerate() {
+    for (i, line) in page
+        .wrapped(text_w)
+        .iter()
+        .skip(scroll)
+        .take(rows)
+        .enumerate()
+    {
         let y = rule_y + 1 + i as u16;
         buf.set_stringn(text_x, y, line, text_w, plain);
         mark_row(&mut roles, y as usize, text_x as usize, text_w, Role::Plain);
@@ -1228,6 +1315,7 @@ fn paint_overlay_lines(
     theme: &Theme,
     area: Rect,
     lines: &[String],
+    status: &str,
     buf: &mut Buffer,
     mut roles: Option<&mut Vec<Vec<Role>>>,
 ) {
@@ -1240,7 +1328,7 @@ fn paint_overlay_lines(
         }
     }
     let title = lines.first().map(String::as_str).unwrap_or("");
-    let inner = paint_box(theme, area, title, "", true, buf, roles.as_deref_mut());
+    let inner = paint_box(theme, area, title, status, true, buf, roles.as_deref_mut());
     let width = inner.width as usize;
     let style = theme.style(Role::Plain);
     for (i, line) in lines.iter().skip(1).take(inner.height as usize).enumerate() {
@@ -1484,5 +1572,83 @@ mod tests {
                 .add_modifier
                 .contains(Modifier::BOLD)
         );
+    }
+
+    #[test]
+    fn a_help_page_wraps_its_action_column_under_itself() {
+        use super::HelpPage;
+        let page = HelpPage {
+            title: "T".into(),
+            rows: vec![
+                ("Ctrl-Q".into(), "quit".into()),
+                (
+                    "F10".into(),
+                    "open the menu bar, where every item shows its key".into(),
+                ),
+            ],
+        };
+        // Wide enough: one row each, the key column padded to the widest key.
+        assert_eq!(
+            page.lines(),
+            vec![
+                "Ctrl-Q  quit".to_string(),
+                "F10     open the menu bar, where every item shows its key".to_string(),
+            ]
+        );
+        // At thirty columns the action has twenty-two to wrap into, and
+        // its continuation rows start under the action, not the key.
+        let rows = page.wrapped(30);
+        assert_eq!(
+            rows,
+            vec![
+                "Ctrl-Q  quit".to_string(),
+                "F10     open the menu bar,".to_string(),
+                "        where every item shows".to_string(),
+                "        its key".to_string(),
+            ]
+        );
+        assert!(rows.iter().all(|row| row.chars().count() <= 30));
+        // Too narrow to wrap into: left whole for the painter to cut.
+        assert_eq!(page.wrapped(12), page.lines());
+        assert_eq!(super::wrap_words("", 10), vec![String::new()]);
+        assert_eq!(
+            super::wrap_words("a verylongword b", 6),
+            vec!["a".to_string(), "verylongword".to_string(), "b".to_string()]
+        );
+    }
+
+    #[test]
+    fn a_status_sits_in_an_overlay_box_bottom_edge() {
+        let theme = Theme::default();
+        let area = Rect::new(0, 0, 30, 6);
+        let rows = vec![("one".to_string(), Role::Picker)];
+        let mut buf = Buffer::empty(area);
+        super::paint_list_overlay(
+            &theme,
+            area,
+            "Links",
+            &rows,
+            0,
+            Role::PickerActive,
+            "Copied: x",
+            &mut buf,
+            None,
+        );
+        let bottom: String = (0..30).map(|x| buf[(x, 5)].symbol().to_string()).collect();
+        assert!(bottom.contains("Copied: x"), "{bottom:?}");
+        let mut buf = Buffer::empty(area);
+        super::paint_list_overlay(
+            &theme,
+            area,
+            "Links",
+            &rows,
+            0,
+            Role::PickerActive,
+            "",
+            &mut buf,
+            None,
+        );
+        let bottom: String = (0..30).map(|x| buf[(x, 5)].symbol().to_string()).collect();
+        assert!(!bottom.contains("Copied"), "{bottom:?}");
     }
 }
