@@ -38,7 +38,7 @@ is in scope; a few items carry a rider.
 - **Images** - placeholder only in v1: alt text plus a reveal-path key; inline preview via terminal graphics revisited later. **Revisited in milestone 8:** drawn inline over the kitty graphics protocol.
 - **Math** - TeX (`$...$`, `$$...$$`) rendered as readable styled text; no external renderer.
 - **Footnotes** - definitions at the document end with bidirectional jump between reference and definition.
-- **Mouse** - wheel scroll, clicking links/checkboxes/tabs, dragging split borders; keyboard remains fully sufficient. **Milestone 10:** a drag, a double-click and a triple-click select in the editor.
+- **Mouse** - wheel scroll, clicking links/checkboxes/tabs, dragging split borders; keyboard remains fully sufficient. **Milestone 10:** a drag, a double-click and a triple-click select in the editor. **Milestone 14:** the overlays take clicks and the wheel, a drag past the edge keeps scrolling, a drag after a double- or triple-click grows by words or lines.
 - **Export** - standalone HTML in v1, and PDF by handing that HTML to a converter found on `PATH`.
 - ~~**Diagnostics** - structural only: broken internal links, unclosed code fences, invalid tables, with a jumpable problem list. Spellcheck deferred. **Milestone 8:** spelling joins the list, through hunspell or aspell.~~ **Removed in milestone 12** at Shawn's ask, spelling with it.
 - **Clipboard** - system clipboard in edit mode: paste, copy selection, copy the document.
@@ -1308,6 +1308,47 @@ triple-click by lines.
 Left out, deliberately: a right or middle button (still nothing for them to
 do); the mouse in a confirmation or on the `:` line; a drag in the reader;
 dragging a list overlay's selection (a drag over a list is a slower click).
+
+**Built 2026-10-12, the day it was planned**, in three commits after the
+plan's, plus one for a defect found on the way. What the build settled:
+
+- **The drag's origin is where the press landed, not the cursor it left.**
+  `click_in_editor` returned the cursor, which after a double-click is the
+  word's end, and a by-word drag from there grew from the space after the
+  word. It returns the press's own cell now; for one click and for a
+  `Shift` click the two are the same cell.
+- **A triple-click on the last line of a file without a trailing newline
+  selected nothing**, found while writing the by-line drag: the line's end
+  was `Cursor::new(line + 1, 0).clamp(text)`, which on the last line is
+  column zero of that same line. `edit::line_span` is the one arithmetic
+  for a whole line now, the end of the text standing in for the newline
+  the last line has not got; its own commit, `b1a600a`.
+- **The wheel over an overlay works wherever the pointer is**, over the
+  tab row or another window included: the overlay has the keys, so it has
+  the wheel. A row per notch, not `WHEEL_STEP`, because a list selection
+  is a cursor, not a scroll.
+- **A click in the replace list hands the keys to the list** before it
+  selects, so the arrow keys after it move the selection rather than
+  typing into the find field.
+- **`Frame::overlay`** is the box the overlay was painted in, from the same
+  values the draw closure used, as `Frame::menu` is for the menu; the
+  `Frame` is built once per iteration now, since the drag tick needs it
+  too.
+- **`DRAG_TICK` is 60ms**, about sixteen rows a second. `Drag::Text`
+  carries the pointer only while it is above or below the pane, so a drag
+  inside the pane and a border drag keep the blocking read and cost
+  nothing.
+- **The old by-character expectation moved.** The milestone 10 test said a
+  drag after a double-click on `.` reaches `.word h`; it reaches `.word
+  here` now, and the test says so.
+- Checked in the pty: a click on the picker's second row selecting it and
+  a second click opening `b.md`; a click in the other window closing the
+  links; `Enter` then a click on an empty row below a two-line file
+  reporting `Ln 2/2 | 10/10`; a drag to the row under the pane held
+  through a half-second pause scrolling a forty-line file to line 19 with
+  `SELECT` where a single report scrolled it one; a double-click on `beta`
+  and a drag into `gamma` marking `beta gamma`. The unit tests: 537, from
+  527.
 
 ## Open items
 

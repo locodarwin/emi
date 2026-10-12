@@ -120,8 +120,9 @@ all of it.
 
 The mouse works too: the wheel scrolls whatever the pointer is over, a click
 follows a link or ticks a checkbox, a click on a window or a tab focuses it,
-the border between two side-by-side windows can be dragged, and in the editor
-a drag selects text, a double-click a word and a triple-click a line. `mouse =
+the border between two side-by-side windows can be dragged, a click picks a
+row in any list and a page in the help, and in the editor a drag selects
+text, a double-click a word and a triple-click a line. `mouse =
 false` in the config gives the terminal its own text selection back.
 
 ## Tabs, splits and files

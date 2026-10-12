@@ -416,16 +416,30 @@ On by default. The wheel scrolls the window under the pointer, without moving
 the focus. A click on a window focuses it; a click on a link follows it, on a
 checkbox ticks it, on a tab selects it, and on an outline entry jumps to it.
 A press on the edge where two side-by-side windows meet and a drag moves it. A click on prose does nothing
-but focus. While an overlay is open the mouse does nothing at all.
+but focus.
+
+While an overlay is open the mouse talks to it, as the keys do. In the
+picker, the file search, the browser, the links and the replace list a
+click on a row selects it, and a click on the selected row does what `Enter`
+does there - opens the file or the link, enters the directory, jumps to the
+hit - except in the replace list, where it ticks the row as `Space` does.
+In the help a click on a tab opens that page. The wheel moves a list's
+selection a row at a time, stopping at the ends, and scrolls the help. A
+click outside the overlay's box closes it, as `Esc` does, and a click
+anywhere closes the stats. A confirmation and the `:` line ignore the
+mouse: a question needs an answer.
 
 In the editor the mouse selects. A click places the cursor and drops any
-selection; a drag selects from the press to the pointer, and pulling the
-pointer past the top or bottom of the window scrolls it; a double-click
-selects the word under the pointer and a third click the line; a click with
-`Shift` held extends the selection to the click, where the terminal passes a
-shifted click through (most keep `Shift` for their own selection). What the
-mouse selects is what `Ctrl-C`, `Ctrl-X` and typing act on, the same as a
-selection drawn with `Shift` and an arrow.
+selection, and a click below the last line puts the cursor at the end of
+the text; a drag selects from the press to the pointer, and pulling the
+pointer past the top or bottom of the window scrolls it, on its own for as
+long as the pointer is held there; a double-click selects the word under
+the pointer and a third click the line, and a drag after either grows the
+selection by whole words or whole lines; a click with `Shift` held extends
+the selection to the click, where the terminal passes a shifted click
+through (most keep `Shift` for their own selection). What the mouse selects
+is what `Ctrl-C`, `Ctrl-X` and typing act on, the same as a selection drawn
+with `Shift` and an arrow.
 
 While emi is holding the mouse, the terminal's own click-and-drag text
 selection goes to emi instead, which in the editor is the point; in the
