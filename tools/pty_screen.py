@@ -13,7 +13,9 @@ the next key it reads as an Alt chord.
 FILES and KEYS are comma-separated; either may be empty. A key token is one
 character typed as is, or one of: Enter Esc Tab Backspace Space Comma Up Down
 Left Right Home End PgUp PgDn, C-x for control-x, or a longer word typed
-literally. A token `~N` sleeps N tenths of a second. The screen is
+literally; F1..F8; S-, A- and C- before a cursor key, a page key, Delete or
+F1..F8 for Shift, Alt and Ctrl (`S-Right`, `C-PgDn`, `S-F3`), A-x for Alt-x.
+A token `~N` sleeps N tenths of a second. The screen is
 reconstructed with pyte, so what is printed is the grid, not the stream.
 """
 import os, pty, select, sys, time, fcntl, termios, struct
@@ -26,10 +28,27 @@ if "--pylib" in sys.argv:
 import pyte  # noqa: E402
 
 NAMED = {
-    "Enter": "\r", "Esc": "\x1b", "Tab": "\t", "Backspace": "\x7f", "Space": " ",
-    "Comma": ",", "Up": "\x1b[A", "Down": "\x1b[B", "Right": "\x1b[C", "Left": "\x1b[D",
+    "Enter": "\r", "Esc": "\x1b", "Tab": "\t", "BackTab": "\x1b[Z", "Backspace": "\x7f",
+    "Delete": "\x1b[3~", "Space": " ", "Comma": ",",
+    "Up": "\x1b[A", "Down": "\x1b[B", "Right": "\x1b[C", "Left": "\x1b[D",
     "Home": "\x1b[H", "End": "\x1b[F", "PgUp": "\x1b[5~", "PgDn": "\x1b[6~",
+    "F1": "\x1bOP", "F2": "\x1bOQ", "F3": "\x1bOR", "F4": "\x1bOS",
+    "F5": "\x1b[15~", "F6": "\x1b[17~", "F7": "\x1b[18~", "F8": "\x1b[19~",
 }
+# Modified cursor keys, xterm style: S- is Shift (2), A- is Alt (3), C- is Ctrl (5).
+CURSOR_FINAL = {"Up": "A", "Down": "B", "Right": "C", "Left": "D", "Home": "H", "End": "F"}
+TILDE_CODE = {"PgUp": "5", "PgDn": "6", "Delete": "3", "F5": "15", "F6": "17", "F7": "18", "F8": "19"}
+MOD_CODE = {"S": "2", "A": "3", "C": "5"}
+
+def modified(prefix, name):
+    code = MOD_CODE[prefix]
+    if name in CURSOR_FINAL:
+        return "\x1b[1;" + code + CURSOR_FINAL[name]
+    if name in TILDE_CODE:
+        return "\x1b[" + TILDE_CODE[name] + ";" + code + "~"
+    if name in ("F1", "F2", "F3", "F4"):
+        return "\x1b[1;" + code + "PQRS"[int(name[1]) - 1]
+    return None
 
 def main():
     args = sys.argv[1:]
@@ -101,12 +120,22 @@ def main():
             pump(int(token[1:]) / 10); continue
         if token in NAMED:
             seq = NAMED[token]
+        elif len(token) > 2 and token[1] == "-" and token[0] in MOD_CODE and modified(token[0], token[2:]):
+            seq = modified(token[0], token[2:])
         elif token.startswith("C-") and len(token) == 3:
             seq = chr(ord(token[2].lower()) - 96)
+        elif token.startswith("A-") and len(token) == 3:
+            seq = "\x1b" + token[2]
         else:
             seq = token
-        for ch in seq:
-            os.write(fd, ch.encode()); pump(0.03)
+        # The whole sequence in one write: an escape sequence sent a byte at
+        # a time, with a pause between, reads as a lone Esc and then typed
+        # brackets. A longer word typed literally still goes a key at a time.
+        if token in NAMED or seq.startswith("\x1b") or len(seq) == 1:
+            os.write(fd, seq.encode())
+        else:
+            for ch in seq:
+                os.write(fd, ch.encode()); pump(0.03)
         pump(0.15)
     pump(0.3)
     print("+" + "-" * w + "+")
