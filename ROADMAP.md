@@ -432,7 +432,8 @@ agenda.
    one cell per emoji rather than one per cluster, which needs grapheme
    segmentation rather than character widths; terminals disagree about these
    so thoroughly that matching any particular one is a choice rather than a
-   fix.
+   fix. **Closed in milestone 8, task 5:** clusters, drawn as kitty draws
+   them.
 4. Docs: real `MANUAL.md`, finished `README.md`, `ROADMAP.md` current,
    `HANDOFF.md` ready for the next builder. **Done 2026-10-11.** `MANUAL.md`
    describes every key, command, overlay, setting and rendering rule, and
@@ -460,6 +461,10 @@ agenda.
    from a fresh clone of `a254f27` produced a 2.17MB binary that opened a file.
 
 ### Milestone 8 - Deferred features, a dependency refresh, hardening
+
+**Complete, and awaiting Shawn's approval, 2026-10-11.** One thing in it
+only a kitty window can confirm: that the pictures look right. Everything
+else is tested, driven in a pty, or measured.
 
 **Started 2026-10-11**, the day milestone 7 was approved. The handoff offered
 four directions and Shawn took three: the features the plan deferred, the
@@ -643,6 +648,13 @@ two small features; then the one large one; then the hunt.
 7. **Done when:** the gate is green, the goldens moved only where a task
    meant them to, the corpus is clean, and each of the four features has
    been seen working in a terminal rather than only in a test.
+   **Met 2026-10-11.** The gate: 562 unit tests, 33 golden functions over
+   110 snapshots, 4 manual checks. The goldens that moved: `images.*`,
+   new, and `wide.60x20` and `wide.80x30`, for the fixture line the
+   grapheme fix added. The corpus: 3555 files, clean. Seen working in a
+   terminal: the regex search, the spelling, the family emoji, the `G`
+   fix - and the pictures as escape sequences in a pty, which is as far
+   as a pty can see; the picture itself is for Shawn's kitty.
 
 Keys and settings added in Milestone 8:
 
@@ -667,7 +679,8 @@ Keys and settings added in Milestone 8:
   embedded files from disk each time.~~ **Fixed 2026-10-11** by not
   rendering on an edit at all; see milestone 7 task 2. The embedded files
   are still re-read whenever the render does run, which is once per return
-  to the reader rather than once per keystroke.
+  to the reader rather than once per keystroke. **Measured in milestone 8
+  and left alone:** the reads are under one percent of the render.
 - ~~Panning a fixed row erased its head instead of revealing its tail.~~
   **Fixed 2026-10-11.** `draw_row` skipped the row's first `x_scroll`
   characters and then painted the rest at the column they already had, so

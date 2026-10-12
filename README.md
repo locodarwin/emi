@@ -63,7 +63,8 @@ prefer.
   hunspell or aspell installed, misspelled prose, in one jumpable list.
 - **Export** to one standalone HTML file, or to PDF through whichever
   converter your machine already has.
-- **Configurable** keymap, theme, wrap, tab width and keybindings, in one
+- **Configurable** keymap, theme, wrap, tab width, spelling, pictures and
+  keybindings, in one
   TOML file. Sessions remember your files, windows and cursors.
 
 ## Install

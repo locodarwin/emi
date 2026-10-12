@@ -541,3 +541,11 @@ read it. `Ctrl-C` is a key to emi, not a signal.
 golden screens under `tests/golden`, regenerated with `EMI_UPDATE_GOLDEN=1
 cargo test --test golden`. [ROADMAP.md](ROADMAP.md) is the plan and the record
 of decisions; [HANDOFF.md](HANDOFF.md) is the briefing for the next builder.
+
+Two things the gate cannot see. `tests/corpus.rs`, ignored by default, runs
+every pure stage over a directory of real markdown files:
+`EMI_CORPUS=<dir> cargo test --release --test corpus -- --ignored --nocapture`.
+And `tools/pty_screen.py` drives the binary in a pty and prints the screen
+it drew, reconstructed with the `pyte` emulator: `tools/pty_screen.py
+target/release/emi notes.md "D,j,Enter" 80x24`. It is how every defect the
+goldens had frozen in as correct was found.
