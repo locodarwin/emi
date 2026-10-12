@@ -1096,57 +1096,6 @@ fn capture_document_with_theme(
 }
 
 #[test]
-fn golden_command_palette() {
-    // The palette is a new overlay, so it gets goldens at three sizes plus a
-    // narrow one, with and without a query.
-    let theme = Theme::default();
-    let rows: Vec<String> = emi::command::Command::table()
-        .iter()
-        .map(|spec| {
-            let keys = if spec.keys.is_empty() {
-                String::new()
-            } else {
-                format!("   {}", spec.keys)
-            };
-            format!(":{:<16} {}{}", spec.name, spec.description, keys)
-        })
-        .collect();
-
-    for &(w, h) in SIZES {
-        let (screen, attr) = capture_palette(&rows, "", 0, w, h, &theme);
-        emit("palette", w, h, 0, &screen, &attr);
-    }
-    // A filtered palette, so the selection is not just row zero.
-    let (screen, attr) = capture_palette(&rows, "sav", 0, 80, 24, &theme);
-    emit("palette.query", 80, 24, 0, &screen, &attr);
-}
-
-/// Capture the palette overlay at one size.
-fn capture_palette(
-    rows: &[String],
-    query: &str,
-    selection: usize,
-    w: u16,
-    h: u16,
-    theme: &Theme,
-) -> (Vec<String>, Vec<String>) {
-    let area = Rect::new(0, 0, w, h);
-    let rows: Vec<String> = rows.to_vec();
-    capture_with(w, h, |buf, roles| {
-        paint_picker(
-            theme,
-            area,
-            query,
-            "type a command…",
-            &rows,
-            selection,
-            buf,
-            Some(roles),
-        );
-    })
-}
-
-#[test]
 fn golden_split_windows() {
     let theme = Theme::default();
     let headings_doc = render(&read_fixture("headings"));

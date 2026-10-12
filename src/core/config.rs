@@ -93,7 +93,7 @@ impl ThemeName {
         }
     }
 
-    /// Every built-in theme, for the palette and for `:help`.
+    /// Every built-in theme, for `:help`.
     pub fn all() -> [ThemeName; 3] {
         [ThemeName::Default, ThemeName::Light, ThemeName::Minimal]
     }

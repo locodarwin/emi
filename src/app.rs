@@ -115,9 +115,8 @@ const HELP_PAGES: &[(&str, &[(&str, &str)])] = &[
         &[
             ("Ctrl-Q", "quit, asking about unsaved changes"),
             ("Ctrl-S", "save"),
-            ("F1, Ctrl-P", "command palette"),
+            ("F1, Ctrl-?", "this help (Ctrl-/ is the same chord)"),
             (":", "command line, from the reader"),
-            ("Ctrl-?", "this help (Ctrl-/ is the same chord)"),
             ("Esc", "close whatever is open"),
             ("Ctrl-O", "open a file: the fuzzy picker"),
             ("Alt-B", "file browser"),
@@ -346,30 +345,6 @@ pub struct ReplaceState {
 pub struct PendingCreate {
     pub path: PathBuf,
     pub mode: SplitMode,
-}
-
-/// The command palette: what has been typed, the commands it matches, and
-/// which one is selected.
-///
-/// The rows are the *filtered* command table, recomputed on every keystroke
-/// rather than stored twice - the table is small enough that keeping a copy
-/// in sync would be more code than recomputing it.
-#[derive(Debug, Clone, Default)]
-pub struct PaletteState {
-    pub query: String,
-    /// Indices into [`Command::table`], best match first.
-    pub matches: Vec<usize>,
-    pub selection: usize,
-}
-
-impl PaletteState {
-    pub fn new() -> Self {
-        Self {
-            query: String::new(),
-            matches: (0..Command::table().len()).collect(),
-            selection: 0,
-        }
-    }
 }
 
 /// Which pane a view is showing and, over the source, which mode it is in.
@@ -732,8 +707,6 @@ pub struct App {
     pub screen_height: u16,
     /// The user's keybinding overrides, resolved to keys at startup.
     pub bindings: config::Resolved,
-    /// The command palette: the query and the filtered rows.
-    pub palette: Option<PaletteState>,
     /// The user's settings, loaded once at startup.
     pub config: Config,
     /// The resolved theme. Built once, at the terminal's color depth, so
@@ -827,7 +800,6 @@ impl App {
             view_height: 20,
             screen_width: 80,
             screen_height: 24,
-            palette: None,
             theme: Theme::new(config.theme, detect_depth()),
             spell: Spell::new(
                 config.spell,
@@ -1277,8 +1249,7 @@ impl App {
     /// cover. The outline is a panel beside the windows, not over them, and
     /// a prompt takes one row, which `image_placements` leaves clear.
     fn overlay_covers(&self) -> bool {
-        self.palette.is_some()
-            || self.picker.is_some()
+        self.picker.is_some()
             || self.browser.is_some()
             || self.file_search.is_some()
             || self.replace.is_some()
@@ -1538,8 +1509,7 @@ impl App {
     /// keys. The in-file search bar is not among them: it is one row and the
     /// document is still there to be read and scrolled.
     fn overlay_open(&self) -> bool {
-        self.palette.is_some()
-            || self.picker.is_some()
+        self.picker.is_some()
             || self.browser.is_some()
             || self.file_search.is_some()
             || self.replace.is_some()
@@ -3003,73 +2973,12 @@ impl App {
         missing
     }
 
-    // -- the command palette --------------------------------------------------
-
-    /// Open the palette with an empty query, showing every command.
-    pub fn open_palette(&mut self) {
-        self.palette = Some(PaletteState::new());
-    }
-
-    /// Re-filter the palette for its current query.
-    fn refresh_palette(&mut self) {
-        let Some(palette) = &mut self.palette else {
-            return;
-        };
-        let table = Command::table();
-        palette.matches = if palette.query.trim().is_empty() {
-            (0..table.len()).collect()
-        } else {
-            // Match the name and the description, so "task" finds the command
-            // whose *description* mentions a checkbox.
-            let names: Vec<String> = table.iter().map(|spec| spec.name.to_string()).collect();
-            let mut order = files::fuzzy_match(&palette.query, &names);
-            let described: Vec<String> = table
-                .iter()
-                .map(|spec| format!("{} {}", spec.name, spec.description))
-                .collect();
-            let mut extra = files::fuzzy_match(&palette.query, &described);
-            for index in extra.drain(..) {
-                if !order.contains(&index) {
-                    order.push(index);
-                }
-            }
-            order
-        };
-        palette.selection = 0;
-    }
-
-    /// Move the palette selection.
-    fn palette_move(&mut self, delta: i32) {
-        let Some(palette) = &mut self.palette else {
-            return;
-        };
-        if palette.matches.is_empty() {
-            return;
-        }
-        let len = palette.matches.len() as i32;
-        palette.selection = (palette.selection as i32 + delta).rem_euclid(len) as usize;
-    }
-
-    /// Close the palette, leaving the reader exactly as it was.
-    pub fn close_palette(&mut self) {
-        self.palette = None;
-    }
-
-    /// The command the palette has selected, if any.
-    pub fn palette_command(&self) -> Option<Command> {
-        let palette = self.palette.as_ref()?;
-        palette
-            .matches
-            .get(palette.selection)
-            .map(|index| Command::table()[*index].command)
-    }
-
     // -- actions the command table performs ---------------------------------
 
     /// Ask to leave. `force` skips the unsaved-changes question entirely.
     ///
     /// The prompt is raised here rather than at the call site so that `q`,
-    /// `:q` and the palette all get the same rule.
+    /// `:q` and the `:` line all get the same rule.
     pub fn request_quit(&mut self, force: bool) -> bool {
         if force || !self.any_modified() {
             return true;
@@ -3854,33 +3763,6 @@ fn run_loop(
         {
             app.ensure_cursor_visible(area.height.saturating_sub(1) as usize, area.width as usize);
         }
-        let palette_rows: Vec<String> = app
-            .palette
-            .as_ref()
-            .map(|palette| {
-                palette
-                    .matches
-                    .iter()
-                    .map(|index| {
-                        let spec = &Command::table()[*index];
-                        // The key hint is right-aligned in the painter, but
-                        // keeping it in the text keeps one row per command.
-                        let keys = if spec.keys.is_empty() {
-                            String::new()
-                        } else {
-                            format!("   {}", spec.keys)
-                        };
-                        format!(":{:<16} {}{}", spec.name, spec.description, keys)
-                    })
-                    .collect()
-            })
-            .unwrap_or_default();
-        let palette_selection = app.palette.as_ref().map_or(0, |palette| palette.selection);
-        let palette_query = app
-            .palette
-            .as_ref()
-            .map(|palette| palette.query.clone())
-            .unwrap_or_default();
         let edit_statuses: Vec<EditStatus> = (0..app.views.len())
             .map(|index| app.edit_status_for(index))
             .collect();
@@ -4173,17 +4055,6 @@ fn run_loop(
                 );
                 let shown = search_line(&active_view.search);
                 paint_prompt(theme, prompt_area, &shown, frame.buffer_mut(), None);
-            } else if app.palette.is_some() {
-                paint_picker(
-                    theme,
-                    active_area,
-                    &palette_query,
-                    "type a command…",
-                    &palette_rows,
-                    palette_selection,
-                    frame.buffer_mut(),
-                    None,
-                );
             } else if app.picker.is_some() {
                 paint_picker(
                     theme,
@@ -4585,9 +4456,6 @@ fn dispatch(app: &mut App, key: KeyCode, modifiers: KeyModifiers, height: usize)
     }
     // An overlay owns the keys it understands; what it does not, the chords
     // that work everywhere still do.
-    if app.palette.is_some() {
-        return dispatch_palette(app, key, modifiers);
-    }
     if app.picker.is_some() {
         return dispatch_picker(app, key, modifiers);
     }
@@ -4655,7 +4523,6 @@ fn global_chord(app: &mut App, key: KeyCode, modifiers: KeyModifiers) -> bool {
             KeyCode::Char('s') => {
                 app.save_active();
             }
-            KeyCode::Char('p') => app.open_palette(),
             KeyCode::Char('o') => app.open_picker(),
             KeyCode::Char('g') => app.open_file_search(),
             KeyCode::Char('r') => app.open_replace(),
@@ -4690,7 +4557,8 @@ fn global_chord(app: &mut App, key: KeyCode, modifiers: KeyModifiers) -> bool {
         return false;
     }
     match key {
-        KeyCode::F(1) => app.open_palette(),
+        // Where every terminal program puts its help.
+        KeyCode::F(1) => app.open_help(),
         KeyCode::F(2) => app.toggle_mode(),
         KeyCode::F(3) => app.find_next(if shift { -1 } else { 1 }),
         KeyCode::F(6) => app.focus_window(if shift { -1 } else { 1 }),
@@ -4906,18 +4774,9 @@ fn dispatch_command(app: &mut App, key: KeyCode, modifiers: KeyModifiers) -> boo
 }
 
 /// Run a command and turn its outcome into the event loop's quit flag.
-///
-/// `Unavailable` closes the palette: an entry that cannot run right now
-/// should not leave the palette up claiming success.
+/// `Unavailable` - nothing to undo, say - is not a quit either.
 fn run_command(app: &mut App, command: Command) -> bool {
-    match command.run(app) {
-        Outcome::Quit => true,
-        Outcome::Done => false,
-        Outcome::Unavailable => {
-            app.palette = None;
-            false
-        }
-    }
+    matches!(command.run(app), Outcome::Quit)
 }
 
 /// The file-creation, replace-all and quit confirmations.
@@ -5004,41 +4863,6 @@ fn dispatch_links(app: &mut App, key: KeyCode, modifiers: KeyModifiers) -> bool 
         KeyCode::Char('s') if alt => app.follow_link(SplitMode::Split(Direction::Stacked)),
         KeyCode::Char('c') if ctrl => app.copy_selected_link(),
         KeyCode::Esc => app.links_open = false,
-        _ => return global_chord(app, key, modifiers),
-    }
-    false
-}
-
-/// Keys while the palette is up: type to filter, arrows to move, Enter to
-/// run, Esc to leave.
-fn dispatch_palette(app: &mut App, key: KeyCode, modifiers: KeyModifiers) -> bool {
-    match key {
-        KeyCode::Esc => app.close_palette(),
-        KeyCode::Enter => {
-            let Some(command) = app.palette_command() else {
-                app.close_palette();
-                return false;
-            };
-            // Close first: the command may want the whole screen.
-            app.close_palette();
-            return run_command(app, command);
-        }
-        KeyCode::Up => app.palette_move(-1),
-        KeyCode::Down => app.palette_move(1),
-        KeyCode::PageUp => app.palette_move(-10),
-        KeyCode::PageDown => app.palette_move(10),
-        KeyCode::Backspace => {
-            if let Some(palette) = &mut app.palette {
-                palette.query.pop();
-            }
-            app.refresh_palette();
-        }
-        KeyCode::Char(ch) if !modifiers.contains(KeyModifiers::CONTROL) => {
-            if let Some(palette) = &mut app.palette {
-                palette.query.push(ch);
-            }
-            app.refresh_palette();
-        }
         _ => return global_chord(app, key, modifiers),
     }
     false
@@ -5211,7 +5035,6 @@ mod tests {
     use super::ArgsAction;
     use super::Command;
     use super::Mode;
-    use super::PaletteState;
     use super::SplitMode;
     use super::dispatch;
     use super::resolve_args;
@@ -6206,11 +6029,11 @@ After
             ctrl(&mut app, 'r');
             assert!(app.replace.is_some());
             plain(&mut app, KeyCode::Esc);
+            // Ctrl-P means nothing since the palette went in milestone 12.
             ctrl(&mut app, 'p');
-            assert!(app.palette.is_some());
-            plain(&mut app, KeyCode::Esc);
+            assert!(!app.overlay_open());
             plain(&mut app, KeyCode::F(1));
-            assert!(app.palette.is_some());
+            assert!(app.help_open);
             plain(&mut app, KeyCode::Esc);
             // Still where it started.
             assert_eq!(app.active_view().mode.is_edit(), editing);
@@ -7045,146 +6868,21 @@ After
     }
 
     #[test]
-    fn the_palette_opens_showing_every_command() {
-        let mut app = open_app("palette", "# Title\n");
-        app.open_palette();
-        let palette = app.palette.as_ref().expect("open");
-        assert_eq!(palette.query, "");
-        assert_eq!(palette.matches.len(), Command::table().len());
-        assert_eq!(palette.selection, 0);
-        assert_eq!(app.palette_command(), Some(Command::Save));
-    }
-
-    #[test]
-    fn typing_filters_the_palette_by_name_and_description() {
-        let mut app = open_app("palette-filter", "# Title\n");
-        app.open_palette();
-        // By name. Name matches rank ahead of description matches, so the two
-        // commands literally called "save*" come first even though other
-        // descriptions also contain the letters.
-        for ch in "save".chars() {
-            dispatch(&mut app, KeyCode::Char(ch), KeyModifiers::NONE, 20);
-        }
-        let names: Vec<&str> = app
-            .palette
-            .as_ref()
-            .expect("open")
-            .matches
-            .iter()
-            .map(|index| Command::table()[*index].name)
-            .collect();
-        assert_eq!(&names[..2], &["save", "save-all"]);
-        // By description: "checkbox" appears only in a description.
-        app.palette = Some(PaletteState::new());
-        for ch in "checkbox".chars() {
-            dispatch(&mut app, KeyCode::Char(ch), KeyModifiers::NONE, 20);
-        }
-        let found = app
-            .palette
-            .as_ref()
-            .expect("open")
-            .matches
-            .iter()
-            .map(|index| Command::table()[*index].name)
-            .collect::<Vec<_>>();
-        assert_eq!(found, vec!["toggle-task"]);
-    }
-
-    #[test]
-    fn a_query_matching_nothing_leaves_the_palette_empty_rather_than_guessing() {
-        let mut app = open_app("palette-empty", "# Title\n");
-        app.open_palette();
-        for ch in "zzzzz".chars() {
-            dispatch(&mut app, KeyCode::Char(ch), KeyModifiers::NONE, 20);
-        }
-        assert!(app.palette.as_ref().expect("open").matches.is_empty());
-        assert_eq!(app.palette_command(), None);
-    }
-
-    #[test]
-    fn backspace_widens_the_filter_again() {
-        let mut app = open_app("palette-back", "# Title\n");
-        app.open_palette();
-        for ch in "sav".chars() {
-            dispatch(&mut app, KeyCode::Char(ch), KeyModifiers::NONE, 20);
-        }
-        let narrow = app.palette.as_ref().expect("open").matches.len();
-        dispatch(&mut app, KeyCode::Backspace, KeyModifiers::NONE, 20);
-        let wider = app.palette.as_ref().expect("open").matches.len();
-        assert!(wider > narrow, "{wider} should be wider than {narrow}");
-    }
-
-    #[test]
-    fn the_palette_selection_wraps_at_both_ends() {
-        let mut app = open_app("palette-wrap", "# Title\n");
-        app.open_palette();
-        let len = app.palette.as_ref().expect("open").matches.len();
-        dispatch(&mut app, KeyCode::Up, KeyModifiers::NONE, 20);
-        assert_eq!(app.palette.as_ref().expect("open").selection, len - 1);
-        dispatch(&mut app, KeyCode::Down, KeyModifiers::NONE, 20);
-        assert_eq!(app.palette.as_ref().expect("open").selection, 0);
-    }
-
-    #[test]
-    fn enter_runs_the_selected_command_and_closes() {
-        let mut app = open_app("palette-run", "# Title\n\nBody.\n");
-        // "toggle-wrap" flips the focused view's wrap.
-        app.open_palette();
-        for ch in "wrap".chars() {
-            dispatch(&mut app, KeyCode::Char(ch), KeyModifiers::NONE, 20);
-        }
-        assert_eq!(app.palette_command(), Some(Command::ToggleWrap));
-        let before = app.active_view().wrap;
-        dispatch(&mut app, KeyCode::Enter, KeyModifiers::NONE, 20);
-        assert!(app.palette.is_none(), "the palette should close");
-        assert_eq!(app.active_view().wrap, !before);
-    }
-
-    #[test]
-    fn escape_closes_the_palette_without_running_anything() {
-        let mut app = open_app("palette-esc", "# Title\n");
-        app.open_palette();
-        for ch in "wrap".chars() {
-            dispatch(&mut app, KeyCode::Char(ch), KeyModifiers::NONE, 20);
-        }
-        let before = app.active_view().wrap;
-        dispatch(&mut app, KeyCode::Esc, KeyModifiers::NONE, 20);
-        assert!(app.palette.is_none());
-        assert_eq!(app.active_view().wrap, before);
-    }
-
-    #[test]
-    fn a_palette_command_that_cannot_run_closes_instead_of_pretending() {
-        let mut app = open_app("palette-unavailable", "Just prose.\n");
-        // Undo with nothing to undo, reached through the palette.
-        assert!(!app.active_buffer().history.can_undo());
-        app.open_palette();
-        for ch in "undo".chars() {
-            dispatch(&mut app, KeyCode::Char(ch), KeyModifiers::NONE, 20);
-        }
-        assert_eq!(app.palette_command(), Some(Command::Undo));
-        dispatch(&mut app, KeyCode::Enter, KeyModifiers::NONE, 20);
-        assert!(app.palette.is_none());
-    }
-
-    #[test]
     fn the_quit_command_raises_the_prompt_rather_than_leaving() {
-        let mut app = open_app("palette-quit", "# Title\n");
+        let mut app = open_app("colon-quit", "# Title\n");
         app.set_mode(Mode::Edit);
         app.insert_char('X');
         app.set_mode(Mode::Reading);
-        app.open_palette();
+        dispatch(&mut app, KeyCode::Char(':'), KeyModifiers::NONE, 20);
         for ch in "quit".chars() {
             dispatch(&mut app, KeyCode::Char(ch), KeyModifiers::NONE, 20);
         }
-        assert_eq!(app.palette_command(), Some(Command::Quit));
-        dispatch(&mut app, KeyCode::Enter, KeyModifiers::NONE, 20);
-        assert!(app.palette.is_none());
+        assert!(!dispatch(&mut app, KeyCode::Enter, KeyModifiers::NONE, 20));
         assert!(app.confirm_quit, "quitting with edits must still ask");
     }
 
     #[test]
-    fn the_colon_line_runs_the_same_commands_as_the_palette() {
+    fn the_colon_line_runs_a_command_by_name() {
         let mut app = open_app("parity-colon", "# Title\n");
         let before = app.active_view().wrap;
         dispatch(&mut app, KeyCode::Char(':'), KeyModifiers::NONE, 20);
@@ -7559,8 +7257,7 @@ After
             .display_row_for_logical(definition)
             .expect("the definition has a display row");
 
-        // No key of its own since milestone 9: the palette's
-        // `footnote-jump`, which runs this.
+        // `footnote-jump`, which Alt-J runs since milestone 12.
         app.jump_footnote();
         assert_eq!(
             app.active_view().scroll,
