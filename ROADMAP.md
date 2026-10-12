@@ -1350,6 +1350,55 @@ plan's, plus one for a defect found on the way. What the build settled:
   and a drag into `gamma` marking `beta gamma`. The unit tests: 537, from
   527.
 
+### Milestone 15 - Small things
+
+**Started 2026-10-12**, on Shawn's "keep it rolling" after the milestone 14
+report, which is taken as that milestone's approval and as leave to pick
+the next from the handoff's list without asking. The taste items on that
+list - the menu covering or pushing the tabs, a shared edge between boxes,
+whether the tab row is wanted at all - are his to call and wait for him.
+What is left is small and each item is a thing that does nothing or shows
+nothing where it should, so they are one milestone.
+
+1. The help wraps. On a screen narrower than its widest row the help
+   window cut every row at its border, so a narrow terminal lost the end
+   of each action. `HelpPage::wrapped(width)` lays a page out for a text
+   width: the key column padded as before, the action column wrapped at
+   what is left and its continuation rows indented under it, so the two
+   columns stay two columns. `lines()` is `wrapped` at no width, for
+   `--help`. `help_box` sizes the window by the wrapped count at the width
+   it has chosen, so a wrapped page is as tall as it needs to be up to the
+   screen; `help_last_row` and the painter read the same count, from the
+   same width, so `End` reaches the last wrapped row and no further. A
+   text width too narrow to hold the key column and ten columns of action
+   cuts as before: there is nothing to wrap into.
+2. A status message shows while an overlay is open. Every overlay is a
+   box, and a box has a bottom edge with nothing in it: the message goes
+   there - `Copied: ...` under the links when `Ctrl-C` copies one, `wrote
+   ...` under whatever is up when `Ctrl-S` saves behind it. The help's
+   bottom edge shows the message in place of its hint while one stands.
+   The list painters, the stats and the help take the hint as an argument;
+   the frame hands them the message or nothing. It clears on the next key,
+   as it does everywhere.
+3. The wheel over an open menu moves its highlight, a row per notch,
+   stopping at the ends as it does over a list. It did nothing.
+4. A drag over a list overlay moves its selection to the row under the
+   pointer, so a press that slides down the picker lands where it is
+   released; releasing activates nothing, as a release never does. The
+   help and the stats ignore a drag.
+5. Docs: MANUAL's help paragraph and mouse section, HANDOFF, this file.
+6. **Done when:** the gate is green with the help goldens re-blessed where
+   the Commands page at 60 columns now wraps, and in a pty the help at 40
+   columns shows every action whole over more rows, `Alt-L` then `Ctrl-C`
+   shows `Copied: ...` in the links box's bottom edge, the wheel over the
+   File menu moves its highlight, and a press on the picker's first row
+   dragged to its third leaves the third selected.
+
+Left out, deliberately: wrapping the key column (a key is short by
+construction); a message row of its own under an overlay (the edge is
+there); the search bar, which is a row and not a box and shows its own
+text.
+
 ## Open items
 
 - Parser: **comrak, settled during Milestone 1.** comrak 0.56.0 with `default-features = false` (the default features drag in a CLI, syntect-onig — a C regex build — and bon; none needed). Its AST has source positions on every node plus alerts/callouts, wiki links and math nodes that later milestones use. ratatui pinned to the 0.29 series for its stable, classic API; the 0.30 rewrite (no_std core, Termina) is a future upgrade item.
