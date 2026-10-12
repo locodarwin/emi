@@ -1149,33 +1149,63 @@ the build settled:
   beside a boxed document; the editor with a selection and `SELECT` in
   the bottom edge; the outline's box lit by `F6`.
 
-### Milestone 13 - An Alt menu bar (planned, not started)
+### Milestone 13 - An Alt menu bar
 
-Was milestone 12 until the asks above came in; the plan is unchanged and
-below. With the palette gone and every command on a key, the bar is for
-finding the keys rather than for reaching the commands, which is still the
-reason Shawn chose it.
+**Chosen by Shawn on 2026-10-12** with milestone 11, "maybe we need an
+ALT-based menu system for this app", and **started 2026-10-12** once
+milestones 10-12 were approved. Two questions settled with him first, both
+by the recommended answer: the menus win their `Alt` letters, so the three
+commands on them move (`Alt-F` frontmatter to `Alt-M`, `Alt-V` split-right
+to `Alt-R`, `Alt-W` wrap to `Alt-Z`; `Alt-S` stays split-below); and the
+bar takes a row of its own above the tabs, which `menu = false` in the
+config takes back. With the palette gone and every command on a key, the
+bar is for finding the keys, not for reaching the commands: every item
+shows its key.
 
-Planned in outline; the details are to be settled with Shawn before any
-code, as every milestone's are.
-
-- A menu bar as the screen's top row, above the tab bar: `File  Edit
-  View  Go  Window  Help`, each with one letter underlined. `F10` or
-  `Alt-<letter>` opens that menu as a drop-down box under its name;
-  `Left`/`Right` move between menus, `Up`/`Down` within one, `Enter` runs
-  the item, `Esc` closes. Each item shows its command and its chord, so the
-  menu teaches the keys. A menu is a list of `command::Spec` names, so
-  anything added to the command table can be put in a menu by name, and
-  the manual test can hold every menu item to the table.
-- The `Alt` letters the menus take - `F`, `E`, `V`, `G`, `W`, `H` - move
-  their current commands: `Alt-F` frontmatter, `Alt-V` split right, `Alt-W`
-  wrap go to other chords or live only in the menus. To be settled with
-  Shawn: which, and whether `Alt-S` (split below) stays.
-- The bar costs a row. A `menu = false` config key keeps the row and the
-  `Alt` letters for whoever has no use for them.
-- The mouse: a click on a menu name opens it, on an item runs it.
-- Out of scope: nested submenus, a menu per overlay, accelerator letters
-  inside an open menu beyond `Up`/`Down`/`Enter`.
+1. The bar and the menus. Row 0 is `File  Edit  View  Go  Window  Help`,
+   each name with its mnemonic letter underlined; the tab bar moves to row
+   1 and the windows below it (`MENU_HEIGHT`, 1 or 0 by the config). A
+   menu is a list of command names from the table, in `MENUS` in `app.rs`,
+   so an item is `spec.description` and `spec.keys` and the manual test
+   can hold every item to the table:
+   - File: picker, browser, save, save-all, export-html, export-pdf,
+     save-session, clear-session, quit.
+   - Edit: edit, undo, redo, cut, copy, paste, select-all, delete-line,
+     search, find-next, find-previous, replace.
+   - View: toggle-wrap, toggle-frontmatter, outline, links, stats,
+     image-path, theme-next.
+   - Go: next-heading, previous-heading, footnote-jump, top, bottom,
+     next-view, previous-view, cross-file-search.
+   - Window: split-below, split-right, close-window, keep-only,
+     next-window, previous-window, taller, shorter, wider, narrower,
+     equalize.
+   - Help: help.
+   `App::menu: Option<MenuState { index, selection }>`. `Alt-<letter>`
+   opens that menu from anywhere, `F10` (a `menu` command, so rebindable)
+   the first; `Left`/`Right` move between menus, `Up`/`Down` (`Home`/`End`)
+   within one, `Enter` runs the item through `run_command` and closes,
+   `Esc` closes, another `Alt` letter switches. A letter does nothing, as
+   nowhere else. A menu is checked first in `dispatch` after the
+   confirmations: it is on top of everything.
+2. Painting. The bar in `Tab`/`TabActive` with the mnemonic underlined;
+   the open menu a `paint_box` dropdown under its name, items as
+   `description` padded and `keys` right-aligned, the selection in
+   `PickerActive`, clipped to the screen. Painted last, over everything;
+   no picture draws while a menu is open. A golden of the bar with the
+   File menu open, and one of the bar closed.
+3. The mouse: a press on a name opens that menu (or closes it if open),
+   on an item runs it, anywhere else closes the menu and is otherwise
+   ignored. The tab row is row 1 now; `Frame` learns the bar.
+4. The moves: `Alt-M` frontmatter, `Alt-R` split-right, `Alt-Z` wrap, in
+   the table, the dispatchers (the links list's `Alt-V` follows into a
+   split becomes `Alt-R` too), the help pages, the docs, the tests.
+5. Docs: MANUAL (the screen, a menu section, every moved key), README,
+   CONFIG_EXAMPLES (`menu`), HANDOFF, this file.
+6. **Done when:** the gate is green, every menu item names a command the
+   table has, and in a pty the bar is row 0, `Alt-F` drops the File menu
+   with keys beside the items, `Right` moves to Edit, `Down` and `Enter`
+   run an item, `Esc` closes, `F10` opens, `menu = false` loses the row,
+   and `Alt-Z` toggles wrap.
 
 ## Open items
 
