@@ -1625,6 +1625,47 @@ plan's plus the docs. What the build found and settled:
 - The gate: 551 unit tests (from 545), 32 golden functions, 4 manual
   checks, three ignored (the corpus, the embed timing, the large file).
 
+### Milestone 18 - Headings that look like headings, lists that sit in
+
+**Asked by Shawn on 2026-10-12**, after using the binary: "one thing that
+bothers me is the headings rendering - there's nothing that indicates a
+heading relative to other text. and I feel like bulleted lists should be
+indented a slight bit." Milestones 16 and 17 were not approved in words
+before this arrived; the ask is taken as the next brief and their
+approval as still open.
+
+What the reader shows today: a heading is its text alone, in a bold
+colour per level, and a list's markers start at the margin. Bold and
+colour are all a terminal and its font may not make much of, and the
+outline knows the heading's level while the page does not say it.
+
+1. A heading carries its marks. The row is `# Title`, `## Section`,
+   `### Sub` - the marks and a space in the heading's own role before the
+   text - so the level is on the page and a heading reads as one even
+   where bold is faint. The outline's entries, the `![[note#Heading]]`
+   sections, the search for `^## ` and the HTML export are from the
+   heading's text or the source and do not change; a search hit in a
+   heading row lands one span later, which the painter already handles.
+2. A top-level list sits two columns in. `LIST_INDENT` (2) is added to the
+   indent of a list at depth zero, so `• item`, `1. item` and `☐ task`
+   start at column 2 and their text at 4; a nested list hangs under its
+   parent's text as it does now, two columns deeper only because its
+   parent moved. Inside a blockquote or a callout the two columns come
+   after the `> ` or `▌` marker. `Ctx` gains a `list_depth`.
+3. The goldens: nearly every one has a heading, and several have a list.
+   Regenerate, then **read the diff**: marks on every heading row, two
+   columns on every top-level marker, nothing else.
+4. Docs: MANUAL's reading section says what a heading and a list look
+   like; the screen diagram; this file's feature list; HANDOFF.
+5. **Done when:** the gate is green with the goldens re-blessed and read,
+   and in a pty `# A` stands over `  • item` with `     • nested` under
+   it.
+
+Considered and held back: a rule under level-one and level-two headings,
+as setext headings draw them. Marks alone may be enough; if Shawn still
+finds a heading hard to spot, the rule is the next step and is one row in
+`render_one`'s heading arm.
+
 ## Open items
 
 - Parser: **comrak, settled during Milestone 1.** comrak 0.56.0 with `default-features = false` (the default features drag in a CLI, syntect-onig — a C regex build — and bon; none needed). Its AST has source positions on every node plus alerts/callouts, wiki links and math nodes that later milestones use. ratatui pinned to the 0.29 series for its stable, classic API; the 0.30 rewrite (no_std core, Termina) is a future upgrade item.
