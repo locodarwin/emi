@@ -205,7 +205,7 @@ and an estimated reading time at about 200 words a minute. Any key closes it.
 | `Alt-S` | split: a new window below, on the same file |
 | `Alt-R` | split: a new window to the right |
 | `F6`, `Shift-F6` | focus the next, previous window |
-| `Ctrl-W` | close the focused window |
+| `Ctrl-W` | close the focused window; the last one asks as `Ctrl-Q` does, and the only window on a file with unsaved edits stays, with a message |
 | `Alt-O` | keep only the focused window |
 | `Alt-=`, `Alt--` | the focused window taller, shorter |
 | `Alt-.`, `Alt-,` | the focused window wider, narrower |
@@ -373,7 +373,7 @@ file; most have a key already.
 | `:export-pdf`, `:export pdf` | `F8` | write this file as a PDF, through a converter |
 | `:next-view`, `:previous-view` | `Ctrl-PgDn`, `Ctrl-PgUp` (`Tab`, `Shift-Tab` in the reader) | focus the next, previous view |
 | `:split-below`, `:split-right` | `Alt-S`, `Alt-R` | split the window |
-| `:close-window` | `Ctrl-W` | close the focused window |
+| `:close-window` | `Ctrl-W` | close the focused window (the last one quits, asking about unsaved edits; a window holding the only copy of unsaved edits stays) |
 | `:keep-only` | `Alt-O` | close every other window |
 | `:next-window`, `:previous-window` | `F6`, `Shift-F6` | focus the next, previous window |
 | `:equalize` | `Alt-0` | make every window the same size |

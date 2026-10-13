@@ -1572,6 +1572,59 @@ Left out, deliberately: a fuzz that writes files or the clipboard; a fuzz
 over the pty driver (slow, and the dispatchers are the surface); property
 tests for the parser (comrak's, not emi's).
 
+**Built 2026-10-12, the day it was planned**, in one commit after the
+plan's plus the docs. What the build found and settled:
+
+- **The corpus is clean**: 118 files under `~`, 2031 under
+  `~/.cargo/registry/src`, 603 under `/usr/share/doc`, 2752 in all, no
+  failure at any stage, the slowest file 39ms (this repository's embed
+  fixture).
+- **The key fuzz found one defect on its first seed**: `Shift-Up` then
+  `Ctrl-Z` left the anchor on a column the restored line no longer had.
+  Reading `restore` and `commit_edit` for it found the same family in a
+  second window on the file, whose cursor nobody clamped after an edit in
+  the first. `settle_views` now clamps every view of an edited buffer and
+  drops an anchor that lands on its cursor; undo and redo drop the
+  selection, as every editor does. 150 seeds of 300 keys are clean.
+- **The mouse fuzz found three.** A press then `Ctrl-W` left `Drag::Text`
+  naming the closed window's index (`close_active` ends the drag). The
+  Window menu's `close` on the last window, by mouse, emptied the views
+  and the loop went on: `Command::CloseWindow` dropped `close_active`'s
+  quit, so `:close-window` and the menu by keyboard had it too, and
+  `dispatch_mouse` dropped `run_command`'s, so a mouse could never quit
+  through a menu; both report it and the loop stops. And reading
+  `close_active` for that found the worst: it dropped a modified buffer's
+  edits without a word, on the last window or on the only window of a
+  file. The last window now goes through `request_quit`, the quit prompt
+  and all; the only window on a modified buffer stays, with `x.md has
+  unsaved changes: Ctrl-S saves them, Ctrl-Q quits` in the status. A
+  prompt of its own (save and close, close anyway, cancel) was the
+  alternative and would be a reasonable ask; refusing is the smaller
+  change and loses nothing. 100 seeds of 300 events are clean.
+- **The four fixes went in one commit with the fuzzers**, against the
+  convention of one commit per defect, because each was made against the
+  running fuzz in one working tree and the close fixes share a function;
+  the commit message names each. Recorded so the convention is bent
+  knowingly and not forgotten.
+- **The 220,000-line file**, in release, on an AMD Ryzen AI MAX+ 395:
+  open 272ms; layout at 100 columns 131ms; fifty `PgDn` 4µs; entering the
+  editor 0.7ms; fifty typed characters 1.41s; fifty undos 1.30s; back to
+  the reader 260ms. Nothing a user waits a second on, so nothing is a
+  defect by the plan's rule; but **28ms a keystroke** on a file that size
+  is the cost of the history's design, which snapshots the whole text
+  before every step (`History::push`, capped at `limit` steps) and
+  rebuilds the source layout of every window on the buffer
+  (`rederive_buffer`). On a 4MB file that is two copies of 4MB and a
+  220,000-row layout per keystroke; the cap bounds the memory at `limit`
+  copies. A diff-based history would be the fix if a file that size is
+  ever edited in emi; nobody has asked, and a note is a reader first.
+- **`Ctrl-K` writes the clipboard**, as a cut does, so the key fuzz prints
+  an OSC 52 escape into the test output. Harmless, and the line stays in
+  the fuzz because deleting lines through wide text is worth more than a
+  clean log.
+- The gate: 551 unit tests (from 545), 32 golden functions, 4 manual
+  checks, three ignored (the corpus, the embed timing, the large file).
+
 ## Open items
 
 - Parser: **comrak, settled during Milestone 1.** comrak 0.56.0 with `default-features = false` (the default features drag in a CLI, syntect-onig — a C regex build — and bon; none needed). Its AST has source positions on every node plus alerts/callouts, wiki links and math nodes that later milestones use. ratatui pinned to the 0.29 series for its stable, classic API; the 0.30 rewrite (no_std core, Termina) is a future upgrade item.
