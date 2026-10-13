@@ -606,8 +606,14 @@ impl Command {
                 Outcome::Done
             }
             Command::CloseWindow => {
-                app.close_active();
-                Outcome::Done
+                // The last window closing is a quit, and the loop has to
+                // hear it: dropped here, `:close-window` and the Window
+                // menu left the loop drawing a workspace with no views.
+                if app.close_active() {
+                    Outcome::Quit
+                } else {
+                    Outcome::Done
+                }
             }
             Command::KeepOnly => {
                 app.keep_only();

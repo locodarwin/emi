@@ -1068,13 +1068,40 @@ impl App {
     }
 
     /// Close the active view (and its window, if it has one). Returns `true`
-    /// when that was the last view, so the caller should quit.
+    /// when that was the last view and nothing is unsaved, so the caller
+    /// should quit.
+    ///
+    /// Closing the last window is quitting, and goes through the quit
+    /// prompt when anything is unsaved. Closing the only window on a buffer
+    /// with unsaved edits is refused with a message that says how to keep
+    /// or drop them, since a window close is not where anyone expects to
+    /// lose work. Until milestone 17 both dropped the edits without a word.
     pub fn close_active(&mut self) -> bool {
         if self.views.is_empty() {
             return true;
         }
+        if self.views.len() == 1 {
+            return self.request_quit(false);
+        }
         let removed = self.active;
         let removed_buffer = self.views[removed].buffer;
+        let only_window = self
+            .views
+            .iter()
+            .filter(|view| view.buffer == removed_buffer)
+            .count()
+            == 1;
+        if only_window && self.buffers[removed_buffer].modified {
+            self.status_message = Some(format!(
+                "{} has unsaved changes: Ctrl-S saves them, Ctrl-Q quits",
+                file_name(&self.buffers[removed_buffer].path)
+            ));
+            return false;
+        }
+        // A drag in progress was over this window, or over one whose index
+        // is about to change; either way it has nothing left to hold.
+        // Found by the milestone 17 mouse fuzz.
+        self.drag = None;
         let tree_empty = self.tree.remove_leaf(removed);
         self.views.remove(removed);
         self.tree.shift_down(removed);
@@ -3383,6 +3410,27 @@ impl App {
         self.buffers[buffer_index].sync_modified();
         self.rederive_buffer(buffer_index);
         self.views[self.active].cursor = cursor_after;
+        self.settle_views(buffer_index);
+    }
+
+    /// Pull every view of a buffer back inside its text after the text
+    /// changed under them: a second window on the file keeps its own
+    /// cursor and anchor, and an edit or an undo in the first can leave
+    /// them past the end. An anchor that lands on the cursor is no
+    /// selection and is dropped. Found by the milestone 17 fuzz.
+    fn settle_views(&mut self, buffer_index: usize) {
+        let text = self.buffers[buffer_index].text.clone();
+        for view in self
+            .views
+            .iter_mut()
+            .filter(|view| view.buffer == buffer_index)
+        {
+            view.cursor = view.cursor.clamp(&text);
+            view.anchor = view
+                .anchor
+                .map(|anchor| anchor.clamp(&text))
+                .filter(|anchor| *anchor != view.cursor);
+        }
     }
 
     /// Walk the focused buffer's history back one step.
@@ -3434,7 +3482,11 @@ impl App {
         self.buffers[buffer_index].sync_modified();
         self.rederive_buffer(buffer_index);
         self.views[self.active].cursor = cursor_after;
+        // The selection was over the text that just changed; nothing it
+        // covered is still what it covered. Every editor drops it here.
+        self.views[self.active].anchor = None;
         self.clamp_cursor();
+        self.settle_views(buffer_index);
     }
 
     /// Type one character at the cursor.
@@ -4422,7 +4474,9 @@ fn run_loop(
             }
             Event::Mouse(mouse) => {
                 app.status_message = None;
-                dispatch_mouse(app, mouse, &frame);
+                if dispatch_mouse(app, mouse, &frame) {
+                    break;
+                }
             }
             Event::Resize(..) => {}
             _ => {}
@@ -4456,14 +4510,17 @@ struct Frame<'a> {
     overlay: Option<Rect>,
 }
 
-/// Route a mouse event. A mouse cannot quit emi, so this returns nothing.
-fn dispatch_mouse(app: &mut App, mouse: MouseEvent, frame: &Frame) {
-    dispatch_mouse_at(app, mouse, frame, Instant::now());
+/// Route a mouse event. Returns whether emi should quit: a mouse can, by
+/// running `quit` or the last window's `close` from a menu. The result
+/// was dropped until the milestone 17 fuzz closed the last window from
+/// the Window menu and left the loop drawing a workspace with no views.
+fn dispatch_mouse(app: &mut App, mouse: MouseEvent, frame: &Frame) -> bool {
+    dispatch_mouse_at(app, mouse, frame, Instant::now())
 }
 
 /// `dispatch_mouse` with the clock as an argument, so a test can decide
 /// whether two presses were a double-click.
-fn dispatch_mouse_at(app: &mut App, mouse: MouseEvent, frame: &Frame, now: Instant) {
+fn dispatch_mouse_at(app: &mut App, mouse: MouseEvent, frame: &Frame, now: Instant) -> bool {
     let (column, row) = (mouse.column, mouse.row);
     let menu_h = app.menu_height() as u16;
     // The menus are on top of everything. A press on a title opens or
@@ -4474,7 +4531,7 @@ fn dispatch_mouse_at(app: &mut App, mouse: MouseEvent, frame: &Frame, now: Insta
             && let Some(index) = ui::menu_at(&titles, frame.width as usize, column as usize)
         {
             app.open_menu(index);
-            return;
+            return false;
         }
         if let Some(menu) = app.menu {
             if let Some(area) = frame.menu
@@ -4488,12 +4545,12 @@ fn dispatch_mouse_at(app: &mut App, mouse: MouseEvent, frame: &Frame, now: Insta
                 if let Some(name) = MENUS[menu.index].2.get(index)
                     && let Some(command) = Command::parse(name)
                 {
-                    run_command(app, command);
+                    return run_command(app, command);
                 }
             } else {
                 app.menu = None;
             }
-            return;
+            return false;
         }
     } else if let Some(mut menu) = app.menu {
         // The wheel moves the highlight a row per notch, stopping at the
@@ -4507,7 +4564,7 @@ fn dispatch_mouse_at(app: &mut App, mouse: MouseEvent, frame: &Frame, now: Insta
             _ => {}
         }
         app.menu = Some(menu);
-        return;
+        return false;
     }
     // While an overlay is up the mouse talks to it, as the keys do. The
     // document underneath is not what either is talking to, and a click
@@ -4515,7 +4572,7 @@ fn dispatch_mouse_at(app: &mut App, mouse: MouseEvent, frame: &Frame, now: Insta
     // on screen to show it.
     if app.overlay_open() {
         overlay_mouse(app, mouse, frame);
-        return;
+        return false;
     }
     match mouse.kind {
         // The wheel scrolls whatever the pointer is over and does not take
@@ -4523,14 +4580,14 @@ fn dispatch_mouse_at(app: &mut App, mouse: MouseEvent, frame: &Frame, now: Insta
         // do.
         MouseEventKind::ScrollDown | MouseEventKind::ScrollUp => {
             let Some(&(view, area)) = leaf_at(frame.leaves, column, row) else {
-                return;
+                return false;
             };
             let down = mouse.kind == MouseEventKind::ScrollDown;
             app.scroll_view_by(view, down, WHEEL_STEP, content_height(area));
         }
         MouseEventKind::Down(MouseButton::Left) => {
             if row < menu_h {
-                return;
+                return false;
             }
             if row < menu_h + app.tab_height() as u16 {
                 if let Some(tab) =
@@ -4538,7 +4595,7 @@ fn dispatch_mouse_at(app: &mut App, mouse: MouseEvent, frame: &Frame, now: Insta
                 {
                     app.select_view(tab);
                 }
-                return;
+                return false;
             }
             // A press on an outline entry jumps to its heading, and leaves
             // the keys where they were.
@@ -4558,17 +4615,17 @@ fn dispatch_mouse_at(app: &mut App, mouse: MouseEvent, frame: &Frame, now: Insta
                         app.jump_to_heading(index);
                     }
                 }
-                return;
+                return false;
             }
             // A press on a border takes hold of it. The border is the only
             // thing on screen that is not part of a window, so there is
             // nothing else this could have meant.
             if let Some(index) = border_at(frame.borders, column, row) {
                 app.drag = Some(Drag::Border(index));
-                return;
+                return false;
             }
             let Some(&(view, area)) = leaf_at(frame.leaves, column, row) else {
-                return;
+                return false;
             };
             // The focus moves first, so a link opens in the window that was
             // clicked rather than in whichever one happened to be focused.
@@ -4581,7 +4638,7 @@ fn dispatch_mouse_at(app: &mut App, mouse: MouseEvent, frame: &Frame, now: Insta
                 || column < inner.x
                 || column >= inner.x + inner.width
             {
-                return;
+                return false;
             }
             if app.views[view].mode.is_edit() {
                 let shift = mouse.modifiers.contains(KeyModifiers::SHIFT);
@@ -4618,6 +4675,7 @@ fn dispatch_mouse_at(app: &mut App, mouse: MouseEvent, frame: &Frame, now: Insta
         MouseEventKind::Up(MouseButton::Left) => app.drag = None,
         _ => {}
     }
+    false
 }
 
 /// The mouse while an overlay is up. A press on a list row selects it and a
@@ -9342,5 +9400,473 @@ After
         );
         assert_eq!(app.active, 0);
         let _ = std::fs::remove_file(path);
+    }
+
+    // -- milestone 17: hardening -------------------------------------------
+
+    /// A xorshift64, so a fuzz run is repeatable from its seed and a
+    /// failure can be replayed.
+    struct Rng(u64);
+
+    impl Rng {
+        fn new(seed: u64) -> Rng {
+            Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1)
+        }
+
+        fn next(&mut self) -> u64 {
+            let mut x = self.0;
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            self.0 = x;
+            x
+        }
+
+        fn below(&mut self, n: usize) -> usize {
+            (self.next() % n as u64) as usize
+        }
+
+        fn pick<T: Copy>(&mut self, items: &[T]) -> T {
+            items[self.below(items.len())]
+        }
+    }
+
+    /// The editor keys a fuzz may press: everything that moves or edits
+    /// and nothing that reaches the disk, the clipboard or the quit
+    /// prompt.
+    fn random_editor_key(rng: &mut Rng) -> (KeyCode, KeyModifiers) {
+        const CHARS: &[char] = &[
+            'a', 'b', ' ', 'c', 'x', '\t', '-', '*', '#', '>', '[', ']', '(', ')', '`', 'é', '日',
+            '👨', '\u{200d}', '0', '\n',
+        ];
+        const MODS: &[KeyModifiers] = &[
+            KeyModifiers::NONE,
+            KeyModifiers::SHIFT,
+            KeyModifiers::CONTROL,
+            KeyModifiers::CONTROL.union(KeyModifiers::SHIFT),
+        ];
+        match rng.below(10) {
+            0..=3 => (KeyCode::Char(rng.pick(CHARS)), KeyModifiers::NONE),
+            4 | 5 => (
+                rng.pick(&[KeyCode::Left, KeyCode::Right, KeyCode::Up, KeyCode::Down]),
+                rng.pick(MODS),
+            ),
+            6 => (
+                rng.pick(&[
+                    KeyCode::Home,
+                    KeyCode::End,
+                    KeyCode::PageUp,
+                    KeyCode::PageDown,
+                ]),
+                rng.pick(&[KeyModifiers::NONE, KeyModifiers::SHIFT]),
+            ),
+            7 => (
+                rng.pick(&[
+                    KeyCode::Backspace,
+                    KeyCode::Delete,
+                    KeyCode::Enter,
+                    KeyCode::Tab,
+                ]),
+                KeyModifiers::NONE,
+            ),
+            _ => (
+                KeyCode::Char(rng.pick(&['a', 'k', 'z', 'y', 'z'])),
+                KeyModifiers::CONTROL,
+            ),
+        }
+    }
+
+    /// The text every fuzz starts from: tabs, a wide character, an emoji
+    /// cluster, an empty line and a line with no newline after it.
+    const FUZZ_TEXT: &str = "# Title\n\n\tindented\ttabs\nwide 日本語 text and 👨‍👩‍👧 family\n\n- item\n- item two\n\n```rust\nfn x() {}\n```\nlast line";
+
+    /// Every view's cursor and anchor inside its text, and the focus on a
+    /// view that exists.
+    fn check_invariants(app: &App, context: &dyn Fn() -> String) {
+        assert!(
+            app.active < app.views.len(),
+            "focus off the end: {}",
+            context()
+        );
+        for (index, view) in app.views.iter().enumerate() {
+            let text = &app.buffers[view.buffer].text;
+            assert_eq!(
+                view.cursor.clamp(text),
+                view.cursor,
+                "view {index} cursor off the text: {}",
+                context()
+            );
+            if let Some(anchor) = view.anchor {
+                assert_eq!(
+                    anchor.clamp(text),
+                    anchor,
+                    "view {index} anchor off the text: {}",
+                    context()
+                );
+            }
+        }
+        if let Some(Drag::Text { view, .. }) = app.drag {
+            assert!(
+                view < app.views.len(),
+                "drag names a view that is gone: {}",
+                context()
+            );
+        }
+    }
+
+    #[test]
+    fn random_editing_never_panics_and_undo_returns_to_the_start() {
+        for seed in 0..150u64 {
+            let (mut app, path) = open_one("fuzz-keys", FUZZ_TEXT);
+            app.set_mode(Mode::Edit);
+            let original = app.active_buffer().text.clone();
+            let mut rng = Rng::new(seed);
+            let mut log: Vec<(KeyCode, KeyModifiers)> = Vec::new();
+            let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                for _ in 0..300 {
+                    let (code, modifiers) = random_editor_key(&mut rng);
+                    log.push((code, modifiers));
+                    dispatch(&mut app, code, modifiers, 8);
+                    check_invariants(&app, &|| format!("seed {seed} after {log:?}"));
+                }
+            }));
+            assert!(outcome.is_ok(), "seed {seed} panicked after {log:?}");
+            undo_times(&mut app, 400);
+            assert_eq!(
+                app.active_buffer().text,
+                original,
+                "seed {seed}: undo did not return to the start after {log:?}"
+            );
+            let _ = std::fs::remove_file(path);
+        }
+    }
+
+    #[test]
+    fn random_clicks_never_panic_whatever_is_open() {
+        let root = temp_tree(&["a.md", "sub/b.md", "c.md"]);
+        std::fs::write(
+            root.join("a.md"),
+            FUZZ_TEXT.replace("- item two", "- [link](c.md) and [[b]]"),
+        )
+        .expect("write");
+        for seed in 0..100u64 {
+            let mut app = App::open(&root.join("a.md")).expect("open a");
+            app.config.menu = true;
+            app.split(SplitMode::Split(Direction::SideBySide));
+            let tree_area = Rect::new(0, 1, 60, 9);
+            let outline = Some(Rect::new(59, 1, 21, 9));
+            let help_box = ui::help_box(Rect::new(0, 0, 80, 24), &help_pages());
+            let mut rng = Rng::new(seed);
+            let mut log: Vec<String> = Vec::new();
+            let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                let mut now = std::time::Instant::now();
+                for _ in 0..300 {
+                    // Every so often a key opens or closes something, so the
+                    // mouse meets every overlay and the editor.
+                    if rng.below(6) == 0 {
+                        let (code, modifiers) = match rng.below(9) {
+                            0 => (KeyCode::Char('o'), KeyModifiers::CONTROL),
+                            1 => (KeyCode::Char('l'), KeyModifiers::CONTROL),
+                            2 => (KeyCode::Char('b'), KeyModifiers::ALT),
+                            3 => (KeyCode::Char('?'), KeyModifiers::CONTROL),
+                            4 => (KeyCode::Char('f'), KeyModifiers::ALT),
+                            5 => (KeyCode::Enter, KeyModifiers::NONE),
+                            6 => (KeyCode::Esc, KeyModifiers::NONE),
+                            7 => (KeyCode::Char('r'), KeyModifiers::ALT),
+                            _ => (KeyCode::Char('w'), KeyModifiers::CONTROL),
+                        };
+                        if dispatch(&mut app, code, modifiers, 8) {
+                            // The last window closed: the loop would quit.
+                            return;
+                        }
+                        log.push(format!(
+                            "key {code:?} {modifiers:?} -> active {} of {}",
+                            app.active,
+                            app.views.len()
+                        ));
+                        check_invariants(&app, &|| format!("seed {seed} after {log:?}"));
+                        continue;
+                    }
+                    let kind = match rng.below(6) {
+                        0 | 1 => MouseEventKind::Down(MouseButton::Left),
+                        2 => MouseEventKind::Drag(MouseButton::Left),
+                        3 => MouseEventKind::Up(MouseButton::Left),
+                        4 => MouseEventKind::ScrollDown,
+                        _ => MouseEventKind::ScrollUp,
+                    };
+                    let column = rng.below(80) as u16;
+                    let row = rng.below(24) as u16;
+                    // Mostly quick presses, so double- and triple-clicks arise.
+                    now +=
+                        std::time::Duration::from_millis(if rng.below(3) == 0 { 1000 } else { 50 });
+                    let menu = app.menu.map(|menu| {
+                        ui::menu_box(
+                            Rect::new(0, 0, 80, 24),
+                            0,
+                            &super::menu_titles(),
+                            menu.index,
+                            &super::menu_rows(menu.index),
+                        )
+                    });
+                    // The frame is laid out from the tree as it is now, as
+                    // the loop lays it out before every event.
+                    let (panes, borders) = app.tree.layout(tree_area);
+                    let active_area = panes
+                        .iter()
+                        .find(|(view, _)| *view == app.active)
+                        .map_or(tree_area, |(_, area)| *area);
+                    let overlay = app.overlay_box(active_area, help_box);
+                    let frame = super::Frame {
+                        width: 80,
+                        tree: tree_area,
+                        leaves: &panes,
+                        borders: &borders,
+                        outline,
+                        menu,
+                        overlay,
+                    };
+                    let mut event = mouse_at(kind, column, row);
+                    if rng.below(8) == 0 {
+                        event.modifiers = KeyModifiers::SHIFT;
+                    }
+                    if dispatch_mouse_at(&mut app, event, &frame, now) {
+                        // A menu item quit: the loop would stop here.
+                        return;
+                    }
+                    log.push(format!(
+                        "{kind:?} at {column},{row} -> active {} of {}",
+                        app.active,
+                        app.views.len()
+                    ));
+                    check_invariants(&app, &|| format!("seed {seed} after {log:?}"));
+                }
+            }));
+            assert!(outcome.is_ok(), "seed {seed} panicked after {log:?}");
+        }
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// `cargo test --release --lib large_file_timing -- --ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn large_file_timing() {
+        let mut body = String::new();
+        for i in 0..20_000 {
+            body.push_str(&format!("## Section {i}\n\nA paragraph of prose that wraps at a hundred columns, with *emphasis*, a [link](x.md) and `code` in it, going on for long enough to need a second row.\n\n- one\n- two\n\n```rust\nfn f{i}() -> usize {{ {i} }}\n```\n\n"));
+        }
+        let lines = body.lines().count();
+        let path = temp_markdown("large", &body);
+        let t = std::time::Instant::now();
+        let mut app = App::open(&path).expect("open");
+        app.config.menu = false;
+        let opened = t.elapsed();
+        let t = std::time::Instant::now();
+        app.relayout_view(0, 100);
+        let laid_out = t.elapsed();
+        let t = std::time::Instant::now();
+        for _ in 0..50 {
+            dispatch(&mut app, KeyCode::PageDown, KeyModifiers::NONE, 40);
+        }
+        let paged = t.elapsed();
+        let t = std::time::Instant::now();
+        dispatch(&mut app, KeyCode::Home, KeyModifiers::NONE, 40);
+        app.set_mode(Mode::Edit);
+        let entered = t.elapsed();
+        let t = std::time::Instant::now();
+        for _ in 0..50 {
+            dispatch(&mut app, KeyCode::Char('x'), KeyModifiers::NONE, 40);
+        }
+        let typed = t.elapsed();
+        let t = std::time::Instant::now();
+        undo_times(&mut app, 50);
+        let undone = t.elapsed();
+        let t = std::time::Instant::now();
+        app.set_mode(Mode::Reading);
+        app.relayout_view(0, 100);
+        let back = t.elapsed();
+        println!(
+            "{lines} lines: open {opened:?}; layout at 100 {laid_out:?}; 50 PgDn {paged:?}; enter editor {entered:?}; 50 chars {typed:?}; 50 undos {undone:?}; back to the reader {back:?}"
+        );
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn undo_drops_the_selection_and_an_edit_settles_the_other_window_on_the_file() {
+        // Found by the key fuzz: Shift-Up then Ctrl-Z left the anchor on a
+        // column the restored line no longer had.
+        let (mut app, path) = open_one("undo-anchor", "abc\nlonger line\n");
+        app.set_mode(Mode::Edit);
+        key(&mut app, KeyCode::Down, KeyModifiers::NONE);
+        key(&mut app, KeyCode::End, KeyModifiers::NONE);
+        keys(&mut app, "XYZ");
+        key(&mut app, KeyCode::Up, KeyModifiers::SHIFT);
+        assert!(app.active_view().anchor.is_some());
+        undo_times(&mut app, 3);
+        assert_eq!(app.active_buffer().text, "abc\nlonger line\n");
+        assert_eq!(app.active_view().anchor, None, "undo drops the selection");
+        let cursor = app.active_view().cursor;
+        assert_eq!(cursor.clamp(&app.active_buffer().text), cursor);
+
+        // A second window on the same file, its cursor and anchor on the
+        // long line; deleting that line from the first window pulls them
+        // back. The split leaves the keys with the first window.
+        app.split(SplitMode::Split(Direction::SideBySide));
+        let second = 1;
+        assert_eq!(app.active, 0);
+        app.views[second].cursor = Cursor::new(1, 11);
+        app.views[second].anchor = Some(Cursor::new(1, 5));
+        app.views[0].cursor = Cursor::new(1, 0);
+        app.views[0].anchor = None;
+        ctrl(&mut app, 'k');
+        ctrl(&mut app, 'k');
+        assert_eq!(app.active_buffer().text, "abc\n");
+        let text = app.active_buffer().text.clone();
+        let view = &app.views[second];
+        assert_eq!(
+            view.cursor.clamp(&text),
+            view.cursor,
+            "the other window's cursor is inside the text"
+        );
+        assert!(
+            view.anchor
+                .is_none_or(|a| a.clamp(&text) == a && a != view.cursor)
+        );
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn closing_a_window_ends_a_drag_over_it() {
+        // Found by the mouse fuzz: a press in a window, Ctrl-W, and the
+        // drag still named the window's old index.
+        let (mut app, path) = open_one("close-drag", "first line\nsecond line\n");
+        app.split(SplitMode::Split(Direction::SideBySide));
+        app.active = 1;
+        app.set_mode(Mode::Edit);
+        let (panes, borders) = two_panes();
+        let only = frame(&panes, &borders, 80);
+        dispatch_mouse(
+            &mut app,
+            mouse_at(MouseEventKind::Down(MouseButton::Left), 45, 3),
+            &only,
+        );
+        assert!(matches!(app.drag, Some(Drag::Text { view: 1, .. })));
+        assert!(!app.close_active());
+        assert_eq!(app.drag, None);
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn quitting_from_a_menu_by_mouse_quits() {
+        // Found by the mouse fuzz: the last window's `close` from the Window
+        // menu emptied the views and the loop went on drawing them.
+        let (mut app, path) = open_one("menu-quit", "# A\n");
+        app.config.menu = true;
+        let screen = Rect::new(0, 0, 80, 24);
+        let (panes, _) = one_pane();
+        let window = super::MENUS
+            .iter()
+            .position(|(name, _, _)| *name == "Window")
+            .unwrap();
+        let close = super::MENUS[window]
+            .2
+            .iter()
+            .position(|item| item.starts_with("close"))
+            .unwrap();
+        app.open_menu(window);
+        let area = ui::menu_box(
+            screen,
+            0,
+            &super::menu_titles(),
+            window,
+            &super::menu_rows(window),
+        );
+        let mut frame = frame(&panes, &[], 80);
+        frame.menu = Some(area);
+        let press = MouseEventKind::Down(MouseButton::Left);
+        let quit = dispatch_mouse(
+            &mut app,
+            mouse_at(press, area.x + 1, area.y + 1 + close as u16),
+            &frame,
+        );
+        assert!(quit, "the last window closed: the loop must stop");
+
+        // `quit` from the File menu, with nothing unsaved.
+        let (mut app, path2) = open_one("menu-quit-2", "# A\n");
+        app.config.menu = true;
+        let quit_row = super::MENUS[0]
+            .2
+            .iter()
+            .position(|item| *item == "quit")
+            .unwrap();
+        app.open_menu(0);
+        let area = ui::menu_box(screen, 0, &super::menu_titles(), 0, &super::menu_rows(0));
+        frame.menu = Some(area);
+        let quit = dispatch_mouse(
+            &mut app,
+            mouse_at(press, area.x + 1, area.y + 1 + quit_row as u16),
+            &frame,
+        );
+        assert!(quit);
+        // And a menu item that quits nothing says so.
+        let (mut app, path3) = open_one("menu-quit-3", "# A\n");
+        app.config.menu = true;
+        app.open_menu(0);
+        assert!(!dispatch_mouse(
+            &mut app,
+            mouse_at(press, area.x + 1, area.y + 1),
+            &frame
+        ));
+        let _ = std::fs::remove_file(path);
+        let _ = std::fs::remove_file(path2);
+        let _ = std::fs::remove_file(path3);
+    }
+
+    #[test]
+    fn closing_a_window_never_drops_unsaved_edits_without_asking() {
+        // Found reading close_active after the fuzz emptied the views: the
+        // last window closed without the quit prompt, and the only window
+        // on a modified buffer took the edits with it.
+        let (mut app, path) = open_one("close-unsaved", "# A\n");
+        app.set_mode(Mode::Edit);
+        keys(&mut app, "edit");
+        assert!(app.active_buffer().modified);
+        assert!(
+            !ctrl(&mut app, 'w'),
+            "the last window with edits: not a quit"
+        );
+        assert!(
+            app.confirm_quit,
+            "but the quit prompt, as Ctrl-Q would give"
+        );
+        assert_eq!(app.views.len(), 1);
+        app.confirm_quit = false;
+
+        // A second window on another file; closing the edited file's only
+        // window is refused with a message, and the window stays.
+        let other = temp_markdown("close-unsaved-other", "# B\n");
+        let width = app.views[0].layout_width();
+        app.open_path(&other, width).expect("open other");
+        assert_eq!(app.views.len(), 2);
+        app.active = 0;
+        assert!(!ctrl(&mut app, 'w'));
+        assert_eq!(app.views.len(), 2, "the window stays");
+        assert!(
+            app.status_message
+                .as_deref()
+                .unwrap_or("")
+                .contains("unsaved")
+        );
+        // Two windows on the edited file: one can go.
+        app.split(SplitMode::Split(Direction::SideBySide));
+        assert_eq!(app.views.len(), 3);
+        assert!(!ctrl(&mut app, 'w'));
+        assert_eq!(app.views.len(), 2);
+        assert_eq!(app.buffers.len(), 2, "the buffer and its edits are kept");
+        // A clean last window closes and that is a quit.
+        let (mut app, path3) = open_one("close-clean", "# A\n");
+        assert!(ctrl(&mut app, 'w'));
+        let _ = std::fs::remove_file(path);
+        let _ = std::fs::remove_file(other);
+        let _ = std::fs::remove_file(path3);
     }
 }
