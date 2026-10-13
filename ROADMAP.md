@@ -19,7 +19,7 @@ Settled by Shawn on 2026-10-09, one decision at a time. "In" means the feature
 is in scope; a few items carry a rider.
 
 - **Editing model** - edit the raw source in-UI via a view/edit toggle; rendered reading is the default mode. **Milestone 9:** the editor itself has no modes.
-- **Heading outline / TOC** - H1-H6 outline panel; selecting a heading jumps the view to it.
+- **Heading outline / TOC** - H1-H6 outline panel; selecting a heading jumps the view to it. **Milestone 18:** a heading row carries its `#` marks, and a top-level list sits two columns in.
 - **In-file search** - incremental, live highlight of every match, Enter cycles, `/` opens the prompt; regex later. **Milestone 8:** the query is a regular expression.
 - **Cross-file search** - full-text over a directory of markdown files, results by file and line, hit opens at the match.
 - **Multiple files** - both tabs and splits.
@@ -1665,6 +1665,36 @@ Considered and held back: a rule under level-one and level-two headings,
 as setext headings draw them. Marks alone may be enough; if Shawn still
 finds a heading hard to spot, the rule is the next step and is one row in
 `render_one`'s heading arm.
+
+**Built 2026-10-12, the day it was asked for**, in one commit after the
+plan's plus the docs. What the build settled:
+
+- **The marks are a span of their own**, in the heading's role, before the
+  text span. The ANSI copy and the screen show them; the plain copy
+  (`:copy plain`, `render_out::plain`) skips a span that is nothing but
+  marks and a space in a heading role, because the plain copy is the words
+  without the markup and the marks are markup. The outline entry, the
+  `![[note#Heading]]` match and the HTML export were from the bare text
+  and the source already and did not move.
+- **The render now looks like the source for a heading**, which one test
+  had leaned on: `pane_layout_is_the_render_while_reading...` told the
+  render from the source by the absence of `#`, and tells it by the
+  absence of `**` now. The copy-plain test's "no `#`" still holds, through
+  the skip above.
+- **`LIST_INDENT` is 2 and applies at depth zero only**, through
+  `Ctx::list_depth`: a nested list hangs under its parent's text as before
+  and lands two columns further right only because its parent did. Inside
+  a callout or a quote the two columns come after the marker, so `▌   •`.
+- **A click on a task box moved two columns**, and so did the test for it;
+  the box is at columns 2 and 3 of the content now.
+- **63 goldens moved** and were read with a classifier over the diff: 86
+  heading-mark lines, 69 indent lines, 153 attribute rows under them, and
+  the rest a bullet's text wrapping two columns earlier, the help golden's
+  heading marks showing beside the box, and the six level markers `#`
+  through `######` in the heading-levels golden. Nothing else.
+- Checked in the pty at 60x18: `# A`, `## Second`, `  • item`, `    •
+  nested`, `  1. one`, `  ☐ task`, the outline still `A` and `  Second`.
+  The unit tests: 551, unchanged in number.
 
 ## Open items
 
