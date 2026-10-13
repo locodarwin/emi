@@ -1,24 +1,24 @@
 SIZE=60x16
 SCROLL=5
 SCREEN:
-# One                                                       
+One                                                         
   ┌──────────────────────── Help ────────────────────────┐  
-##│  Everywhere   Reading   Editing   Commands           │  
+Tw│  Everywhere   Reading   Editing   Commands           │  
   ├──────────────────────────────────────────────────────┤  
 Te│ :theme-default  Use the dark theme                   │  
   │ :theme-light    Use the light theme                  │  
-##│ :theme-minimal  Use no color, only weight            │  
+Th│ :theme-minimal  Use no color, only weight            │  
   │ :clear-session  Forget the saved session             │  
-##│                                                      │  
+Fo│                                                      │  
   │                                                      │  
-##│                                                      │  
+Fi│                                                      │  
   │                                                      │  
-##│                                                      │  
+Si│                                                      │  
   │                                                      │  
   └─── Left/Right page · Up/Down scroll · Esc closes ────┘  
                                                             
 ATTRS:
-11111.......................................................
+111.........................................................
 ..+++++++++++++++++++++++++SSSSSS+++++++++++++++++++++++++..
 22++............+.........+.........+SSSSSSSSSS+++++++++++..
 ..++++++++++++++++++++++++++++++++++++++++++++++++++++++++..

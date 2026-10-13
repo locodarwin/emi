@@ -1,6 +1,6 @@
 SIZE=60x20
 SCREEN:
-# GFM extras                                                
+GFM extras                                                  
                                                             
 struck through text and a bare https://example.com autolink.
                                                             
@@ -21,7 +21,7 @@ struck through text and a bare https://example.com autolink.
                                                             
                                                             
 ATTRS:
-111111111111................................................
+1111111111..................................................
 ............................................................
 xxxxxxxxxxxxxx.................lllllllllllllllllll..........
 ............................................................

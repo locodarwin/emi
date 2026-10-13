@@ -260,18 +260,10 @@ fn render_one(child: Node, ctx: &mut Ctx, indent: usize) {
             ctx.ensure_blank();
             let text = child.collect_text();
             let row_index = ctx.rows.len();
-            // The marks go on the page (milestone 18): a heading's level
-            // is something the reader should see without the outline, and
-            // bold and colour are all a terminal may not make much of.
-            // The outline entry below keeps the bare text.
-            let marks = format!("{} ", "#".repeat(level as usize));
-            ctx.push_row(
-                vec![
-                    Span::new(Role::Heading(level), marks),
-                    Span::new(Role::Heading(level), text.clone()),
-                ],
-                line,
-            );
+            // The bare text, in the level's role: milestone 18 put the
+            // `#` marks on the page and Shawn sent them back; what tells a
+            // heading from its paragraph is the theme (milestone 19).
+            ctx.push_row(vec![Span::new(Role::Heading(level), text.clone())], line);
             ctx.headings.push(HeadingEntry {
                 level,
                 text,
@@ -1208,7 +1200,7 @@ mod tests {
     fn blank_lines_separate_blocks() {
         let doc = render("# H\n\nparagraph\n");
         let rows = plain_rows(&doc);
-        assert_eq!(rows, vec!["# H", "", "paragraph"]);
+        assert_eq!(rows, vec!["H", "", "paragraph"]);
     }
 
     #[test]
@@ -1663,7 +1655,7 @@ mod tests {
             vec![
                 "Before.",
                 "",
-                "\u{250a} # Note",
+                "\u{250a} Note",
                 "\u{250a} ",
                 "\u{250a} The note's body.",
                 "",
@@ -1700,11 +1692,11 @@ mod tests {
         assert_eq!(
             plain_rows(&doc),
             vec![
-                "\u{250a} # Second",
+                "\u{250a} Second",
                 "\u{250a} ",
                 "\u{250a} This one.",
                 "\u{250a} ",
-                "\u{250a} ## Under second",
+                "\u{250a} Under second",
                 "\u{250a} ",
                 "\u{250a} And this.",
             ]
@@ -1719,7 +1711,7 @@ mod tests {
         ]);
         assert_eq!(
             plain_rows(&doc),
-            vec!["\u{250a} # Second", "\u{250a} ", "\u{250a} Body."]
+            vec!["\u{250a} Second", "\u{250a} ", "\u{250a} Body."]
         );
     }
 
@@ -1815,7 +1807,7 @@ mod tests {
         assert_eq!(titles, vec!["Host", "Note"]);
         // And its row index points at the row it was actually drawn on.
         let entry = &doc.headings[1];
-        assert_eq!(plain_rows(&doc)[entry.row_index], "\u{250a} # Note");
+        assert_eq!(plain_rows(&doc)[entry.row_index], "\u{250a} Note");
     }
 
     #[test]

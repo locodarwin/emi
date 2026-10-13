@@ -1,6 +1,6 @@
 SIZE=40x12
 SCREEN:
-# Footnotes                             
+Footnotes                               
                                         
 A claim that needs support[1], and      
 another that needs the same             
@@ -13,7 +13,7 @@ at the end in the order they are first
 referenced.                             
                                         
 ATTRS:
-11111111111.............................
+111111111...............................
 ........................................
 ..........................FFF...........
 ........................................

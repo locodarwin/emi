@@ -92,6 +92,13 @@ impl Spec {
         }
     }
 
+    const fn fg_bold_underlined(hex: u32) -> Spec {
+        Spec {
+            underlined: true,
+            ..Spec::fg_bold(hex)
+        }
+    }
+
     const fn reversed() -> Spec {
         Spec {
             fg: None,
@@ -300,68 +307,73 @@ fn slot(role: Role) -> Option<usize> {
 
 /// Catppuccin Mocha, the palette emi has always used.
 const MOCHA: &[Spec] = &[
-    Spec::fg(0xcdd6f4),                // Plain
-    Spec::fg_bold(0x89b4fa),           // Heading 1
-    Spec::fg_bold(0xa6adc8),           // Heading 2
-    Spec::fg_bold(0xb4befe),           // Heading 3
-    Spec::fg_bold(0xcba6f7),           // Heading 4
-    Spec::fg_bold(0xf5c2e7),           // Heading 5
-    Spec::fg_bold(0xf38ba8),           // Heading 6
-    Spec::fg_italic(0xf9e2af),         // Emphasis
-    Spec::fg_bold(0xf9e2af),           // Strong
-    Spec::fg(0xa6e3a1),                // InlineCode
-    Spec::fg(0xa6e3a1),                // CodeBlock
-    Spec::fg(0x6c7086),                // BlockQuote
-    Spec::fg(0x89b4fa),                // Callout Note
-    Spec::fg(0xa6e3a1),                // Callout Tip
-    Spec::fg(0xcba6f7),                // Callout Important
-    Spec::fg(0xf9e2af),                // Callout Warning
-    Spec::fg(0xf38ba8),                // Callout Caution
-    Spec::fg_bold(0x89b4fa),           // CalloutTitle Note
-    Spec::fg_bold(0xa6e3a1),           // CalloutTitle Tip
-    Spec::fg_bold(0xcba6f7),           // CalloutTitle Important
-    Spec::fg_bold(0xf9e2af),           // CalloutTitle Warning
-    Spec::fg_bold(0xf38ba8),           // CalloutTitle Caution
-    Spec::fg(0x74c7ec),                // Embed
-    Spec::fg(0x9399b2),                // Footnote
-    Spec::fg(0x9399b2),                // FootnoteDef
-    Spec::fg(0x94e2d5),                // Math
-    Spec::fg(0xcba6f7),                // CodeKeyword
-    Spec::fg(0xf9e2af),                // CodeString
-    Spec::fg_italic(0x6c7086),         // CodeComment
-    Spec::fg(0xfab387),                // CodeNumber
-    Spec::fg(0xf5c2e7),                // CodeMeta
-    Spec::fg(0x89b4fa),                // ListBullet
-    Spec::fg(0x89b4fa),                // ListNumber
-    Spec::underlined(0x89dceb),        // Link
-    Spec::fg(0xcba6f7),                // ImagePlaceholder
-    Spec::fg(0x585b70),                // ThematicBreak
-    Spec::crossed(0x6c7086),           // Strikethrough
-    Spec::fg(0x89dceb),                // TaskList
-    Spec::fg_italic(0x6c7086),         // Frontmatter
-    Spec::fg(0x6c7086),                // Table
-    Spec::fg_bold(0x89dceb),           // TableHeader
-    Spec::on(0x11111b, 0xf9e2af),      // Match
-    Spec::on(0x11111b, 0x89b4fa),      // Prompt
-    Spec::fg(0x89b4fa),                // OutlineItem
-    Spec::on_bold(0x11111b, 0x89b4fa), // OutlineActive
-    Spec::fg(0xf38ba8),                // Diagnostic
-    Spec::on_bold(0xcdd6f4, 0x45475a), // StatusLine
-    Spec::fg(0x585b70),                // Border
-    Spec::fg(0x89b4fa),                // BorderFocus
-    Spec::fg(0x6c7086),                // Tab
-    Spec::on_bold(0x11111b, 0x89b4fa), // TabActive
-    Spec::plain(),                     // Picker
-    Spec::on_bold(0x11111b, 0x89b4fa), // PickerActive
-    Spec::fg_bold(0x89b4fa),           // BrowserDir
-    Spec::fg(0x9399b2),                // BrowserFile
-    Spec::on_bold(0x11111b, 0x89b4fa), // BrowserActive
-    Spec::fg_bold(0x89dceb),           // BrowserTitle
-    Spec::fg(0x89b4fa),                // LinkItem
-    Spec::on_bold(0x11111b, 0x89b4fa), // LinkActive
-    Spec::fg_bold(0x89dceb),           // LinkTitle
-    Spec::reversed(),                  // Cursor
-    Spec::on(0xcdd6f4, 0x45475a),      // Selection
+    Spec::fg(0xcdd6f4), // Plain
+    // Headings are colours the prose never wears (milestone 19): peach for
+    // the top two levels, mauve below, every one bold, level one
+    // underlined. Before this, level two was a grey a shade off the body
+    // text and level three a lavender a shade off it, and bold was all
+    // that told a heading from its paragraph.
+    Spec::fg_bold_underlined(0xfab387), // Heading 1
+    Spec::fg_bold(0xfab387),            // Heading 2
+    Spec::fg_bold(0xcba6f7),            // Heading 3
+    Spec::fg_bold(0xcba6f7),            // Heading 4
+    Spec::fg_bold(0xcba6f7),            // Heading 5
+    Spec::fg_bold(0xcba6f7),            // Heading 6
+    Spec::fg_italic(0xf9e2af),          // Emphasis
+    Spec::fg_bold(0xf9e2af),            // Strong
+    Spec::fg(0xa6e3a1),                 // InlineCode
+    Spec::fg(0xa6e3a1),                 // CodeBlock
+    Spec::fg(0x6c7086),                 // BlockQuote
+    Spec::fg(0x89b4fa),                 // Callout Note
+    Spec::fg(0xa6e3a1),                 // Callout Tip
+    Spec::fg(0xcba6f7),                 // Callout Important
+    Spec::fg(0xf9e2af),                 // Callout Warning
+    Spec::fg(0xf38ba8),                 // Callout Caution
+    Spec::fg_bold(0x89b4fa),            // CalloutTitle Note
+    Spec::fg_bold(0xa6e3a1),            // CalloutTitle Tip
+    Spec::fg_bold(0xcba6f7),            // CalloutTitle Important
+    Spec::fg_bold(0xf9e2af),            // CalloutTitle Warning
+    Spec::fg_bold(0xf38ba8),            // CalloutTitle Caution
+    Spec::fg(0x74c7ec),                 // Embed
+    Spec::fg(0x9399b2),                 // Footnote
+    Spec::fg(0x9399b2),                 // FootnoteDef
+    Spec::fg(0x94e2d5),                 // Math
+    Spec::fg(0xcba6f7),                 // CodeKeyword
+    Spec::fg(0xf9e2af),                 // CodeString
+    Spec::fg_italic(0x6c7086),          // CodeComment
+    Spec::fg(0xfab387),                 // CodeNumber
+    Spec::fg(0xf5c2e7),                 // CodeMeta
+    Spec::fg(0x89b4fa),                 // ListBullet
+    Spec::fg(0x89b4fa),                 // ListNumber
+    Spec::underlined(0x89dceb),         // Link
+    Spec::fg(0xcba6f7),                 // ImagePlaceholder
+    Spec::fg(0x585b70),                 // ThematicBreak
+    Spec::crossed(0x6c7086),            // Strikethrough
+    Spec::fg(0x89dceb),                 // TaskList
+    Spec::fg_italic(0x6c7086),          // Frontmatter
+    Spec::fg(0x6c7086),                 // Table
+    Spec::fg_bold(0x89dceb),            // TableHeader
+    Spec::on(0x11111b, 0xf9e2af),       // Match
+    Spec::on(0x11111b, 0x89b4fa),       // Prompt
+    Spec::fg(0x89b4fa),                 // OutlineItem
+    Spec::on_bold(0x11111b, 0x89b4fa),  // OutlineActive
+    Spec::fg(0xf38ba8),                 // Diagnostic
+    Spec::on_bold(0xcdd6f4, 0x45475a),  // StatusLine
+    Spec::fg(0x585b70),                 // Border
+    Spec::fg(0x89b4fa),                 // BorderFocus
+    Spec::fg(0x6c7086),                 // Tab
+    Spec::on_bold(0x11111b, 0x89b4fa),  // TabActive
+    Spec::plain(),                      // Picker
+    Spec::on_bold(0x11111b, 0x89b4fa),  // PickerActive
+    Spec::fg_bold(0x89b4fa),            // BrowserDir
+    Spec::fg(0x9399b2),                 // BrowserFile
+    Spec::on_bold(0x11111b, 0x89b4fa),  // BrowserActive
+    Spec::fg_bold(0x89dceb),            // BrowserTitle
+    Spec::fg(0x89b4fa),                 // LinkItem
+    Spec::on_bold(0x11111b, 0x89b4fa),  // LinkActive
+    Spec::fg_bold(0x89dceb),            // LinkTitle
+    Spec::reversed(),                   // Cursor
+    Spec::on(0xcdd6f4, 0x45475a),       // Selection
 ];
 
 /// Catppuccin Latte, for a light terminal background.
@@ -371,68 +383,70 @@ const MOCHA: &[Spec] = &[
 /// with dark text, and the selection is a mid tint rather than reverse video,
 /// which on a light background would put dark cells on dark text.
 const LATTE: &[Spec] = &[
-    Spec::fg(0x4c4f69),                // Plain
-    Spec::fg_bold(0x1e66f5),           // Heading 1
-    Spec::fg_bold(0x5c5f77),           // Heading 2
-    Spec::fg_bold(0x7287fd),           // Heading 3
-    Spec::fg_bold(0x8839ef),           // Heading 4
-    Spec::fg_bold(0xea76cb),           // Heading 5
-    Spec::fg_bold(0xd20f39),           // Heading 6
-    Spec::fg_italic(0xb4630a),         // Emphasis
-    Spec::fg_bold(0xb4630a),           // Strong
-    Spec::fg(0x40a02b),                // InlineCode
-    Spec::fg(0x40a02b),                // CodeBlock
-    Spec::fg(0x8c8fa1),                // BlockQuote
-    Spec::fg(0x1e66f5),                // Callout Note
-    Spec::fg(0x40a02b),                // Callout Tip
-    Spec::fg(0x8839ef),                // Callout Important
-    Spec::fg(0xdf8e1d),                // Callout Warning
-    Spec::fg(0xd20f39),                // Callout Caution
-    Spec::fg_bold(0x1e66f5),           // CalloutTitle Note
-    Spec::fg_bold(0x40a02b),           // CalloutTitle Tip
-    Spec::fg_bold(0x8839ef),           // CalloutTitle Important
-    Spec::fg_bold(0xdf8e1d),           // CalloutTitle Warning
-    Spec::fg_bold(0xd20f39),           // CalloutTitle Caution
-    Spec::fg(0x209fb5),                // Embed
-    Spec::fg(0x7c7f93),                // Footnote
-    Spec::fg(0x7c7f93),                // FootnoteDef
-    Spec::fg(0x179299),                // Math
-    Spec::fg(0x8839ef),                // CodeKeyword
-    Spec::fg(0xdf8e1d),                // CodeString
-    Spec::fg_italic(0x9ca0b0),         // CodeComment
-    Spec::fg(0xfe640b),                // CodeNumber
-    Spec::fg(0xea76cb),                // CodeMeta
-    Spec::fg(0x1e66f5),                // ListBullet
-    Spec::fg(0x1e66f5),                // ListNumber
-    Spec::underlined(0x179299),        // Link
-    Spec::fg(0x8839ef),                // ImagePlaceholder
-    Spec::fg(0x9ca0b0),                // ThematicBreak
-    Spec::crossed(0x8c8fa1),           // Strikethrough
-    Spec::fg(0x179299),                // TaskList
-    Spec::fg_italic(0x8c8fa1),         // Frontmatter
-    Spec::fg(0x8c8fa1),                // Table
-    Spec::fg_bold(0x179299),           // TableHeader
-    Spec::on(0x4c4f69, 0xf9e2af),      // Match
-    Spec::on(0x4c4f69, 0x1e66f5),      // Prompt
-    Spec::fg(0x1e66f5),                // OutlineItem
-    Spec::on_bold(0x4c4f69, 0xb4befe), // OutlineActive
-    Spec::fg(0xd20f39),                // Diagnostic
-    Spec::on_bold(0x4c4f69, 0xdce0e8), // StatusLine
-    Spec::fg(0xbcc0cc),                // Border
-    Spec::fg(0x1e66f5),                // BorderFocus
-    Spec::fg(0x9ca0b0),                // Tab
-    Spec::on_bold(0x4c4f69, 0xb4befe), // TabActive
-    Spec::plain(),                     // Picker
-    Spec::on_bold(0x4c4f69, 0xb4befe), // PickerActive
-    Spec::fg_bold(0x1e66f5),           // BrowserDir
-    Spec::fg(0x6c6f85),                // BrowserFile
-    Spec::on_bold(0x4c4f69, 0xb4befe), // BrowserActive
-    Spec::fg_bold(0x179299),           // BrowserTitle
-    Spec::fg(0x1e66f5),                // LinkItem
-    Spec::on_bold(0x4c4f69, 0xb4befe), // LinkActive
-    Spec::fg_bold(0x179299),           // LinkTitle
-    Spec::reversed(),                  // Cursor
-    Spec::on(0x4c4f69, 0xdce0e8),      // Selection
+    Spec::fg(0x4c4f69), // Plain
+    // Mauve for the top two levels, pink below; the light theme's strong
+    // text is an orange, so peach would not do here.
+    Spec::fg_bold_underlined(0x8839ef), // Heading 1
+    Spec::fg_bold(0x8839ef),            // Heading 2
+    Spec::fg_bold(0xea76cb),            // Heading 3
+    Spec::fg_bold(0xea76cb),            // Heading 4
+    Spec::fg_bold(0xea76cb),            // Heading 5
+    Spec::fg_bold(0xea76cb),            // Heading 6
+    Spec::fg_italic(0xb4630a),          // Emphasis
+    Spec::fg_bold(0xb4630a),            // Strong
+    Spec::fg(0x40a02b),                 // InlineCode
+    Spec::fg(0x40a02b),                 // CodeBlock
+    Spec::fg(0x8c8fa1),                 // BlockQuote
+    Spec::fg(0x1e66f5),                 // Callout Note
+    Spec::fg(0x40a02b),                 // Callout Tip
+    Spec::fg(0x8839ef),                 // Callout Important
+    Spec::fg(0xdf8e1d),                 // Callout Warning
+    Spec::fg(0xd20f39),                 // Callout Caution
+    Spec::fg_bold(0x1e66f5),            // CalloutTitle Note
+    Spec::fg_bold(0x40a02b),            // CalloutTitle Tip
+    Spec::fg_bold(0x8839ef),            // CalloutTitle Important
+    Spec::fg_bold(0xdf8e1d),            // CalloutTitle Warning
+    Spec::fg_bold(0xd20f39),            // CalloutTitle Caution
+    Spec::fg(0x209fb5),                 // Embed
+    Spec::fg(0x7c7f93),                 // Footnote
+    Spec::fg(0x7c7f93),                 // FootnoteDef
+    Spec::fg(0x179299),                 // Math
+    Spec::fg(0x8839ef),                 // CodeKeyword
+    Spec::fg(0xdf8e1d),                 // CodeString
+    Spec::fg_italic(0x9ca0b0),          // CodeComment
+    Spec::fg(0xfe640b),                 // CodeNumber
+    Spec::fg(0xea76cb),                 // CodeMeta
+    Spec::fg(0x1e66f5),                 // ListBullet
+    Spec::fg(0x1e66f5),                 // ListNumber
+    Spec::underlined(0x179299),         // Link
+    Spec::fg(0x8839ef),                 // ImagePlaceholder
+    Spec::fg(0x9ca0b0),                 // ThematicBreak
+    Spec::crossed(0x8c8fa1),            // Strikethrough
+    Spec::fg(0x179299),                 // TaskList
+    Spec::fg_italic(0x8c8fa1),          // Frontmatter
+    Spec::fg(0x8c8fa1),                 // Table
+    Spec::fg_bold(0x179299),            // TableHeader
+    Spec::on(0x4c4f69, 0xf9e2af),       // Match
+    Spec::on(0x4c4f69, 0x1e66f5),       // Prompt
+    Spec::fg(0x1e66f5),                 // OutlineItem
+    Spec::on_bold(0x4c4f69, 0xb4befe),  // OutlineActive
+    Spec::fg(0xd20f39),                 // Diagnostic
+    Spec::on_bold(0x4c4f69, 0xdce0e8),  // StatusLine
+    Spec::fg(0xbcc0cc),                 // Border
+    Spec::fg(0x1e66f5),                 // BorderFocus
+    Spec::fg(0x9ca0b0),                 // Tab
+    Spec::on_bold(0x4c4f69, 0xb4befe),  // TabActive
+    Spec::plain(),                      // Picker
+    Spec::on_bold(0x4c4f69, 0xb4befe),  // PickerActive
+    Spec::fg_bold(0x1e66f5),            // BrowserDir
+    Spec::fg(0x6c6f85),                 // BrowserFile
+    Spec::on_bold(0x4c4f69, 0xb4befe),  // BrowserActive
+    Spec::fg_bold(0x179299),            // BrowserTitle
+    Spec::fg(0x1e66f5),                 // LinkItem
+    Spec::on_bold(0x4c4f69, 0xb4befe),  // LinkActive
+    Spec::fg_bold(0x179299),            // LinkTitle
+    Spec::reversed(),                   // Cursor
+    Spec::on(0x4c4f69, 0xdce0e8),       // Selection
 ];
 
 /// No color at all, only weight and style.
@@ -442,18 +456,18 @@ const LATTE: &[Spec] = &[
 /// still need *some* way to stand out, and reverse video does that in any
 /// scheme.
 const MINIMAL: &[Spec] = &[
-    Spec::plain(),           // Plain
-    Spec::fg_bold(0xffffff), // Heading 1
-    Spec::bold(),            // Heading 2
-    Spec::bold(),            // Heading 3
-    Spec::bold(),            // Heading 4
-    Spec::bold(),            // Heading 5
-    Spec::bold(),            // Heading 6
-    Spec::italic(),          // Emphasis
-    Spec::bold(),            // Strong
-    Spec::plain(),           // InlineCode
-    Spec::plain(),           // CodeBlock
-    Spec::italic(),          // BlockQuote
+    Spec::plain(),                      // Plain
+    Spec::fg_bold_underlined(0xffffff), // Heading 1
+    Spec::bold(),                       // Heading 2
+    Spec::bold(),                       // Heading 3
+    Spec::bold(),                       // Heading 4
+    Spec::bold(),                       // Heading 5
+    Spec::bold(),                       // Heading 6
+    Spec::italic(),                     // Emphasis
+    Spec::bold(),                       // Strong
+    Spec::plain(),                      // InlineCode
+    Spec::plain(),                      // CodeBlock
+    Spec::italic(),                     // BlockQuote
     // The five callout kinds cannot differ by color in a theme that has
     // none. They do not need to: the bar says "callout" and the title row
     // spells out which one, which is the distinction a reader actually reads.
@@ -806,6 +820,49 @@ mod tests {
     }
 
     #[test]
+    fn a_heading_is_bold_in_a_colour_the_prose_never_wears_and_level_one_is_underlined() {
+        // Shawn, 2026-10-12: "there's nothing that indicates a heading
+        // relative to other text". In the default theme level two was a
+        // grey a shade off the body text. Every level in every colour
+        // theme is now a colour no prose role uses.
+        let prose = [
+            Role::Plain,
+            Role::Emphasis,
+            Role::Strong,
+            Role::InlineCode,
+            Role::Link,
+            Role::BlockQuote,
+            Role::Strikethrough,
+        ];
+        for name in [ThemeName::Default, ThemeName::Light, ThemeName::Minimal] {
+            let theme = Theme::new(name, Depth::TrueColor);
+            for level in 1..=6u8 {
+                let style = theme.style(Role::Heading(level));
+                assert!(
+                    style.add_modifier.contains(Modifier::BOLD),
+                    "{name:?} heading {level} is bold"
+                );
+                if level == 1 {
+                    assert!(
+                        style.add_modifier.contains(Modifier::UNDERLINED),
+                        "{name:?} heading 1 is underlined"
+                    );
+                }
+                if name == ThemeName::Minimal {
+                    continue;
+                }
+                for role in prose {
+                    assert_ne!(
+                        style.fg,
+                        theme.style(role).fg,
+                        "{name:?} heading {level} shares a colour with {role:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
     fn heading_levels_beyond_six_clamp_rather_than_panic() {
         let theme = Theme::new(ThemeName::Default, Depth::TrueColor);
         assert_eq!(
@@ -818,10 +875,11 @@ mod tests {
     #[test]
     fn the_default_theme_is_the_dark_one_emi_has_always_used() {
         let theme = Theme::new(ThemeName::Default, Depth::TrueColor);
-        // Headings were LightBlue and bold.
+        // Headings were LightBlue and bold through milestone 18; peach,
+        // bold and underlined since milestone 19.
         assert_eq!(
             theme.style(Role::Heading(1)).fg,
-            Some(Color::Rgb(0x89, 0xb4, 0xfa))
+            Some(Color::Rgb(0xfa, 0xb3, 0x87))
         );
         assert!(
             theme
@@ -880,7 +938,7 @@ mod tests {
         // The same palette color resolves to a truecolor value, a 256 index,
         // and a 16-color index, and the index is the nearest one rather than
         // a fixed guess.
-        let heading = 0x89b4fa;
+        let heading = 0xfab387;
         let (r, g, b) = crate::core::color::hex(heading);
 
         let deep = Theme::new(ThemeName::Default, Depth::TrueColor);
@@ -981,11 +1039,11 @@ mod tests {
     fn the_exported_stylesheet_is_the_palette_it_came_from() {
         let dark = css(ThemeName::Default);
         assert!(dark.contains("color-scheme: dark"));
-        // Mocha's blue heading, as hex, the same value the terminal gets.
-        assert!(dark.contains("h1 { color: #89b4fa;"), "got {dark}");
+        // Mocha's peach heading, as hex, the same value the terminal gets.
+        assert!(dark.contains("h1 { color: #fab387;"), "got {dark}");
         let light = css(ThemeName::Light);
         assert!(light.contains("color-scheme: light"));
-        assert!(light.contains("h1 { color: #1e66f5;"), "got {light}");
+        assert!(light.contains("h1 { color: #8839ef;"), "got {light}");
     }
 
     #[test]

@@ -1,18 +1,18 @@
 SIZE=80x24
 SCREEN:
-# One                                                                           
+One                                                                             
   ┌────────────────────────────────── Help ──────────────────────────────────┐  
-##│  Everywhere   Reading   Editing   Commands                               │  
+Tw│  Everywhere   Reading   Editing   Commands                               │  
   ├──────────────────────────────────────────────────────────────────────────┤  
 Te│ Ctrl-Q                quit, asking about unsaved changes                 │  
   │ Ctrl-S                save                                               │  
-##│ F1, Ctrl-?            this help (Ctrl-/ is the same chord)               │  
+Th│ F1, Ctrl-?            this help (Ctrl-/ is the same chord)               │  
   │ :                     command line, from the reader                      │  
-##│ Esc                   close whatever is open                             │  
+Fo│ Esc                   close whatever is open                             │  
   │ Ctrl-O                open a file: the fuzzy picker                      │  
-##│ Alt-B                 file browser                                       │  
+Fi│ Alt-B                 file browser                                       │  
   │ Ctrl-G                search every file                                  │  
-##│ Ctrl-R                find and replace                                   │  
+Si│ Ctrl-R                find and replace                                   │  
   │ Ctrl-PgDn, Ctrl-PgUp  next, previous tab                                 │  
   │ Alt-1 .. Alt-9        that tab                                           │  
   │ Ctrl-W                close the window                                   │  
@@ -25,7 +25,7 @@ Te│ Ctrl-Q                quit, asking about unsaved changes                 �
   └───────────── Left/Right page · Up/Down scroll · Esc closes ──────────────┘  
                                                                                 
 ATTRS:
-11111...........................................................................
+111.............................................................................
 ..+++++++++++++++++++++++++++++++++++SSSSSS+++++++++++++++++++++++++++++++++++..
 22++SSSSSSSSSSSS+.........+.........+..........+++++++++++++++++++++++++++++++..
 ..++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++..

@@ -1,6 +1,6 @@
 SIZE=24x10
 SCREEN:
-# Footnotes             
+Footnotes               
                         
 A claim that needs      
 support[1], and another 
@@ -11,7 +11,7 @@ rests elsewhere[2].
 Definitions are written 
 wherever they suit the  
 ATTRS:
-11111111111.............
+111111111...............
 ........................
 ........................
 .......FFF..............

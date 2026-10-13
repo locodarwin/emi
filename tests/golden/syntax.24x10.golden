@@ -1,6 +1,6 @@
 SIZE=24x10
 SCREEN:
-# Syntax                
+Syntax                  
                         
 AutoIt, whose keywords  
 fold case and whose     
@@ -11,7 +11,7 @@ quotes double:
 Func Greet($sName)      
     Local $iCount = 0x1F
 ATTRS:
-11111111................
+111111..................
 ........................
 ........................
 ........................
