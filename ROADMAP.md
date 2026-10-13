@@ -1696,6 +1696,44 @@ plan's plus the docs. What the build settled:
   nested`, `  1. one`, `  ☐ task`, the outline still `A` and `  Second`.
   The unit tests: 551, unchanged in number.
 
+### Milestone 19 - Headings, again: the text stands out, no marks
+
+**Asked by Shawn on 2026-10-12**, on seeing milestone 18: "well, no,
+that's not a good solution. I don't want the tags rendered, I want
+something like a color or some other way for the heading text to stand
+out." The marks go; the list indent, which he did not mention, stays.
+
+Why the headings did not stand out before milestone 18, found by reading
+the default theme against its body text: Plain is `cdd6f4`, a near-white
+lavender; Heading 2 was `a6adc8`, a grey a shade off it; Heading 3 was
+`b4befe`, a lavender a shade off it; Heading 1 was `89b4fa`, a soft blue.
+Bold was the only thing left to tell a level-two heading from its
+paragraph, and a font that draws bold faintly leaves nothing. Colour was
+the right idea and the wrong colours.
+
+1. The marks come out of `render_one`'s heading arm, `is_heading_marks`
+   out of `render_out`, and the row tests and goldens of milestone 18 go
+   back to the bare text; the list indent and its tests and goldens stay.
+2. Every heading, in every theme, is a colour the body never uses, and
+   bold; level one is underlined as well. Default (Mocha): levels one and
+   two peach `fab387`, three to six yellow `f9e2af`. Light (Latte): one
+   and two peach `fe640b`, three to six yellow `df8e1d`. Minimal: one
+   white bold underlined, the rest bold, as now. Two warm hues against a
+   cool body, both far from it; the level beyond two is the outline's to
+   say, and a heading's job on the page is to be seen as one.
+3. A theme test holds every theme to it: each heading level's foreground
+   differs from Plain's and from every other body role's, every level is
+   bold, level one is underlined.
+4. Docs: MANUAL's reading paragraph and diagram from milestone 18 are
+   rewritten; this file's feature list; HANDOFF.
+5. **Done when:** the gate is green, the goldens show no marks and the
+   indents, and the ANSI of a heading row in the default theme carries
+   `38;2;250;179;135` and, for level one, `4`.
+
+Considered and held back: a rule row under a heading (a row of chrome
+Shawn did not ask for), a background band (loud), and the marks in a
+dimmer colour (he said no marks).
+
 ## Open items
 
 - Parser: **comrak, settled during Milestone 1.** comrak 0.56.0 with `default-features = false` (the default features drag in a CLI, syntect-onig — a C regex build — and bon; none needed). Its AST has source positions on every node plus alerts/callouts, wiki links and math nodes that later milestones use. ratatui pinned to the 0.29 series for its stable, classic API; the 0.30 rewrite (no_std core, Termina) is a future upgrade item.
