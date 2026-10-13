@@ -260,7 +260,18 @@ fn render_one(child: Node, ctx: &mut Ctx, indent: usize) {
             ctx.ensure_blank();
             let text = child.collect_text();
             let row_index = ctx.rows.len();
-            ctx.push_row(vec![Span::new(Role::Heading(level), text.clone())], line);
+            // The marks go on the page (milestone 18): a heading's level
+            // is something the reader should see without the outline, and
+            // bold and colour are all a terminal may not make much of.
+            // The outline entry below keeps the bare text.
+            let marks = format!("{} ", "#".repeat(level as usize));
+            ctx.push_row(
+                vec![
+                    Span::new(Role::Heading(level), marks),
+                    Span::new(Role::Heading(level), text.clone()),
+                ],
+                line,
+            );
             ctx.headings.push(HeadingEntry {
                 level,
                 text,
@@ -389,6 +400,14 @@ fn render_list(node: Node, ctx: &mut Ctx, indent: usize) {
         }
     };
     ctx.ensure_blank();
+    // A list at the top level sits in from the margin (milestone 18); a
+    // nested one hangs under its parent's text, which has moved already.
+    let indent = if ctx.list_depth == 0 {
+        indent + LIST_INDENT
+    } else {
+        indent
+    };
+    ctx.list_depth += 1;
     let items: Vec<Node> = node.children().collect();
     for (i, item) in items.into_iter().enumerate() {
         if !tight && i > 0 {
@@ -397,7 +416,12 @@ fn render_list(node: Node, ctx: &mut Ctx, indent: usize) {
         let marker = item_marker(&item, ordered, start + i);
         render_item(item, ctx, indent, marker, tight);
     }
+    ctx.list_depth -= 1;
 }
+
+/// The columns a top-level list sits in from the margin, so a list reads
+/// as a list beside the prose around it.
+const LIST_INDENT: usize = 2;
 
 /// The marker span for a list item: a checkbox for task items, a number for
 /// ordered lists, a bullet otherwise.
@@ -962,6 +986,9 @@ struct Ctx {
     prelude: Vec<Span>,
     /// While > 0, blank-row inserts are suppressed (inside list items).
     spacing_off: u32,
+    /// How many lists the block being rendered is inside; the outermost one
+    /// is set in from the margin.
+    list_depth: u32,
     /// Set once a leading frontmatter block has been rendered.
     has_frontmatter: bool,
     /// Every image placeholder, in document order.
@@ -1181,7 +1208,7 @@ mod tests {
     fn blank_lines_separate_blocks() {
         let doc = render("# H\n\nparagraph\n");
         let rows = plain_rows(&doc);
-        assert_eq!(rows, vec!["H", "", "paragraph"]);
+        assert_eq!(rows, vec!["# H", "", "paragraph"]);
     }
 
     #[test]
@@ -1231,7 +1258,7 @@ mod tests {
     fn ordered_list_numbers_and_nested_bullets() {
         let doc = render("1. first\n2. second\n   - nested\n");
         let rows = plain_rows(&doc);
-        assert_eq!(rows, vec!["1. first", "2. second", "   • nested"]);
+        assert_eq!(rows, vec!["  1. first", "  2. second", "     • nested"]);
     }
 
     #[test]
@@ -1324,7 +1351,7 @@ mod tests {
     fn task_list_items_render_checkboxes() {
         let doc = render("- [x] shipped\n- [ ] pending\n");
         let rows = plain_rows(&doc);
-        assert_eq!(rows, vec!["☑ shipped", "☐ pending"]);
+        assert_eq!(rows, vec!["  ☑ shipped", "  ☐ pending"]);
         let first = &doc.rows[0];
         assert!(first.spans.iter().any(|s| s.role == Role::TaskList));
     }
@@ -1507,7 +1534,7 @@ mod tests {
         let doc = render("> [!IMPORTANT]\n> - one\n>\n> - two\n");
         assert_eq!(
             plain_rows(&doc),
-            vec!["▌ Important", "▌ • one", "▌ ", "▌ • two"]
+            vec!["▌ Important", "▌   • one", "▌ ", "▌   • two"]
         );
     }
 
@@ -1636,7 +1663,7 @@ mod tests {
             vec![
                 "Before.",
                 "",
-                "\u{250a} Note",
+                "\u{250a} # Note",
                 "\u{250a} ",
                 "\u{250a} The note's body.",
                 "",
@@ -1673,11 +1700,11 @@ mod tests {
         assert_eq!(
             plain_rows(&doc),
             vec![
-                "\u{250a} Second",
+                "\u{250a} # Second",
                 "\u{250a} ",
                 "\u{250a} This one.",
                 "\u{250a} ",
-                "\u{250a} Under second",
+                "\u{250a} ## Under second",
                 "\u{250a} ",
                 "\u{250a} And this.",
             ]
@@ -1692,7 +1719,7 @@ mod tests {
         ]);
         assert_eq!(
             plain_rows(&doc),
-            vec!["\u{250a} Second", "\u{250a} ", "\u{250a} Body."]
+            vec!["\u{250a} # Second", "\u{250a} ", "\u{250a} Body."]
         );
     }
 
@@ -1788,7 +1815,7 @@ mod tests {
         assert_eq!(titles, vec!["Host", "Note"]);
         // And its row index points at the row it was actually drawn on.
         let entry = &doc.headings[1];
-        assert_eq!(plain_rows(&doc)[entry.row_index], "\u{250a} Note");
+        assert_eq!(plain_rows(&doc)[entry.row_index], "\u{250a} # Note");
     }
 
     #[test]
@@ -1839,7 +1866,7 @@ mod tests {
         let doc = render("- first line\n  second line\n");
         assert_eq!(
             plain_rows(&doc),
-            vec!["\u{2022} first line", "  second line"]
+            vec!["  \u{2022} first line", "    second line"]
         );
     }
 
@@ -1851,7 +1878,7 @@ mod tests {
         let doc = render("- first paragraph\n\n  second paragraph\n");
         assert_eq!(
             plain_rows(&doc),
-            vec!["\u{2022} first paragraph", "", "  second paragraph"]
+            vec!["  \u{2022} first paragraph", "", "    second paragraph"]
         );
     }
 

@@ -24,10 +24,25 @@ pub fn plain(doc: &RenderedDoc) -> String {
             out.push('\n');
         }
         for span in &row.spans {
+            // A heading's marks are on the page since milestone 18 so the
+            // level can be seen; the plain copy is the words without the
+            // markup, and the marks are markup.
+            if is_heading_marks(span) {
+                continue;
+            }
             out.push_str(&span.text);
         }
     }
     out
+}
+
+/// Whether a span is the `# ` a heading row starts with: the heading's own
+/// role, and nothing in it but marks and the space after them.
+fn is_heading_marks(span: &crate::core::model::Span) -> bool {
+    matches!(span.role, crate::core::model::Role::Heading(_))
+        && span.text.ends_with(' ')
+        && span.text.trim_end().chars().all(|ch| ch == '#')
+        && !span.text.trim_end().is_empty()
 }
 
 /// The document as lines of `(text, role)` runs, for a caller that wants to
@@ -86,9 +101,12 @@ mod tests {
         let doc = render("# Title\n");
         let lines = runs(&doc);
         assert_eq!(lines.len(), doc.rows.len());
+        // The marks are a span of their own, in the heading's role, so the
+        // ANSI copy shows them as the screen does.
         let heading = &lines[0];
         assert_eq!(heading[0].1, Role::Heading(1));
-        assert_eq!(heading[0].0, "Title");
+        assert_eq!(heading[0].0, "# ");
+        assert_eq!(heading[1].0, "Title");
     }
 
     #[test]

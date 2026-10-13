@@ -1,6 +1,6 @@
 SIZE=60x10
 SCREEN:
-Heading                                                     
+# Heading                                                   
                                                             
 XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX one        
                                                             
@@ -11,7 +11,7 @@ XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX three
 XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX four       
 /one  (1/1)                                                 
 ATTRS:
-1111111.....................................................
+111111111...................................................
 ............................................................
 ............................................................
 ............................................................

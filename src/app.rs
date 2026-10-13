@@ -6095,10 +6095,11 @@ After
         let (mut app, path) = open_one("clickbox", source);
         let pane = vec![(0, Rect::new(0, 0, 42, 11))];
         let only = frame(&pane, &[], 40);
-        // Display row 1 is the second item; the tab bar is row 0.
+        // Display row 1 is the second item; the tab bar is row 0. The list
+        // sits two columns in, so the box is at columns 3 and 4.
         dispatch_mouse(
             &mut app,
-            mouse_at(MouseEventKind::Down(MouseButton::Left), 1, 2),
+            mouse_at(MouseEventKind::Down(MouseButton::Left), 3, 2),
             &only,
         );
         let text = &app.buffers[0].text;
@@ -8236,11 +8237,13 @@ After
 
         let reading = layout_text(app.active_view().pane_layout());
         assert!(
-            reading.contains(&"Title".to_string()),
+            reading.contains(&"Some bold prose.".to_string()),
             "reading shows the render: {reading:?}"
         );
+        // The heading's marks are on the page since milestone 18, so the
+        // emphasis is what tells the render from the source here.
         assert!(
-            !reading.iter().any(|row| row.contains('#')),
+            !reading.iter().any(|row| row.contains("**")),
             "reading must not show markup: {reading:?}"
         );
 
@@ -8258,7 +8261,9 @@ After
 
         // And back again, so leaving the editor restores the rendered view.
         app.set_mode(Mode::Reading);
-        assert!(layout_text(app.active_view().pane_layout()).contains(&"Title".to_string()));
+        assert!(
+            layout_text(app.active_view().pane_layout()).contains(&"Some bold prose.".to_string())
+        );
     }
 
     #[test]

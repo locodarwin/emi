@@ -1,6 +1,6 @@
 SIZE=40x12
 SCREEN:
-Math                                    
+# Math                                  
                                         
 Euler's identity is e^{i\pi} + 1 = 0,   
 and the Pythagorean theorem             
@@ -13,7 +13,7 @@ A one-line block, x = y, renders inline
 because the paragraph holds             
 prose as well.                          
 ATTRS:
-1111....................................
+111111..................................
 ........................................
 ....................$$$$$$$$$$$$$$$$....
 ........................................

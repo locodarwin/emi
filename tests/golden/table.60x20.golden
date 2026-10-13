@@ -1,6 +1,6 @@
 SIZE=60x20
 SCREEN:
-Scores                                                      
+# Scores                                                    
                                                             
 | name | score | notes                        |             
 | ---- | ----- | ---------------------------- |             
@@ -21,7 +21,7 @@ Scores
                                                             
                                                             
 ATTRS:
-111111......................................................
+11111111....................................................
 ............................................................
 TTHHHHTTTHHHHHTTTHHHHHTTTTTTTTTTTTTTTTTTTTTTTTT.............
 TTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTT.............

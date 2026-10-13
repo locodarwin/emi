@@ -1,6 +1,6 @@
 SIZE=24x10
 SCREEN:
-Callouts                
+# Callouts              
                         
 ▌ Note                  
 ▌ Useful information a  
@@ -11,7 +11,7 @@ Callouts
 ▌ Helpful advice, and it
 ▌ wraps when the        
 ATTRS:
-11111111................
+1111111111..............
 ........................
 uuUUUU..................
 uu......................
