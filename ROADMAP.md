@@ -19,7 +19,7 @@ Settled by Shawn on 2026-10-09, one decision at a time. "In" means the feature
 is in scope; a few items carry a rider.
 
 - **Editing model** - edit the raw source in-UI via a view/edit toggle; rendered reading is the default mode. **Milestone 9:** the editor itself has no modes.
-- **Heading outline / TOC** - H1-H6 outline panel; selecting a heading jumps the view to it. **Milestone 18:** a heading row carries its `#` marks, and a top-level list sits two columns in.
+- **Heading outline / TOC** - H1-H6 outline panel; selecting a heading jumps the view to it. **Milestone 18:** a top-level list sits two columns in. **Milestone 19:** a heading is bold in a colour the prose never uses, level one underlined; the `#` marks milestone 18 put on the page came off at Shawn's word.
 - **In-file search** - incremental, live highlight of every match, Enter cycles, `/` opens the prompt; regex later. **Milestone 8:** the query is a regular expression.
 - **Cross-file search** - full-text over a directory of markdown files, results by file and line, hit opens at the match.
 - **Multiple files** - both tabs and splits.
@@ -1733,6 +1733,33 @@ the right idea and the wrong colours.
 Considered and held back: a rule row under a heading (a row of chrome
 Shawn did not ask for), a background band (loud), and the marks in a
 dimmer colour (he said no marks).
+
+**Built 2026-10-12, the day it was asked for**, in two commits after the
+plan's plus the docs. What the build settled:
+
+- **Peach `fab387` for levels one and two, mauve `cba6f7` below**, in
+  the default theme. Yellow was the first thought for the lower levels
+  and is `Strong`'s colour, which the new test caught before it shipped:
+  a heading must not look like bold prose. Peach is `CodeNumber`'s colour
+  inside code blocks, which is not prose. The light theme takes mauve
+  `8839ef` and pink `ea76cb`, because its `Strong` is an orange.
+- **One hue for levels three to six.** The outline says the level; a
+  heading's job on the page is to be seen as a heading, and six hues
+  would be a rainbow.
+- **`Spec::fg_bold_underlined`** joined the constructors for level one.
+- **Three theme tests pinned the old blue** (`89b4fa`): the default-theme
+  test, the depth-reduction test and the exported stylesheet's `h1`. Each
+  now pins the peach; the stylesheet test pins the light theme's mauve.
+- **The ANSI copy test** asserts the heading's `38;2;250;179;135` (or its
+  256-colour reduction where the test terminal has no truecolor) and the
+  underline before `Title`.
+- **59 goldens moved back**: the 86 heading-mark lines of milestone 18 and
+  their attribute rows, and the help golden's edge; the list indents and
+  their reflow stayed. Read with the same classifier as before.
+- Checked in the pty: `A` and `Second` bare on the page with the list two
+  columns in. The driver cannot show colour or weight, so the theme test
+  and the ANSI test are the evidence; Shawn's terminal is the check that
+  matters. The unit tests: 553, from 551.
 
 ## Open items
 

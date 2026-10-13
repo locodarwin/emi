@@ -43,7 +43,7 @@ terminal is handed back the way it was found.
   File   Edit   View   Go   Window   Help                       ← menu bar: Alt-letter or F10
  notes.md │ other.md                                           ← tab bar: shown with two or more tabs
 ┌───────── notes.md ─────────┬──────── other.md ──────────┬─── Outline ───┐
-│# Heading                   │# Other file                │Heading        │
+│Heading                     │Other file                  │Heading        │
 │                            │                            │  Second       │
 │Prose, wrapped to the       │  • a list, two columns in  │  Third        │
 │window's width.             │                            │               │
@@ -76,12 +76,13 @@ Reading is the default: the rendered document, with no cursor. Nothing
 here is a letter. The reader takes no typing, and a letter that did
 something would surprise anyone who expected a viewer to behave like one.
 
-On the page a heading keeps its marks - `# Title`, `## Section` - in the
-heading's colour, so its level shows without the outline and a heading
-reads as one where bold is faint. A list sits two columns in from the
-prose around it, bullets, numbers and task boxes alike; a nested list
-hangs under its parent's text. Emphasis, code, links and the rest render
-without their markup.
+On the page a heading is its text alone, bold, in a colour the prose never
+uses - peach for the top two levels and mauve below in the default theme,
+level one underlined - so it reads as a heading without its `#` marks; the
+outline says the level. A list sits two columns in from the prose around
+it, bullets, numbers and task boxes alike; a nested list hangs under its
+parent's text. Emphasis, code, links and the rest render without their
+markup.
 
 | Key | Does |
 | --- | --- |
