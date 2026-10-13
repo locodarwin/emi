@@ -7590,9 +7590,22 @@ After
 
         run(&mut app, "copy ansi");
         let ansi = app.clipboard_text().expect("copied").to_string();
-        // The same text, carrying SGR sequences for the heading's color.
+        // The same text, carrying SGR sequences for the heading's colour:
+        // since milestone 19 the default theme's peach, bold, underlined.
         assert!(ansi.contains("\x1b["), "got {ansi:?}");
         assert!(ansi.contains("Title"), "got {ansi:?}");
+        let heading = ansi.split("Title").next().unwrap_or("");
+        assert!(
+            heading.contains("38;2;250;179;135") || heading.contains("38;5;"),
+            "the heading's colour precedes it: {heading:?}"
+        );
+        assert!(
+            heading.contains("\x1b[4m")
+                || heading.contains(";4;")
+                || heading.contains(";4m")
+                || heading.contains("[4;"),
+            "level one is underlined: {heading:?}"
+        );
 
         run(&mut app, "copy source");
         let source = app.clipboard_text().expect("copied").to_string();
