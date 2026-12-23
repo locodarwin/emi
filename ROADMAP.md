@@ -1761,6 +1761,37 @@ plan's plus the docs. What the build settled:
   and the ANSI test are the evidence; Shawn's terminal is the check that
   matters. The unit tests: 553, from 551.
 
+### Milestone 20 - Menus that say what everyone else's say
+
+**Asked by Shawn on 2026-12-22**: "my biggest issue is the menu system - it
+uses ridiculous names for the menu items. should just be open / save / save
+as, and other sane things like molly has. Take a look"
+
+The cause: a menu row was the command table's description, a sentence
+written for the help, so File read "Fuzzy file picker", "Write this file",
+"Leave, asking about unsaved changes". And two of the names he expects had
+nothing behind them: emi had no Save As and no New.
+
+1. **Labels.** A menu item carries its own label, one to three words, the
+   conventional one where there is one; `…` marks an item that asks for
+   something first, as in Molly. The descriptions stay where sentences
+   belong, in the help and the manual.
+2. **Groups.** A rule between groups of items, joined to the box's edge.
+   The keys, the wheel and a click step over it. A menu taller than the
+   screen scrolls with its selection.
+3. **Save as** (`save-as`, `F12`): a small box with the file's full path in
+   it to edit. A bare name lands beside the current file and `~/` is the
+   home directory. An existing file is asked about before it is replaced; a
+   file open in another tab, a folder or a missing folder is refused with
+   the reason, and what was typed stays.
+4. **New** (`new`, `Ctrl-N`): an empty file in the editor, called
+   `untitled.md` until its first save, which is a Save As. Nothing is
+   written before that. Quitting with "save all" asks for its name and
+   then quits.
+5. Find in files moves from Go to Edit, beside Find and Replace.
+6. **Done when:** the gate is green, a test holds every label to being
+   short, and the pty shows each menu, a Save As and a New from end to end.
+
 ## Open items
 
 - Parser: **comrak, settled during Milestone 1.** comrak 0.56.0 with `default-features = false` (the default features drag in a CLI, syntect-onig — a C regex build — and bon; none needed). Its AST has source positions on every node plus alerts/callouts, wiki links and math nodes that later milestones use. ratatui pinned to the 0.29 series for its stable, classic API; the 0.30 rewrite (no_std core, Termina) is a future upgrade item.
