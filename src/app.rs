@@ -54,7 +54,10 @@ pub enum ArgsAction {
     Version,
     Usage,
     /// No paths given: restore the saved session instead of showing usage.
-    Restore,
+    /// No file named: the saved session, or a new file when there is none.
+    Restore {
+        theme: Option<ThemeName>,
+    },
     /// `theme` is `Some` only when `--theme` was actually passed, so the
     /// config file has its say when it was not.
     Open {
@@ -64,10 +67,6 @@ pub enum ArgsAction {
 }
 
 pub fn resolve_args(args: &[String]) -> ArgsAction {
-    // No arguments at all means "pick up where I left off".
-    if args.is_empty() {
-        return ArgsAction::Restore;
-    }
     let mut paths: Vec<PathBuf> = Vec::new();
     let mut theme: Option<ThemeName> = None;
     let mut index = 0usize;
@@ -100,7 +99,7 @@ pub fn resolve_args(args: &[String]) -> ArgsAction {
         index += 1;
     }
     if paths.is_empty() {
-        return ArgsAction::Usage;
+        return ArgsAction::Restore { theme };
     }
     ArgsAction::Open { paths, theme }
 }
@@ -440,8 +439,8 @@ emi - read and write markdown in the terminal
 
 Usage: emi [--theme <name>] [file.md ...]
 
-With no file, emi reopens the session saved by `:save-session` - the same
-files, windows and cursors - and prints this when there is none to reopen.
+With no file, emi starts a new one, or reopens the session saved by
+`:save-session` - the same files, windows and cursors - if there is one.
 
 Options:
   -V, --version           print the version
@@ -987,8 +986,28 @@ impl App {
                 .unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."))),
         };
         let buffer = Buffer::open_in(path, &root)?;
+        Ok(Self::on(buffer, root, config))
+    }
+
+    /// A workspace on a new file, in the editor: what `emi` by itself opens.
+    /// Its tree is the config's root, or the directory emi was started in.
+    pub fn start_new(config: Config) -> Self {
+        let root = config
+            .root
+            .clone()
+            .or_else(|| std::env::current_dir().ok())
+            .unwrap_or_else(|| PathBuf::from("."));
+        let root = std::fs::canonicalize(&root).unwrap_or(root);
+        let buffer = Buffer::unnamed(free_name(&root, &[]), &root);
+        let mut app = Self::on(buffer, root, config);
+        app.set_mode(Mode::Edit);
+        app
+    }
+
+    /// The workspace with one buffer in one window.
+    fn on(buffer: Buffer, root: PathBuf, config: Config) -> Self {
         let view = View::new(0, &buffer.doc, &buffer.text, 80, config.tab_width);
-        Ok(Self {
+        let mut app = Self {
             buffers: vec![buffer],
             views: vec![view],
             active: 0,
@@ -1050,17 +1069,15 @@ impl App {
                 .and_then(|bindings| config::resolve_bindings(bindings).ok())
                 .unwrap_or_default(),
             config,
-        })
-        .map(|mut app| {
-            // `wrap` is the default for newly opened views; `Alt-Z` still
-            // toggles any individual view afterwards.
-            if !app.config.wrap {
-                app.views[0].wrap = false;
-                app.views[0].invalidate_layout();
-            }
-            app.freshen_all();
-            app
-        })
+        };
+        // `wrap` is the default for newly opened views; `Alt-Z` still
+        // toggles any individual view afterwards.
+        if !app.config.wrap {
+            app.views[0].wrap = false;
+            app.views[0].invalidate_layout();
+        }
+        app.freshen_all();
+        app
     }
 
     /// Open several files from the command line. The first must open; a later
@@ -1113,8 +1130,31 @@ impl App {
             return Ok(self.views[view_index].buffer);
         }
         let buffer_index = self.find_or_open_buffer(path)?;
+        // A new file nothing was typed into gives its window up, rather
+        // than staying behind as an empty tab beside every file opened from
+        // it. Only from its one window: a second one is still looking at it.
+        let blank = self.views[self.active].buffer;
+        let buffer = &self.buffers[blank];
+        let untouched = !buffer.named && buffer.text.is_empty();
+        let windows = self.views.iter().filter(|view| view.buffer == blank);
+        if untouched && windows.count() == 1 {
+            self.views[self.active] = self.new_view(buffer_index, width);
+            self.drag = None;
+            self.remove_buffer(blank);
+            return Ok(self.views[self.active].buffer);
+        }
         self.show_in_new_view(buffer_index, width);
         Ok(buffer_index)
+    }
+
+    /// Drop a buffer no view shows any more, and keep the views on theirs.
+    fn remove_buffer(&mut self, index: usize) {
+        self.buffers.remove(index);
+        for view in &mut self.views {
+            if view.buffer > index {
+                view.buffer -= 1;
+            }
+        }
     }
 
     /// Start an empty file in the focused window, in the editor. It is on no
@@ -1129,34 +1169,29 @@ impl App {
         self.stats_open = false;
         self.help_open = false;
         self.outline_focused = false;
-        let taken =
-            |path: &Path| path.exists() || self.buffers.iter().any(|buffer| buffer.path == *path);
-        let path = std::iter::once("untitled.md".to_string())
-            .chain((2..).map(|n| format!("untitled-{n}.md")))
-            .map(|name| self.root.join(name))
-            .find(|path| !taken(path))
-            .expect("some number is free");
+        let path = free_name(&self.root, &self.buffers);
         self.buffers.push(Buffer::unnamed(path, &self.root));
         let width = self.views[self.active].layout_width();
         self.show_in_new_view(self.buffers.len() - 1, width);
         self.set_mode(Mode::Edit);
     }
 
-    /// Give a buffer a view of its own in the focused window.
-    fn show_in_new_view(&mut self, buffer_index: usize, width: usize) {
-        let view_index = self.views.len();
+    /// A view of a buffer, with the config's defaults.
+    fn new_view(&self, buffer_index: usize, width: usize) -> View {
+        let buffer = &self.buffers[buffer_index];
         let tab_width = self.config.tab_width;
-        let mut view = View::new(
-            buffer_index,
-            &self.buffers[buffer_index].doc,
-            &self.buffers[buffer_index].text,
-            width,
-            tab_width,
-        );
+        let mut view = View::new(buffer_index, &buffer.doc, &buffer.text, width, tab_width);
         // A view opened later gets the same wrap default as the first one.
         if !self.config.wrap {
             view.wrap = false;
         }
+        view
+    }
+
+    /// Give a buffer a view of its own in the focused window.
+    fn show_in_new_view(&mut self, buffer_index: usize, width: usize) {
+        let view_index = self.views.len();
+        let view = self.new_view(buffer_index, width);
         self.views.push(view);
         self.tree.retarget_leaf(self.active, view_index);
         self.active = view_index;
@@ -1251,12 +1286,7 @@ impl App {
         self.views.remove(removed);
         self.tree.shift_down(removed);
         if !self.views.iter().any(|view| view.buffer == removed_buffer) {
-            self.buffers.remove(removed_buffer);
-            for view in &mut self.views {
-                if view.buffer > removed_buffer {
-                    view.buffer -= 1;
-                }
-            }
+            self.remove_buffer(removed_buffer);
         }
         if self.views.is_empty() {
             return true;
@@ -4032,6 +4062,16 @@ fn temp_html(pdf_path: &Path) -> std::io::Result<(PathBuf, std::fs::File)> {
     Err(last.unwrap_or_else(|| std::io::Error::other("no temporary file available")))
 }
 
+/// What a new file is called until it is saved: `untitled.md` in the tree's
+/// root, or the first number after it that no file and no buffer has.
+fn free_name(root: &Path, buffers: &[Buffer]) -> PathBuf {
+    std::iter::once("untitled.md".to_string())
+        .chain((2..).map(|n| format!("untitled-{n}.md")))
+        .map(|name| root.join(name))
+        .find(|path| !path.exists() && !buffers.iter().any(|buffer| buffer.path == *path))
+        .expect("some number is free")
+}
+
 /// The path typed into the Save As box: `~/` is the home directory, and
 /// anything relative is beside `current`, the file being saved. What cannot
 /// be a file is refused with the reason.
@@ -6190,10 +6230,14 @@ mod tests {
     }
 
     #[test]
-    fn no_args_restores_the_session_rather_than_printing_usage() {
-        // `emi` on its own means "pick up where I left off"; usage is what
-        // main falls back to when there is no session to pick up.
-        assert_eq!(resolve_args(&[]), ArgsAction::Restore);
+    fn no_file_means_the_session_or_a_new_file_never_usage() {
+        assert_eq!(resolve_args(&[]), ArgsAction::Restore { theme: None });
+        assert_eq!(
+            resolve_args(&["--theme=light".into()]),
+            ArgsAction::Restore {
+                theme: Some(ThemeName::Light)
+            }
+        );
     }
 
     #[test]
@@ -9861,6 +9905,45 @@ After
         plain(&mut app, KeyCode::Esc);
         ctrl(&mut app, 's');
         assert!(!name_it(&mut app, "three.md"));
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn emi_by_itself_is_an_empty_file_ready_to_type_in() {
+        let root = temp_tree(&["a.md", "b.md", "untitled.md"]);
+        let config = || Config {
+            root: Some(root.clone()),
+            ..Config::default()
+        };
+        let mut app = App::start_new(config());
+        assert_eq!(app.tab_names(), ["untitled-2.md"], "never a file's name");
+        assert!(app.is_editing());
+        assert!(ctrl(&mut app, 'q'), "nothing typed, nothing to ask");
+        // Untouched, it makes way for the file that is opened from it.
+        app.open_path(&root.join("a.md"), 80).expect("open a");
+        assert_eq!(
+            (app.tab_names(), app.buffers.len()),
+            (vec!["a.md".into()], 1)
+        );
+        app.open_path(&root.join("b.md"), 80).expect("open b");
+        assert_eq!(app.tab_names(), ["a.md", "b.md"]);
+        // From the middle of the list too, and only if nothing was typed.
+        ctrl(&mut app, 'n');
+        ctrl(&mut app, 'n');
+        keys(&mut app, "kept");
+        app.select_view(2);
+        let index = app.open_path(&root.join("untitled.md"), 80).expect("open");
+        assert_eq!(
+            app.tab_names(),
+            ["a.md", "b.md", "untitled.md", "untitled-3.md"]
+        );
+        assert!(app.buffers[index].path.ends_with("untitled.md"));
+        assert_eq!(app.buffers[app.views[3].buffer].text, "kept");
+        // Split in two, it stays for the other window.
+        let mut app = App::start_new(config());
+        app.split(SplitMode::Split(Direction::SideBySide));
+        app.open_path(&root.join("a.md"), 80).expect("open a");
+        assert_eq!(app.buffers.len(), 2);
         let _ = std::fs::remove_dir_all(root);
     }
 

@@ -23,8 +23,10 @@ emi --version            # or -V
 
 The theme defaults to the config file's, and the flag beats the file.
 
-`emi` with no arguments reopens the last saved session: the same files,
-windows and cursors. With no session saved it prints the usage and exits.
+`emi` by itself starts a new file, ready to type in. It is called
+`untitled.md` until its first save, which asks for its name; opening another
+file before typing anything replaces it. If a session has been saved, `emi`
+reopens that instead: the same files, windows and cursors.
 
 A file that is not valid UTF-8 is refused with a message naming it. A file
 with CRLF line endings reads fine; the editor keeps the endings it finds.
@@ -535,8 +537,9 @@ keybinding syntax and worked examples.
 
 `:save-session` writes `session.toml` beside the config file: the open files,
 every view, the window layout as fractions of the screen, and each view's
-scroll and cursor. `emi` with no arguments restores it, reporting any file
-that has gone missing. `:clear-session` deletes it.
+scroll and cursor. `emi` with no file restores it, reporting any file that
+has gone missing; with none of them left it starts a new file.
+`:clear-session` deletes it.
 
 ## What emi renders
 

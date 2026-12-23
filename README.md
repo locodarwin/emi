@@ -92,7 +92,7 @@ sudo make install                # copies one file; the only step that may need 
 ```sh
 emi notes.md             # open a file
 emi a.md b.md c.md       # one tab each
-emi                      # reopen the session you last saved
+emi                      # a new file, or the session you last saved
 emi --help               # every key and every command
 ```
 

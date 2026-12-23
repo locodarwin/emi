@@ -1811,6 +1811,17 @@ done, build as shown and go fast". What the build settled:
   Under test the session is a file of the run's own now.
 - The unit tests: 561, from 552; one golden function and four goldens more.
 
+**Added the same day**, asked by Shawn: "let's make it so emi actually opens
+when typed by itself on a line. default: new file."
+
+- **`emi` with no file is a new file in the editor** (`App::start_new`),
+  where it used to print the usage. A saved session still wins; one whose
+  files have all gone gives the new file and names them. `--theme` alone
+  does the same.
+- **An untouched new file gives its window to the next file opened**, so it
+  is not left behind as an empty tab. One with text in it, or in a second
+  window, stays.
+
 ## Open items
 
 - Parser: **comrak, settled during Milestone 1.** comrak 0.56.0 with `default-features = false` (the default features drag in a CLI, syntect-onig — a C regex build — and bon; none needed). Its AST has source positions on every node plus alerts/callouts, wiki links and math nodes that later milestones use. ratatui pinned to the 0.29 series for its stable, classic API; the 0.30 rewrite (no_std core, Termina) is a future upgrade item.

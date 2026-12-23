@@ -15,21 +15,14 @@ fn main() -> ExitCode {
     let mut restoring: Option<Session> = None;
     let paths: Vec<PathBuf> = match &action {
         ArgsAction::Open { paths, .. } => paths.clone(),
-        ArgsAction::Restore => {
-            // No arguments means "pick up where I left off". With no session,
-            // or one whose files have all gone, there is nothing to pick up
-            // and usage is the honest answer.
-            let Some(path) = config::session_path() else {
-                print!("{}", emi::app::usage());
-                return ExitCode::SUCCESS;
-            };
-            let session = match config::load_session(&path) {
-                Ok(Some(session)) => session,
-                Ok(None) => {
-                    print!("{}", emi::app::usage());
-                    return ExitCode::SUCCESS;
-                }
-                Err(err) => {
+        ArgsAction::Restore { .. } => {
+            // No file named means "pick up where I left off", and with no
+            // session, or one whose files have all gone, a new file: no
+            // paths.
+            let session = match config::session_path().map(|path| config::load_session(&path)) {
+                Some(Ok(session)) => session,
+                None => None,
+                Some(Err(err)) => {
                     eprintln!("{}: {err}", env!("CARGO_PKG_NAME"));
                     return ExitCode::FAILURE;
                 }
@@ -37,13 +30,14 @@ fn main() -> ExitCode {
             // The first file that still opens is enough to build a workspace
             // on; the restore itself opens the rest, and reports the ones it
             // could not.
-            let Some(first) = session.files.iter().find(|path| path.is_file()) else {
-                print!("{}", emi::app::usage());
-                return ExitCode::SUCCESS;
-            };
-            let first = vec![first.clone()];
-            restoring = Some(session);
-            first
+            let first = session
+                .as_ref()
+                .and_then(|session| session.files.iter().find(|path| path.is_file()))
+                .cloned();
+            // With none left it still goes through the restore, which then
+            // leaves the new file alone and says what is missing.
+            restoring = session;
+            first.into_iter().collect()
         }
         ArgsAction::Version => {
             println!("{} {}", env!("CARGO_PKG_NAME"), env!("CARGO_PKG_VERSION"));
@@ -77,12 +71,18 @@ fn main() -> ExitCode {
     // A flag beats the file.
     if let ArgsAction::Open {
         theme: Some(theme), ..
-    } = action
+    }
+    | ArgsAction::Restore { theme: Some(theme) } = action
     {
         settings.theme = theme;
     }
 
-    let mut app = match App::open_many_with(&paths, settings) {
+    let opened = if paths.is_empty() {
+        Ok(App::start_new(settings))
+    } else {
+        App::open_many_with(&paths, settings)
+    };
+    let mut app = match opened {
         Ok(app) => app,
         Err(err) => {
             eprintln!("{}: {err}", env!("CARGO_PKG_NAME"));
