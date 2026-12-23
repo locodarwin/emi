@@ -279,6 +279,9 @@ such as a link definition, is shown as typed. A click on rendered text puts
 the cursor at the character clicked. In a file of more than 4,000 lines the
 effect of a line on the lines around it shows once the cursor leaves it.
 
+The outline lists headings as they are typed, marks the one the cursor is
+under, and moves the cursor to the one you pick.
+
 Long lines wrap, and `Up` and `Down` move by the lines on screen. With wrap
 off (`Alt-Z`, here as in the reader) they run past the edge and the window
 follows the cursor sideways.
@@ -304,7 +307,7 @@ selected.
 | `Ctrl-V` | paste, replacing the selection if there is one |
 | `Ctrl-K` | delete the line |
 | `Ctrl-Z`, `Ctrl-Y` | undo, redo |
-| `Ctrl-F` | find in the source; `F3`, `Shift-F3` next and previous match |
+| `Ctrl-F` | find, moving the cursor; `F3`, `Shift-F3` next and previous match |
 | `Ctrl-S` | save |
 | `Esc`, `F2`, `Ctrl-E` | back to the reader |
 
@@ -483,8 +486,8 @@ click outside the overlay's box closes it, as `Esc` does, and a click
 anywhere closes the stats. A confirmation, the Save as box and the `:` line ignore the
 mouse: a question needs an answer.
 
-In the editor the mouse selects. A click places the cursor and drops any
-selection, and a click below the last line puts the cursor at the end of
+In the editor the mouse selects. A click places the cursor at the character
+under it, showing that line's markdown, and drops any selection, and a click below the last line puts the cursor at the end of
 the text; a drag selects from the press to the pointer, and pulling the
 pointer past the top or bottom of the window scrolls it, on its own for as
 long as the pointer is held there; a double-click selects the word under

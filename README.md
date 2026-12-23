@@ -5,7 +5,8 @@
 emi renders a markdown file the way it is meant to be read - headings,
 emphasis, lists, tables, callouts, math, footnotes, syntax-highlighted code -
 and goes on rendering while you edit it: only the line you are typing shows
-its markdown. It is a reader first: what fills the screen is your document, not a frame around it.
+its markdown. It is a reader first: what fills the screen is your document,
+not a frame around it.
 
 [![tests](https://github.com/locodarwin/emi/actions/workflows/test.yml/badge.svg)](https://github.com/locodarwin/emi/actions/workflows/test.yml)
 
@@ -23,10 +24,10 @@ its markdown. It is a reader first: what fills the screen is your document, not 
 |☑ read a file                                                           |
 |☐ write one, then export it                                             |
 |                                                                        |
-|| key | does    |                                                       |
-|| --- | ------- |                                                       |
-|| o   | outline |                                                       |
-|| /   | search  |                                                       |
+|| key    | does    |                                                    |
+|| ------ | ------- |                                                    |
+|| Ctrl-T | outline |                                                    |
+|| Ctrl-F | search  |                                                    |
 |                                                                        |
 |int main(void) {                                                        |
 |    printf("highlighted by a table per language\n");                    |
@@ -50,7 +51,7 @@ prefer.
 - **Syntax highlighting** for AutoIt, C, C++, C#, Markdown, Python, Rust,
   shell, JSON, TOML and YAML, from a table per language. A fence naming
   anything else is left alone rather than lexed by the nearest guess.
-- **Wikilinks and transclusion.** `L` follows a link; `![[note]]` on a line of
+- **Wikilinks and transclusion.** `Ctrl-L` lists the links to follow; `![[note]]` on a line of
   its own pulls that file in behind a gutter, and `![[note#Heading]]` pulls in
   one section.
 - **Editing** with the page rendered around you, live: press `Enter` after
@@ -63,8 +64,7 @@ prefer.
 - **Export** to one standalone HTML file, or to PDF through whichever
   converter your machine already has.
 - **Configurable** theme, wrap, tab width, outline, pictures and
-  keybindings, in one
-  TOML file. Sessions remember your files, windows and cursors.
+  keybindings, in one TOML file. Sessions remember your files, windows and cursors.
 
 ## Install
 
@@ -110,9 +110,9 @@ emi --help               # every key and every command
 
 `Ctrl-Q` quits, `Enter` starts editing, `Esc` comes back, the menu bar on the
 top row shows every command with its key (`Alt` and a menu's letter, or
-`F10`), and `F1` or `Ctrl-?` opens the help, every key on four pages. There are no modes and no letter shortcuts: the cursor
-keys, the function keys and the usual chords. [`MANUAL.md`](MANUAL.md) has
-all of it.
+`F10`), and `F1` or `Ctrl-?` opens the help, every key on four pages. There are
+no modes and no letter shortcuts: the cursor keys, the function keys and the
+usual chords. [`MANUAL.md`](MANUAL.md) has all of it.
 
 ## Reading
 
@@ -158,8 +158,12 @@ false` in the config gives the terminal its own text selection back.
 ## Writing
 
 `Enter` starts editing at the line you were looking at. `Esc` brings you back.
-There is nothing to learn first: type. The page stays rendered as you go, and
-the line the cursor is on shows its markdown.
+There is nothing to learn first: type.
+
+The page stays rendered as you go. The line the cursor is on shows its
+markdown, `# Title` or `**bold**`, and renders as soon as you leave it, with
+`Enter`, an arrow or a click. The outline keeps up with the headings you type.
+Long lines wrap to the window.
 
 | Key | Does |
 | --- | --- |
@@ -170,6 +174,9 @@ the line the cursor is on shows its markdown.
 | `Ctrl-K` | delete the line |
 | `Ctrl-Z` `Ctrl-Y` | undo, redo |
 | `Ctrl-F` | find, moving the cursor; `F3` next |
+| `Ctrl-Shift-Left` `Ctrl-Shift-Right` | select by word |
+| `Alt-Z` | wrap on or off |
+| `Shift-Tab` | go to the previous window |
 | `Ctrl-S` | save |
 
 Saving is always something you asked for. A file with unsaved edits wears a
@@ -234,9 +241,9 @@ Set `export.pdf_command` to choose for yourself.
 
 ## Status
 
-All seven milestones are complete: emi reads, writes, is configurable,
-exports, works with the mouse, stays responsive on large files, handles wide
-characters, and hands the terminal back however it leaves.
+emi reads, writes and renders as you write, is configurable, exports, works
+with the mouse, stays responsive on large files, handles wide characters, and
+hands the terminal back however it leaves.
 
 [`MANUAL.md`](MANUAL.md) describes every key and command, and a test fails if
 a command in emi's table is missing from it.
