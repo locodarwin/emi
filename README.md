@@ -77,13 +77,6 @@ and never runs `sudo`; if your machine has no Rust, or an older one, it uses a
 temporary copy and removes it afterwards. Run it again to update. To remove
 emi, delete `~/.local/bin/emi`.
 
-While this repository is private the same script comes through the GitHub CLI,
-signed in to an account that can read it:
-
-```sh
-gh api repos/locodarwin/emi/contents/install.sh -H 'Accept: application/vnd.github.raw' | sh
-```
-
 ### From a clone
 
 You need Rust 1.88 or newer (emi is edition 2024 and uses let-chains).
