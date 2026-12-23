@@ -326,7 +326,7 @@ fn tilde(path: &Path) -> String {
 // -- on disk ----------------------------------------------------------------
 
 /// Whether anything is at `path`, a link to nowhere included.
-fn taken(path: &Path) -> bool {
+pub fn taken(path: &Path) -> bool {
     std::fs::symlink_metadata(path).is_ok()
 }
 
@@ -349,13 +349,22 @@ fn free(folder: &Path, name: &str) -> Result<PathBuf, String> {
     Ok(path)
 }
 
-/// Make an empty file. A name with no extension is a markdown file's.
-pub fn create_file(folder: &Path, name: &str) -> Result<PathBuf, String> {
+/// What a new file is called: a name with no extension is a markdown file's.
+/// The ` 2 notes` of `Version 1.2 notes` is not one.
+pub fn new_file_name(name: &str) -> String {
     let name = name.trim();
-    let name = match Path::new(name).extension() {
-        None if !name.is_empty() && !name.starts_with('.') => format!("{name}.md"),
-        _ => name.to_string(),
-    };
+    let extension = Path::new(name).extension();
+    let extension = extension.filter(|ext| !ext.to_string_lossy().contains(' '));
+    if extension.is_none() && !name.is_empty() && !name.starts_with('.') {
+        format!("{name}.md")
+    } else {
+        name.to_string()
+    }
+}
+
+/// Make an empty file.
+pub fn create_file(folder: &Path, name: &str) -> Result<PathBuf, String> {
+    let name = new_file_name(name);
     let path = free(folder, &name)?;
     std::fs::File::create_new(&path).map_err(|err| format!("cannot make {name}: {err}"))?;
     Ok(path)
@@ -375,25 +384,59 @@ pub fn rename(path: &Path, name: &str) -> Result<PathBuf, String> {
     if path.file_name().is_some_and(|old| old == name) {
         return Ok(path.to_path_buf());
     }
-    // On a disk that does not tell case apart, a name that is only a change
-    // of case is taken by the file itself.
-    let to = match free(folder, name) {
-        Ok(to) => to,
+    match free(folder, name) {
+        Ok(to) => {
+            rename_to_free(path, &to).map_err(|err| format!("cannot rename it: {err}"))?;
+            Ok(to)
+        }
+        // On a disk that does not tell case apart, a name that is only a
+        // change of case is taken by the file itself.
         Err(why) => {
             let to = folder.join(name);
-            let same = |a: &Path, b: &Path| {
-                let lower = |path: &Path| path.to_string_lossy().to_lowercase();
-                lower(a) == lower(b)
-                    && std::fs::canonicalize(a).ok() == std::fs::canonicalize(b).ok()
-            };
-            if !same(path, &to) {
+            let lower = |path: &Path| path.to_string_lossy().to_lowercase();
+            if lower(path) != lower(&to) || !same_entry(path, &to) {
                 return Err(why);
             }
-            to
+            std::fs::rename(path, &to).map_err(|err| format!("cannot rename it: {err}"))?;
+            Ok(to)
         }
+    }
+}
+
+/// Whether two paths are one entry on the disk. A link and the file it is to
+/// are two: renaming the one over the other would destroy the file.
+fn same_entry(a: &Path, b: &Path) -> bool {
+    let (Ok(meta_a), Ok(meta_b)) = (std::fs::symlink_metadata(a), std::fs::symlink_metadata(b))
+    else {
+        return false;
     };
-    std::fs::rename(path, &to).map_err(|err| format!("cannot rename it: {err}"))?;
-    Ok(to)
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        (meta_a.dev(), meta_a.ino()) == (meta_b.dev(), meta_b.ino())
+    }
+    #[cfg(not(unix))]
+    {
+        !meta_a.is_symlink()
+            && !meta_b.is_symlink()
+            && std::fs::canonicalize(a).ok() == std::fs::canonicalize(b).ok()
+    }
+}
+
+/// Rename `from` to `to`, where there was nothing a moment ago. Where the
+/// system can, it is the one to refuse if something is there by now.
+fn rename_to_free(from: &Path, to: &Path) -> io::Result<()> {
+    #[cfg(target_os = "linux")]
+    {
+        use rustix::fs::{CWD, RenameFlags, renameat_with};
+        use rustix::io::Errno;
+        match renameat_with(CWD, from, CWD, to, RenameFlags::NOREPLACE) {
+            // Not every disk knows how, a network one least of all.
+            Err(Errno::INVAL | Errno::NOSYS | Errno::OPNOTSUPP) => {}
+            done => return done.map_err(io::Error::from),
+        }
+    }
+    std::fs::rename(from, to)
 }
 
 /// Refuse to put a folder in itself, which a copy would never finish.
@@ -409,6 +452,13 @@ fn check_outside(from: &Path, folder: &Path) -> Result<(), String> {
 /// is taken, that name and `copy`.
 pub fn copy_into(from: &Path, folder: &Path) -> Result<PathBuf, String> {
     check_outside(from, folder)?;
+    let to = copy_name(from, folder)?;
+    copy_all(from, &to).map_err(|err| format!("cannot copy it: {err}"))?;
+    Ok(to)
+}
+
+/// Where a copy of `from` in `folder` goes.
+pub fn copy_name(from: &Path, folder: &Path) -> Result<PathBuf, String> {
     let name = from.file_name().ok_or("that cannot be copied")?;
     let mut to = folder.join(name);
     let mut n = 1;
@@ -422,7 +472,6 @@ pub fn copy_into(from: &Path, folder: &Path) -> Result<PathBuf, String> {
         to = folder.join(format!("{stem}{mark}{extension}"));
         n += 1;
     }
-    copy_all(from, &to).map_err(|err| format!("cannot copy it: {err}"))?;
     Ok(to)
 }
 
@@ -450,7 +499,7 @@ pub fn move_into(from: &Path, folder: &Path) -> Result<PathBuf, String> {
         return Err(format!("{} is already here", name.display()));
     }
     let to = free(folder, &name.to_string_lossy())?;
-    match std::fs::rename(from, &to) {
+    match rename_to_free(from, &to) {
         // To another disk it is a copy, and the first one goes only once
         // the second is whole.
         Err(err) if err.kind() == io::ErrorKind::CrossesDevices => {
@@ -951,6 +1000,46 @@ mod tests {
         let root = folder(&["a.md", "in/b.md", "in/c.md"]);
         assert_eq!(count_files(&root, 100), 3);
         assert_eq!(count_files(&root, 2), 2);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn a_new_name_gets_an_extension_unless_it_has_one() {
+        for (typed, name) in [
+            (" plan ", "plan.md"),
+            ("plan.txt", "plan.txt"),
+            ("Version 1.2 notes", "Version 1.2 notes.md"),
+            (".gitignore", ".gitignore"),
+        ] {
+            assert_eq!(new_file_name(typed), name);
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_is_not_renamed_over_the_file_it_is_to() {
+        let root = folder(&["README.md"]);
+        let link = root.join("readme.md");
+        std::os::unix::fs::symlink("README.md", &link).expect("link");
+        let before = std::fs::read(root.join("README.md")).expect("read");
+        assert!(rename(&link, "README.md").is_err());
+        assert_eq!(std::fs::read(root.join("README.md")).expect("read"), before);
+        assert!(taken(&link));
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn a_file_that_turns_up_at_the_last_moment_is_not_renamed_over() {
+        let root = folder(&["a.md", "b.md"]);
+        let done = rename_to_free(&root.join("a.md"), &root.join("b.md"));
+        // Where the system can refuse, it does.
+        if cfg!(target_os = "linux") {
+            assert_eq!(
+                done.expect_err("there").kind(),
+                io::ErrorKind::AlreadyExists
+            );
+            assert!(root.join("a.md").exists());
+        }
         let _ = std::fs::remove_dir_all(root);
     }
 }

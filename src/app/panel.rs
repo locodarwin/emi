@@ -210,6 +210,17 @@ impl Files {
         Some(self.tree.selection() + below)
     }
 
+    /// The entry drawn `row` rows into the list, which a new name being
+    /// typed pushes down. The name itself is none.
+    pub(super) fn entry_at(&self, row: usize) -> Option<usize> {
+        let row = row + self.scroll;
+        match self.naming_row() {
+            Some(name) if row == name => None,
+            Some(name) if row > name && self.row_count() > self.tree.nodes().len() => Some(row - 1),
+            _ => Some(row),
+        }
+    }
+
     pub fn row_count(&self) -> usize {
         let new = self
             .naming
@@ -599,11 +610,16 @@ impl App {
         let what = naming.what;
         let name = naming.line.text().to_string();
         let selected = files.tree.selected().path.clone();
-        let done = match what {
+        let to = match what {
+            NamingWhat::Rename => selected.with_file_name(name.trim()),
+            NamingWhat::File => selected.join(tree::new_file_name(&name)),
+            NamingWhat::Folder => selected.join(name.trim()),
+        };
+        let done = self.not_waited_for(&to).and_then(|()| match what {
             NamingWhat::Rename => self.follow(&selected, |path| tree::rename(path, &name)),
             NamingWhat::File => tree::create_file(&selected, &name),
             NamingWhat::Folder => tree::create_folder(&selected, &name),
-        };
+        });
         let path = match done {
             Ok(path) => path,
             Err(why) => {
@@ -630,11 +646,18 @@ impl App {
             return;
         };
         let folder = files.tree.target();
-        let done = if clip.cut {
-            self.follow(&clip.path, |path| tree::move_into(path, &folder))
+        let to = if clip.cut {
+            Ok(folder.join(clip.path.file_name().unwrap_or_default()))
         } else {
-            tree::copy_into(&clip.path, &folder)
+            tree::copy_name(&clip.path, &folder)
         };
+        let done = to.and_then(|to| self.not_waited_for(&to)).and_then(|()| {
+            if clip.cut {
+                self.follow(&clip.path, |path| tree::move_into(path, &folder))
+            } else {
+                tree::copy_into(&clip.path, &folder)
+            }
+        });
         match done {
             Ok(path) => {
                 let name = path.file_name().unwrap_or_default().to_string_lossy();
@@ -648,6 +671,28 @@ impl App {
                 files.tree.reveal(&path);
             }
             Err(why) => self.status_message = Some(why),
+        }
+    }
+
+    /// Refuse a name that is free on the disk but is an open file's, which
+    /// saving it will want: two files would share it, and one be lost.
+    fn not_waited_for(&self, path: &Path) -> Result<(), String> {
+        let key = super::file_key(path);
+        if !tree::taken(path) && self.buffers.iter().any(|b| b.key.starts_with(&key)) {
+            let name = path.file_name().unwrap_or_default().display();
+            return Err(format!("{name} is open here and not saved yet"));
+        }
+        Ok(())
+    }
+
+    /// See that every open file is still saved where it was read from. One
+    /// opened through a link that moved or went is saved by its own name.
+    fn settle_paths(&mut self) {
+        for buffer in self.buffers.iter_mut().filter(|b| b.named && !b.fresh) {
+            if std::fs::canonicalize(&buffer.path).ok().as_ref() != Some(&buffer.key) {
+                buffer.path = buffer.key.clone();
+                buffer.stale = true;
+            }
         }
     }
 
@@ -683,6 +728,7 @@ impl App {
                 buffer.root = root;
             }
         }
+        self.settle_paths();
         if let Some(root) = tree::rebase(&self.root, &real, &real_to) {
             self.root = root;
         }
@@ -711,7 +757,11 @@ impl App {
             .buffers
             .iter()
             .any(|buffer| buffer.modified && buffer.named && buffer.key.starts_with(&real));
-        let what = if node.is_folder() {
+        let link = std::fs::symlink_metadata(&node.path).is_ok_and(|meta| meta.is_symlink());
+        let unsaved = unsaved && !link;
+        let what = if link {
+            format!("the link {}", node.name)
+        } else if node.is_folder() {
             match tree::count_files(&node.path, 1000) {
                 0 => format!("the empty folder {}", node.name),
                 1 => format!("the folder {} and the file in it", node.name),
@@ -761,6 +811,7 @@ impl App {
                 if !link {
                     self.close_deleted(&real);
                 }
+                self.settle_paths();
                 self.status_message = Some(gone);
             }
             Err(err) if deleting.forever => {
@@ -789,8 +840,15 @@ impl App {
 
     /// Close the windows on what was at `path`. One with changes that were
     /// never saved stays: its text is nowhere else, and saving it puts the
-    /// file back.
+    /// file back, unless something else has the name by then.
     fn close_deleted(&mut self, path: &Path) {
+        for buffer in &mut self.buffers {
+            if buffer.named && buffer.modified && buffer.key.starts_with(path) {
+                buffer.path = buffer.key.clone();
+                buffer.fresh = true;
+                buffer.saved.clear();
+            }
+        }
         while let Some(view) = self.views.iter().position(|view| {
             let buffer = &self.buffers[view.buffer];
             buffer.named && !buffer.modified && buffer.key.starts_with(path)
@@ -800,6 +858,9 @@ impl App {
                 return;
             }
             self.drop_view(view);
+        }
+        for buffer in &mut self.buffers {
+            buffer.sync_modified();
         }
     }
 
@@ -838,7 +899,9 @@ impl App {
         self.views = vec![view];
         self.active = 0;
         self.drag = None;
+        let focus = self.focus;
         self.set_mode(Mode::Edit);
+        self.focus = focus;
     }
 
     /// The question about a file on its way out, if one is waiting.
@@ -860,12 +923,11 @@ impl App {
         self.files_mut().menu = Some(FileMenu { selection: 0, at });
     }
 
-    /// A press in the Files panel, `row` rows into its list, or `None` on
+    /// A press in the Files panel, on an entry of its list, or `None` on
     /// its title or its edge.
-    pub(super) fn click_files(&mut self, row: Option<usize>, menu_at: Option<(u16, u16)>) {
+    pub(super) fn click_files(&mut self, index: Option<usize>, menu_at: Option<(u16, u16)>) {
         self.focus = Focus::Panel(Panel::Files);
         let files = self.files_mut();
-        let index = row.map(|row| row + files.scroll);
         match index.filter(|index| *index < files.tree.nodes().len()) {
             Some(index) => files.tree.select(index),
             // Below the last one is the folder they are all in.
@@ -1246,6 +1308,7 @@ mod tests {
         for name in ["b.md", "c.md"] {
             app.open_path(&root.join(name), 40).expect("open");
         }
+        app.focus_panel(Panel::Files);
         select(&mut app, &root, "b.md");
         press(&mut app, KeyCode::Delete, NONE);
         assert!(app.delete_question().is_some_and(|q| q.contains("b.md")));
@@ -1394,6 +1457,250 @@ mod tests {
         app.scroll_files(true, 3, Rect::new(0, 0, 30, 22));
         app.sync_files(20);
         assert_eq!(app.files_mut().scroll, 3, "the wheel is not fought");
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    // -- nothing typed is lost, and nothing on disk is written over ---------
+
+    fn read(root: &Path, name: &str) -> String {
+        std::fs::read_to_string(root.join(name)).unwrap_or_default()
+    }
+
+    fn said(app: &App, what: &str) -> bool {
+        app.status_message
+            .as_deref()
+            .is_some_and(|m| m.contains(what))
+    }
+
+    /// Edit the file in the window: `x` at its start.
+    fn edit(app: &mut App) {
+        app.set_mode(Mode::Edit);
+        press(app, KeyCode::Home, CTRL);
+        typed(app, "x");
+    }
+
+    fn rename_to(app: &mut App, name: &str) {
+        press(app, KeyCode::F(2), NONE);
+        press(app, KeyCode::End, NONE);
+        for _ in 0..40 {
+            press(app, KeyCode::Backspace, NONE);
+        }
+        typed(app, name);
+        press(app, KeyCode::Enter, NONE);
+    }
+
+    #[test]
+    fn a_started_file_never_replaces_one_that_turned_up() {
+        let (_, root) = app(&["a.md"]);
+        let plan = root.join("plan.md");
+        let mut app = App::open(&plan).expect("start");
+        typed(&mut app, "mine");
+        std::fs::write(&plan, "theirs").expect("write");
+        press(&mut app, KeyCode::Char('s'), CTRL);
+        assert!(said(&app, "is there now"));
+        // Save As offers the same name, and asks.
+        press(&mut app, KeyCode::F(12), NONE);
+        press(&mut app, KeyCode::Enter, NONE);
+        assert!(app.save_as.as_ref().is_some_and(|s| s.replacing.is_some()));
+        assert_eq!(read(&root, "plan.md"), "theirs");
+        press(&mut app, KeyCode::Esc, NONE);
+        press(&mut app, KeyCode::Esc, NONE);
+        // Opening it says the two differ and keeps what was typed.
+        app.open_path(&plan, 40).expect("open");
+        assert!(said(&app, "not the one on disk"));
+        assert_eq!(app.active_buffer().text, "mine");
+        // With nothing typed there is only the one on disk to show.
+        let mut app = App::open(&root.join("new.md")).expect("start");
+        std::fs::write(root.join("new.md"), "on disk").expect("write");
+        app.open_path(&root.join("new.md"), 40).expect("open");
+        assert_eq!(app.active_buffer().text, "on disk");
+        assert!(!app.active_buffer().fresh && app.views.len() == 1);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn one_started_file_is_one_however_it_is_spelled() {
+        let (_, root) = app(&["in/a.md"]);
+        std::fs::write(root.join("in/a.md"), "[p](plan.md)\n").expect("write");
+        let paths = ["in/a.md", "in/plan.md", "in/../in/plan.md"].map(|name| root.join(name));
+        let mut app = App::open_many(&paths).expect("open");
+        assert_eq!((app.buffers.len(), app.views.len()), (2, 2));
+        typed(&mut app, "typed");
+        // A link to it shows it, and makes no empty file in its way.
+        app.select_view(0);
+        app.follow_target("plan.md", super::super::SplitMode::SameView);
+        assert!(app.confirm_create.is_none());
+        assert_eq!(app.active_buffer().text, "typed");
+        assert!(app.save_active());
+        assert_eq!(read(&root, "in/plan.md"), "typed");
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn a_deleted_files_unsaved_text_and_its_name_are_kept_apart() {
+        let (mut app, root) = app(&["a.md", "b.md", "in/a.md"]);
+        edit(&mut app);
+        app.focus_panel(Panel::Files);
+        press(&mut app, KeyCode::Delete, NONE);
+        press(&mut app, KeyCode::Char('y'), NONE);
+        // The name is spoken for: nothing else takes it from the panel.
+        select(&mut app, &root, "b.md");
+        rename_to(&mut app, "a.md");
+        assert!(said(&app, "open here and not saved"));
+        press(&mut app, KeyCode::Esc, NONE);
+        press(&mut app, KeyCode::Char('n'), CTRL);
+        typed(&mut app, "a");
+        press(&mut app, KeyCode::Enter, NONE);
+        assert!(said(&app, "open here and not saved"));
+        press(&mut app, KeyCode::Esc, NONE);
+        for cut in ['x', 'c'] {
+            select(&mut app, &root, "in/a.md");
+            press(&mut app, KeyCode::Char(cut), CTRL);
+            select(&mut app, &root, "b.md");
+            press(&mut app, KeyCode::Char('v'), CTRL);
+            assert!(said(&app, "open here and not saved"));
+        }
+        assert!(!root.join("a.md").exists() && root.join("b.md").exists());
+        // Undone to what the file held, it is still nowhere but here.
+        app.focus = Focus::Document;
+        press(&mut app, KeyCode::Char('z'), CTRL);
+        assert_eq!(app.active_buffer().text, "# a.md\n");
+        assert!(app.any_modified());
+        // Something outside takes the name, and is not written over.
+        std::fs::write(root.join("a.md"), "theirs").expect("write");
+        assert!(!app.save_active());
+        assert_eq!(read(&root, "a.md"), "theirs");
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_file_opened_through_a_link_is_saved_where_it_really_is() {
+        use std::os::unix::fs::symlink;
+        // Moved to where its name is another file's, renamed, and deleted.
+        for how in ["move", "rename", "delete"] {
+            let (_, root) = app(&["real.md", "sub/real.md"]);
+            symlink("real.md", root.join("link.md")).expect("link");
+            // Spelled as the tree does not, which a relative path is too.
+            let mut app = App::open(&root.join("sub/../link.md")).expect("open");
+            app.trash = Some(root.join(".trash"));
+            app.sync_files(20);
+            app.focus_panel(Panel::Files);
+            select(&mut app, &root, "link.md");
+            match how {
+                "move" => {
+                    press(&mut app, KeyCode::Char('x'), CTRL);
+                    select(&mut app, &root, "sub");
+                    press(&mut app, KeyCode::Char('v'), CTRL);
+                }
+                "rename" => rename_to(&mut app, "other.md"),
+                _ => {
+                    press(&mut app, KeyCode::Delete, NONE);
+                    assert!(
+                        app.delete_question()
+                            .is_some_and(|q| q.contains("the link"))
+                    );
+                    press(&mut app, KeyCode::Char('y'), NONE);
+                }
+            }
+            assert!(!tree::taken(&root.join("link.md")), "{how}");
+            edit(&mut app);
+            assert!(app.save_active());
+            assert_eq!(read(&root, "real.md"), "x# real.md\n", "{how}");
+            assert_eq!(read(&root, "sub/real.md"), "# sub/real.md\n", "{how}");
+            assert!(!tree::taken(&root.join("link.md")), "{how}");
+            let _ = std::fs::remove_dir_all(root);
+        }
+    }
+
+    #[test]
+    fn replacing_in_a_started_file_is_an_edit() {
+        let (_, root) = app(&["a.md"]);
+        let mut app = App::open(&root.join("plan.md")).expect("start");
+        typed(&mut app, "foo");
+        std::fs::write(root.join("plan.md"), "theirs").expect("write");
+        press(&mut app, KeyCode::Char('r'), CTRL);
+        typed(&mut app, "foo");
+        press(&mut app, KeyCode::Tab, NONE);
+        typed(&mut app, "bar");
+        press(&mut app, KeyCode::Enter, NONE);
+        press(&mut app, KeyCode::Enter, NONE);
+        press(&mut app, KeyCode::Char('y'), NONE);
+        assert_eq!(app.active_buffer().text, "bar");
+        assert!(app.any_modified());
+        assert_eq!(read(&root, "plan.md"), "theirs");
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn closing_the_other_windows_keeps_unsaved_files() {
+        let (mut app, root) = app(&["a.md", "b.md", "c.md"]);
+        edit(&mut app);
+        for name in ["b.md", "c.md"] {
+            app.open_path(&root.join(name), 40).expect("open");
+        }
+        press(&mut app, KeyCode::Char('o'), ALT);
+        assert!(said(&app, "a.md stays open"));
+        assert_eq!(app.tab_names(), ["c.md", "a.md"]);
+        assert!(app.any_modified() && app.buffers.len() == 2);
+        app.select_view(1);
+        assert_eq!(app.active_buffer().text, "x# a.md\n");
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn a_saved_session_names_whole_paths() {
+        let (_, root) = app(&["a.md"]);
+        let relative = Path::new("README.md");
+        let app = App::open(relative).expect("open");
+        let session = app.capture_session(100, 30);
+        assert!(session.files[0].is_absolute());
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    // -- the keys go where the eye is ----------------------------------------
+
+    #[test]
+    fn a_file_opened_another_way_takes_the_keys() {
+        use super::super::{Command, run_command};
+        let (mut app, root) = app(&["a.md", "b.md"]);
+        press(&mut app, KeyCode::Char('o'), CTRL);
+        typed(&mut app, "b.md");
+        press(&mut app, KeyCode::Enter, NONE);
+        assert_eq!(app.focus, Focus::Document);
+        press(&mut app, KeyCode::Enter, NONE);
+        assert!(app.active_buffer().path.ends_with("b.md"));
+        assert!(app.active_view().mode.is_edit());
+        // The menu's Edit and Find are about the document too.
+        app.set_mode(Mode::Reading);
+        app.focus_panel(Panel::Files);
+        run_command(&mut app, Command::Search);
+        typed(&mut app, "b");
+        assert_eq!(app.active_view().search.query, "b");
+        press(&mut app, KeyCode::Esc, NONE);
+        app.focus_panel(Panel::Files);
+        run_command(&mut app, Command::EnterEdit);
+        typed(&mut app, "z");
+        assert!(app.active_buffer().text.contains('z'));
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn a_click_while_a_name_is_typed_is_on_the_file_it_is_over() {
+        let (mut app, root) = app(&["a.md", "b.md", "c.md"]);
+        select(&mut app, &root, "a.md");
+        press(&mut app, KeyCode::Char('n'), CTRL);
+        // Drawn: the folder, the name, a, b, c.
+        let files = app.files_mut();
+        let drawn: Vec<_> = (0..5).map(|row| files.entry_at(row)).collect();
+        assert_eq!(drawn, [Some(0), None, Some(1), Some(2), Some(3)]);
+        press(&mut app, KeyCode::Esc, NONE);
+        select(&mut app, &root, "b.md");
+        press(&mut app, KeyCode::F(2), NONE);
+        // A rename is typed on its own row, and pushes nothing down.
+        let files = app.files_mut();
+        let drawn: Vec<_> = (0..4).map(|row| files.entry_at(row)).collect();
+        assert_eq!(drawn, [Some(0), Some(1), None, Some(3)]);
         let _ = std::fs::remove_dir_all(root);
     }
 }

@@ -1918,6 +1918,9 @@ Shawn, 2026-12-22, from a list of what was next: "do 1 through 4".
 - [x] A picture keeps its shape to within two parts in a hundred. The box was
       rounded up to whole rows, which drew 640 by 480 at 640 by 504; the
       nearest box in shape, up to a seventh narrower, is taken now.
+- [x] A review of both milestones for ways to lose a file, and a test for each
+      it found: links that move, a deleted file with changes not saved, and a
+      started file whose name turned up on disk.
 - [x] `Enter` goes on with a list: the same bullet, the next number, an empty
       checkbox. On an empty item it ends the list or steps out of an inner one.
 

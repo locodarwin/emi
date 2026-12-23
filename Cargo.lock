@@ -239,6 +239,7 @@ dependencies = [
  "image",
  "ratatui",
  "regex-lite",
+ "rustix",
  "serde",
  "signal-hook",
  "tempfile",

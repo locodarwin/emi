@@ -218,6 +218,8 @@ pub fn paint_tabs(
     buf: &mut Buffer,
     mut roles: Option<&mut Vec<Vec<Role>>>,
 ) {
+    // A screen of one row has none for the tabs.
+    let area = area.intersection(buf.area);
     if area.width == 0 || area.height == 0 {
         return;
     }

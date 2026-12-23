@@ -668,6 +668,14 @@ fn real_folder(path: &Path) -> Option<PathBuf> {
         .filter(|path| path.is_dir())
 }
 
+/// What tells one file from another: its real path, or for one that is not
+/// there, the name it would have in its real folder.
+fn file_key(path: &Path) -> PathBuf {
+    let there = std::fs::canonicalize(path).ok();
+    let named = || Some(real_folder(path)?.join(path.file_name()?));
+    there.or_else(named).unwrap_or_else(|| path.to_path_buf())
+}
+
 /// A file's text. What is not text is said to be just that, on its first few
 /// bytes, rather than after reading a film into memory.
 fn read_text(path: &Path) -> Result<String, String> {
@@ -683,6 +691,15 @@ fn read_text(path: &Path) -> Result<String, String> {
     }
     io::Read::read_to_end(&mut file, &mut start).map_err(failed)?;
     String::from_utf8(start).map_err(|_| failed(io::ErrorKind::InvalidData.into()))
+}
+
+/// Write a file that is not there, and never over one that is.
+fn write_new(path: &Path, text: &str) -> io::Result<()> {
+    let mut file = std::fs::File::create_new(path)?;
+    io::Write::write_all(&mut file, text.as_bytes()).inspect_err(|_| {
+        // A disk that filled up; half a file would be in the next try's way.
+        let _ = std::fs::remove_file(path);
+    })
 }
 
 impl Buffer {
@@ -718,11 +735,11 @@ impl Buffer {
         if !missing {
             return Self::open_in(path, root);
         }
-        let folder = real_folder(path)
-            .ok_or_else(|| format!("cannot start {}: no such folder", path.display()))?;
-        let name = path.file_name().unwrap_or_default();
+        if real_folder(path).is_none() {
+            return Err(format!("cannot start {}: no such folder", path.display()));
+        }
         let mut buffer = Self::unnamed(path.to_path_buf(), root);
-        buffer.key = folder.join(name);
+        buffer.key = file_key(path);
         (buffer.named, buffer.fresh) = (true, true);
         Ok(buffer)
     }
@@ -1227,6 +1244,7 @@ impl App {
     /// windows come from explicit `Ctrl-W` splits or from following a link
     /// into a split.
     pub fn open_path(&mut self, path: &Path, width: usize) -> Result<usize, String> {
+        self.read_if_there_now(path);
         if let Some(view_index) = self.view_showing(path) {
             self.select_view(view_index);
             return Ok(self.views[view_index].buffer);
@@ -1241,6 +1259,7 @@ impl App {
         let windows = self.views.iter().filter(|view| view.buffer == blank);
         if untouched && windows.count() == 1 {
             self.views[self.active] = self.new_view(buffer_index, width);
+            self.focus = Focus::Document;
             self.drag = None;
             self.remove_buffer(blank);
             return Ok(self.views[self.active].buffer);
@@ -1296,12 +1315,14 @@ impl App {
         self.views.push(view);
         self.tree.retarget_leaf(self.active, view_index);
         self.active = view_index;
+        self.focus = Focus::Document;
     }
 
     /// Open `path` in a fresh pane split off the focused window, then focus
     /// that pane. Used by "follow in a split"; the "same view" case is
     /// [`App::open_path`].
     fn open_path_split(&mut self, path: &Path, direction: Direction) -> Result<(), String> {
+        self.read_if_there_now(path);
         if let Some(view_index) = self.view_showing(path) {
             self.select_view(view_index);
             return Ok(());
@@ -1323,12 +1344,35 @@ impl App {
         self.views.push(view);
         self.tree.split(self.active, direction, view_index);
         self.active = view_index;
+        self.focus = Focus::Document;
         Ok(())
+    }
+
+    /// Opening a file that was not there when it was started here, and that
+    /// something else has made since: with nothing typed it is read in, and
+    /// otherwise the two are different texts and that is said.
+    fn read_if_there_now(&mut self, path: &Path) {
+        let key = file_key(path);
+        let started = |buffer: &Buffer| buffer.fresh && buffer.key == key && key.exists();
+        let Some(index) = self.buffers.iter().position(started) else {
+            return;
+        };
+        let buffer = &mut self.buffers[index];
+        if buffer.text.is_empty() && buffer.reload().is_ok() {
+            buffer.fresh = false;
+            buffer.history = History::new();
+            self.invalidate_views_for_buffer(index);
+        } else {
+            let name = file_name(&key);
+            self.status_message = Some(format!(
+                "this {name} is not the one on disk: F12 saves it by another name"
+            ));
+        }
     }
 
     /// The view already showing `path`, if any.
     fn view_showing(&self, path: &Path) -> Option<usize> {
-        let key = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+        let key = file_key(path);
         self.views
             .iter()
             .position(|view| self.buffers[view.buffer].key == key)
@@ -1336,7 +1380,7 @@ impl App {
 
     /// The buffer for `path`, reading it in if it is not open yet.
     fn find_or_open_buffer(&mut self, path: &Path) -> Result<usize, String> {
-        let key = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+        let key = file_key(path);
         if let Some(buffer_index) = self.buffers.iter().position(|buffer| buffer.key == key) {
             return Ok(buffer_index);
         }
@@ -1410,6 +1454,7 @@ impl App {
         }
         let previous = self.active;
         self.active = index;
+        self.focus = Focus::Document;
         if !self.tree.contains(index) {
             self.tree.retarget_leaf(previous, index);
         }
@@ -1482,14 +1527,31 @@ impl App {
         }
     }
 
-    /// Close every window except the focused one, dropping the other views.
+    /// Close every window except the focused one, and every tab but its own
+    /// and those with changes not saved, which would be lost.
     pub fn keep_only(&mut self) {
         if self.views.len() <= 1 {
             return;
         }
         let kept = self.views.remove(self.active);
-        self.views.clear();
+        let mut unsaved = Vec::new();
+        let mut held = vec![kept.buffer];
+        for view in std::mem::take(&mut self.views) {
+            if self.buffers[view.buffer].modified && !held.contains(&view.buffer) {
+                held.push(view.buffer);
+                unsaved.push(view);
+            }
+        }
+        if let Some(view) = unsaved.first() {
+            let name = file_name(&self.buffers[view.buffer].path);
+            self.status_message = Some(match unsaved.len() {
+                1 => format!("{name} stays open: it has changes not saved"),
+                n => format!("{n} files stay open: they have changes not saved"),
+            });
+        }
         self.views.push(kept);
+        self.views.extend(unsaved);
+        self.drag = None;
         self.tree = Window::new(0);
         self.active = 0;
         self.gc_buffers();
@@ -2215,6 +2277,7 @@ impl App {
     // -- search -------------------------------------------------------------
 
     pub fn open_search(&mut self) {
+        self.focus = Focus::Document;
         let view = self.active_view_mut();
         view.search.open = true;
         view.search.query.clear();
@@ -2607,8 +2670,8 @@ impl App {
             if count == 0 {
                 continue;
             }
-            if !self.buffers[buffer_index].named {
-                // A new file has nowhere to be written yet, so the replacing
+            if !self.buffers[buffer_index].named || self.buffers[buffer_index].fresh {
+                // A new file is not on disk yet, so the replacing
                 // is an edit like any other: undoable, and unsaved.
                 let start = Cursor::new(0, 0);
                 let buffer = &mut self.buffers[buffer_index];
@@ -2673,6 +2736,9 @@ impl App {
     /// starts on that line, so typing continues from where the eye was
     /// instead of jumping to the first line.
     pub fn set_mode(&mut self, mode: Mode) {
+        if mode.is_edit() {
+            self.focus = Focus::Document;
+        }
         let was_reading = self.active_view().mode == Mode::Reading;
         let index = self.active;
         // The source line at the top of the window, from 0.
@@ -3215,7 +3281,8 @@ impl App {
             files: self
                 .buffers
                 .iter()
-                .map(|buffer| buffer.path.clone())
+                // Whole, as the next start may be in another folder.
+                .map(|buffer| std::path::absolute(&buffer.path).unwrap_or(buffer.path.clone()))
                 .collect(),
             views: self
                 .views
@@ -3616,8 +3683,7 @@ impl App {
         let path = self.buffers[buffer_index].path.clone();
         let written = if self.buffers[buffer_index].fresh {
             // Something may have put a file there since, and it is not ours.
-            std::fs::File::create_new(&path)
-                .and_then(|mut file| io::Write::write_all(&mut file, text.as_bytes()))
+            write_new(&path, &text)
         } else {
             std::fs::write(&path, &text)
         };
@@ -3677,20 +3743,27 @@ impl App {
                 return false;
             }
         };
-        let key = std::fs::canonicalize(&path).unwrap_or_else(|_| path.clone());
-        let own = self.buffers[buffer].key == key;
-        if !own && self.buffers.iter().any(|other| other.key == key) {
+        let key = file_key(&path);
+        // A file that turned up under a new one's name is not its own.
+        let own = self.buffers[buffer].key == key && !self.buffers[buffer].fresh;
+        let mut others = self.buffers.iter().enumerate();
+        if others.any(|(index, other)| index != buffer && other.key == key) {
             self.status_message = Some(format!("{} is open in another tab", file_name(&path)));
             return false;
         }
-        if !own && path.exists() && !replace {
-            if let Some(state) = &mut self.save_as {
-                state.replacing = Some(path);
-            }
-            return false;
-        }
         let text = self.buffers[buffer].text.clone();
-        if let Err(err) = std::fs::write(&path, &text) {
+        let written = if own || replace {
+            std::fs::write(&path, &text)
+        } else {
+            write_new(&path, &text)
+        };
+        if let Err(err) = written {
+            if err.kind() == io::ErrorKind::AlreadyExists {
+                if let Some(state) = &mut self.save_as {
+                    state.replacing = Some(path);
+                }
+                return false;
+            }
             self.status_message = Some(format!("cannot write it: {err}"));
             if let Some(state) = &mut self.save_as {
                 state.replacing = None;
@@ -4106,6 +4179,10 @@ impl App {
             Resolution::Existing(path) => {
                 self.open_link(&path, mode);
             }
+            // Started here and not saved yet: it is only not on disk.
+            Resolution::Missing(path) if self.view_showing(&path).is_some() => {
+                self.open_link(&path, mode);
+            }
             Resolution::Missing(path) => {
                 self.confirm_create = Some(PendingCreate { path, mode });
             }
@@ -4133,9 +4210,13 @@ impl App {
         if let Some(parent) = pending.path.parent() {
             let _ = std::fs::create_dir_all(parent);
         }
-        match std::fs::write(&pending.path, "") {
+        match write_new(&pending.path, "") {
             Ok(()) => {
                 self.status_message = Some(format!("Created {}", file_name(&pending.path)));
+                self.open_link(&pending.path, pending.mode);
+            }
+            // Something else made it while the question was up.
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
                 self.open_link(&pending.path, pending.mode);
             }
             Err(error) => {
@@ -5002,25 +5083,31 @@ fn dispatch_mouse_at(app: &mut App, mouse: MouseEvent, frame: &Frame, now: Insta
         return false;
     }
     // A press anywhere else leaves the name that was being typed.
+    if app.naming_file() && !matches!(mouse.kind, MouseEventKind::Down(_)) {
+        return false;
+    }
+    let over_files = frame.files.filter(|area| within(*area, column, row));
+    let entry = over_files.map(ui::pane_inner).and_then(|inner| {
+        let at = row.checked_sub(inner.y)?;
+        Some(app.files_mut().entry_at(at as usize))
+    });
     if app.naming_file() {
-        if !matches!(mouse.kind, MouseEventKind::Down(_)) {
+        // On the name itself, it goes on being typed.
+        if entry == Some(None) {
             return false;
         }
         app.files_mut().naming = None;
     }
-    let over_files = frame.files.filter(|area| within(*area, column, row));
     match mouse.kind {
         MouseEventKind::ScrollDown | MouseEventKind::ScrollUp if over_files.is_some() => {
             let down = mouse.kind == MouseEventKind::ScrollDown;
             app.scroll_files(down, WHEEL_STEP, over_files.unwrap_or_default());
         }
         MouseEventKind::Down(button @ (MouseButton::Left | MouseButton::Right))
-            if let Some(area) = over_files =>
+            if over_files.is_some() =>
         {
-            let inner = ui::pane_inner(area);
-            let at = (row >= inner.y).then(|| (row - inner.y) as usize);
             let menu_at = (button == MouseButton::Right).then_some((column, row));
-            app.click_files(at, menu_at);
+            app.click_files(entry.flatten(), menu_at);
         }
         // The wheel scrolls whatever the pointer is over and does not take
         // the focus, which is what a terminal, a browser and an editor all

@@ -234,7 +234,7 @@ and an estimated reading time at about 200 words a minute. Any key closes it.
 | `Tab`, `Shift-Tab` | next and previous window or panel (in the editor `Tab` is a tab, and `Shift-Tab` leaves) |
 | `Alt-Shift-Left`, `Alt-Shift-Right`, `Alt-Shift-Up`, `Alt-Shift-Down` | move the window's edge that way |
 | `Ctrl-W` | close the focused window; the last one asks as `Ctrl-Q` does, and the only window on a file with unsaved edits stays, with a message |
-| `Alt-O` | keep only the focused window |
+| `Alt-O` | keep only the focused window; files with unsaved changes stay as tabs |
 | `Alt-0` | every window the same size |
 
 A **view** is one tab: a file plus a scroll position, a wrap setting and, in
@@ -285,11 +285,11 @@ stays open, unsaved changes and all, when you rename or move it or a folder it
 is in. Links to it in other files are not rewritten.
 
 **Nothing here writes over a file.** A new name, or a move, that lands on one
-that exists is refused, and a copy is called `name copy.md` instead. What is
-deleted goes to the desktop's trash, where a file manager can put it back; the
-window it was in closes, unless it held unsaved changes, which stay. If there
-is no trash for that disk, emi says so and asks again before deleting for
-good.
+that exists is refused, and so is one that an open file not saved yet is to
+have. A copy is called `name copy.md` instead. What is deleted goes to the
+desktop's trash, where a file manager can put it back; the window it was in
+closes, unless it held unsaved changes, which stay. If there is no trash for
+that disk, emi says so and asks again before deleting for good.
 
 `Alt-P` trades the sides of Files and Headings, and emi remembers which way
 round they were, in `$XDG_STATE_HOME/emi/state.toml` or
