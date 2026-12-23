@@ -99,7 +99,6 @@ is green.
 - `cargo fmt --check`, `cargo clippy -- -D warnings`, `cargo test` all green at the end of the milestone and between commits.
 - `tests/corpus.rs` (ignored by default; `EMI_CORPUS=<dir> cargo test --release --test corpus -- --ignored`) runs every pure stage over a directory of real markdown files. Run it over everything on the machine before declaring a milestone done; the 5040 files found on 2026-10-11 turned up a lexer panic the goldens could not.
 - `README.md` reflects the current state; `ROADMAP.md` records what changed and why.
-- `HANDOFF.md` is rewritten at the end of each milestone so the next agent can resume from it, listing order, settled decisions and gotchas.
 - Commit to `main`, no PRs, Shawn approves each milestone's final state.
 
 ### Milestone 0 - Repo and skeleton (DONE, 2026-10-09)

@@ -617,7 +617,7 @@ read it. `Ctrl-C` is a key to emi, not a signal.
 -- -D warnings`, `cargo test`. Rendering and every overlay are locked by
 golden screens under `tests/golden`, regenerated with `EMI_UPDATE_GOLDEN=1
 cargo test --test golden`. [ROADMAP.md](ROADMAP.md) is the plan and the record
-of decisions; [HANDOFF.md](HANDOFF.md) is the briefing for the next builder.
+of decisions.
 
 Two things the gate cannot see. `tests/corpus.rs`, ignored by default, runs
 every pure stage over a directory of real markdown files:

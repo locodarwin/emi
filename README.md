@@ -240,8 +240,7 @@ characters, and hands the terminal back however it leaves.
 a command in emi's table is missing from it.
 
 [`ROADMAP.md`](ROADMAP.md) has the whole plan, including what emi has
-deliberately decided not to do. [`HANDOFF.md`](HANDOFF.md) is the briefing a
-new contributor - or a new agent - should read first.
+deliberately decided not to do.
 
 ## Development
 
