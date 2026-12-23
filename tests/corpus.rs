@@ -24,6 +24,7 @@ use emi::core::config::ThemeName;
 use emi::core::edit::Cursor;
 use emi::core::export;
 use emi::core::layout::{ImagePlan, Layout};
+use emi::core::lists;
 use emi::core::live::Live;
 use emi::core::md::{Embeds, render_in};
 use emi::core::model::Role;
@@ -237,6 +238,22 @@ fn exercise(path: &Path, text: &str, root: &Path) -> Vec<String> {
         }) {
             problems.push(e);
         }
+    }
+    // `Enter` at the end of a line, in and out of lists: nothing above the
+    // line changes, and nothing after it but the space at the break.
+    if let Err(e) = stage("enter", || {
+        for (line, typed) in text.split('\n').enumerate().step_by(count / 100 + 1) {
+            let end = Cursor::new(line, typed.trim_end_matches('\r').chars().count());
+            let Some((after, cursor)) = lists::enter(text, end) else {
+                continue;
+            };
+            let from = Cursor::new(line, 0).byte_offset(text);
+            assert!(after.starts_with(&text[..from]), "line {line}");
+            assert!(after.ends_with(&text[from + typed.len()..]), "line {line}");
+            assert_eq!(cursor, cursor.clamp(&after), "line {line}");
+        }
+    }) {
+        problems.push(e);
     }
     problems
 }

@@ -9,7 +9,7 @@ Text under two.
 Three      │  Everywhere   Reading   Editing   Files   Commands                         │           
            ├────────────────────────────────────────────────────────────────────────────┤           
 Four       │ typing                   inserts, replacing the selection                  │           
-           │ Enter                    break the line                                    │           
+           │ Enter                    break the line; in a list, the next item          │           
 Five       │ Tab                      insert a tab                                      │           
            │ Shift-Tab                the previous window or panel                      │           
 Six        │ Backspace, Delete        delete before, under the cursor, or the selection │           

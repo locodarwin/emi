@@ -37,6 +37,7 @@ use crate::core::images::{self, ImageStore};
 use crate::core::layout::{ImagePlan, Layout, LayoutRow};
 use crate::core::line::Line;
 use crate::core::links::{self, Resolution};
+use crate::core::lists;
 use crate::core::live::Live;
 use crate::core::md;
 use crate::core::model::{LinkEntry, RenderedDoc, Role};
@@ -169,7 +170,7 @@ const HELP_PAGES: &[(&str, &[(&str, &str)])] = &[
         "Editing",
         &[
             ("typing", "inserts, replacing the selection"),
-            ("Enter", "break the line"),
+            ("Enter", "break the line; in a list, the next item"),
             ("Tab", "insert a tab"),
             ("Shift-Tab", "the previous window or panel"),
             (
@@ -3918,8 +3919,24 @@ impl App {
         self.insert_over_selection(&ch.to_string());
     }
 
+    /// `Enter`: in a list the next item, or the end of the list; a line break
+    /// anywhere else.
     pub fn insert_newline(&mut self) {
-        self.insert_over_selection("\n");
+        let selected = self
+            .selection_range()
+            .is_some_and(|range| !range.is_empty());
+        let next = if selected {
+            None
+        } else {
+            lists::enter(&self.active_buffer().text, self.active_view().cursor)
+        };
+        match next {
+            Some(next) => {
+                self.clear_selection();
+                self.apply_edit(|_, _| next);
+            }
+            None => self.insert_over_selection("\n"),
+        }
     }
 
     pub fn insert_tab(&mut self) {

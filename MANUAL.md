@@ -335,6 +335,12 @@ Long lines wrap, and `Up` and `Down` move by the lines on screen. With wrap
 off (`Alt-Z`, here as in the reader) they run past the edge and the window
 follows the cursor sideways.
 
+**Lists go on by themselves.** `Enter` at the end of an item starts the next
+one: the same bullet, the next number, or an empty checkbox. `Enter` on an item
+with nothing in it ends the list, or in a list inside another steps out to the
+outer one. In the middle of an item it takes the rest of the line along, and
+one `Ctrl-Z` takes any of it back. In a code block it is only a line break.
+
 The editor has one state. Typing inserts; there is no mode to enter first and
 none to leave. The status bar reads `EDIT`, or `SELECT` while something is
 selected.
@@ -342,7 +348,7 @@ selected.
 | Key | Does |
 | --- | --- |
 | typing | inserts at the cursor, replacing the selection if there is one |
-| `Enter`, `Tab` | break the line, insert a tab |
+| `Enter`, `Tab` | break the line or start the next list item, insert a tab |
 | `Shift-Tab` | go to the previous window or panel |
 | `Backspace`, `Delete` | delete before or under the cursor, or the selection |
 | arrows | move; `Alt-Z` turns wrap on or off |

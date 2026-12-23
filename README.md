@@ -168,7 +168,8 @@ There is nothing to learn first: type.
 The page stays rendered as you go. The line the cursor is on shows its
 markdown, `# Title` or `**bold**`, and renders as soon as you leave it, with
 `Enter`, an arrow or a click. The Headings panel keeps up with what you type.
-Long lines wrap to the window.
+Long lines wrap to the window, and `Enter` in a list starts the next item,
+numbers and checkboxes included.
 
 | Key | Does |
 | --- | --- |
