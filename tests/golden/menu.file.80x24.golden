@@ -1,24 +1,24 @@
 SIZE=80x24
 SCREEN:
   File   Edit   View   Go   Window   Help                                       
- ┌───────────────────────────────────────────────────┐                          
-┌│ Fuzzy file picker                          Ctrl-O │─────────────────────────┐
-││ File browser                                Alt-B │                         │
-││ Write this file                            Ctrl-S │                         │
-││ Write every changed file                          │                         │
-││ Write this file as standalone HTML             F7 │                         │
-││ Write this file as a PDF, through a converter  F8 │                         │
-││ Remember these files, windows and cursors      F9 │                         │
-││ Forget the saved session                          │                         │
-││ Leave, asking about unsaved changes        Ctrl-Q │                         │
-│└───────────────────────────────────────────────────┘                         │
-│                                                                              │
-│Five                                                                          │
-│                                                                              │
-│Six                                                                           │
-│                                                                              │
-│                                                                              │
-│                                                                              │
+ ┌─────────────────────────┐                                                    
+┌│ New              Ctrl-N │───── headings.md ─────────────────────────────────┐
+││ Open…            Ctrl-O │                                                   │
+││ Browse folders…   Alt-B │                                                   │
+│├─────────────────────────┤                                                   │
+││ Save             Ctrl-S │                                                   │
+││ Save as…            F12 │                                                   │
+││ Save all                │                                                   │
+│├─────────────────────────┤                                                   │
+││ Export as HTML       F7 │                                                   │
+││ Export as PDF        F8 │                                                   │
+│├─────────────────────────┤                                                   │
+││ Save session         F9 │                                                   │
+││ Clear session           │                                                   │
+│├─────────────────────────┤                                                   │
+││ Close            Ctrl-W │                                                   │
+││ Quit             Ctrl-Q │                                                   │
+│└─────────────────────────┘                                                   │
 │                                                                              │
 │                                                                              │
 │                                                                              │
@@ -26,23 +26,23 @@ SCREEN:
 └───────────────────────── Ln 1/13  |  100%  |  wrap ──────────────────────────┘
 ATTRS:
 aAAAAAAaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
-A+++++++++++++++++++++++++++++++++++++++++++++++++++++aaaaaaaaaaaaaaaaaaaaaaaaaa
-++ppppppppppppppppppppppppppppppppppppppppppppppppppp+++++++++++++++++++++++++++
-++ppppppppppppppppppppppppppppppppppppppppppppppppppp+++++++++++++++++++++++++++
-++QQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQ+++++++++++++++++++++++++++
-++ppppppppppppppppppppppppppppppppppppppppppppppppppp+++++++++++++++++++++++++++
-++ppppppppppppppppppppppppppppppppppppppppppppppppppp+++++++++++++++++++++++++++
-++ppppppppppppppppppppppppppppppppppppppppppppppppppp+++++++++++++++++++++++++++
-++ppppppppppppppppppppppppppppppppppppppppppppppppppp+++++++++++++++++++++++++++
-++ppppppppppppppppppppppppppppppppppppppppppppppppppp+++++++++++++++++++++++++++
-++ppppppppppppppppppppppppppppppppppppppppppppppppppp+++++++++++++++++++++++++++
+A+++++++++++++++++++++++++++aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+++ppppppppppppppppppppppppp++++++SSSSSSSSSSSSS++++++++++++++++++++++++++++++++++
+++ppppppppppppppppppppppppp+++++++++++++++++++++++++++++++++++++++++++++++++++++
+++QQQQQQQQQQQQQQQQQQQQQQQQQ+++++++++++++++++++++++++++++++++++++++++++++++++++++
 ++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
+++ppppppppppppppppppppppppp+++++++++++++++++++++++++++++++++++++++++++++++++++++
+++ppppppppppppppppppppppppp+++++++++++++++++++++++++++++++++++++++++++++++++++++
+++ppppppppppppppppppppppppp+++++++++++++++++++++++++++++++++++++++++++++++++++++
 ++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
-+5555+++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
+++ppppppppppppppppppppppppp+++++++++++++++++++++++++++++++++++++++++++++++++++++
+++ppppppppppppppppppppppppp+++++++++++++++++++++++++++++++++++++++++++++++++++++
 ++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
-+666++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
+++ppppppppppppppppppppppppp+++++++++++++++++++++++++++++++++++++++++++++++++++++
+++ppppppppppppppppppppppppp+++++++++++++++++++++++++++++++++++++++++++++++++++++
 ++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
-++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
+++ppppppppppppppppppppppppp+++++++++++++++++++++++++++++++++++++++++++++++++++++
+++ppppppppppppppppppppppppp+++++++++++++++++++++++++++++++++++++++++++++++++++++
 ++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
 ++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
 ++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++

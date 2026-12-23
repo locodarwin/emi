@@ -14,6 +14,7 @@ use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
 
 use crate::core::layout::Layout;
+use crate::core::line::Line;
 use crate::core::model::{HeadingEntry, RenderedDoc, Role};
 use crate::core::search::Pattern;
 use crate::core::stats::ReadingStats;
@@ -491,6 +492,20 @@ pub fn edit_status_text(status: &EditStatus) -> String {
 
 // -- the menu bar -----------------------------------------------------------
 
+/// One row of an open menu, as the painter takes it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MenuRow {
+    Item {
+        label: &'static str,
+        keys: &'static str,
+        /// For a switch, whether it is on. A menu with any switch in it
+        /// indents every label by the tick's column.
+        check: Option<bool>,
+    },
+    /// The line between two groups.
+    Rule,
+}
+
 /// Where each menu name sits on the bar: `(index, start column, width)`,
 /// each name with a space either side and a gap between names, clipped to
 /// the bar.
@@ -561,37 +576,50 @@ pub fn paint_menu_bar(
 /// Where an open menu drops: a box under its title on the bar, as wide as
 /// its widest row plus the padding and the frame, as tall as its rows plus
 /// the frame, kept on the screen.
-pub fn menu_box(
-    screen: Rect,
-    bar_y: u16,
-    titles: &[&str],
-    index: usize,
-    rows: &[(String, String)],
-) -> Rect {
+pub fn menu_box(screen: Rect, bar_y: u16, titles: &[&str], index: usize, rows: &[MenuRow]) -> Rect {
     let start = menu_spans(titles, screen.width as usize)
         .into_iter()
         .find(|(i, _, _)| *i == index)
         .map_or(0, |(_, start, _)| start) as u16;
     let widest = rows
         .iter()
-        .map(|(does, keys)| {
-            UnicodeWidthStr::width(does.as_str()) + 2 + UnicodeWidthStr::width(keys.as_str())
+        .map(|row| match row {
+            MenuRow::Item { label, keys, .. } => {
+                UnicodeWidthStr::width(*label) + 3 + UnicodeWidthStr::width(*keys)
+            }
+            MenuRow::Rule => 0,
         })
         .max()
-        .unwrap_or(0) as u16;
+        .unwrap_or(0) as u16
+        + if has_checks(rows) { 2 } else { 0 };
     let width = (widest + 4).min(screen.width.max(4));
     let height = (rows.len() as u16 + 2).min(screen.height.saturating_sub(bar_y + 1).max(3));
     let x = (screen.x + start).min(screen.x + screen.width.saturating_sub(width));
     Rect::new(x, bar_y + 1, width, height)
 }
 
-/// Paint an open menu into `area`, the box `menu_box` gave: each row is
-/// what the command does with its key at the right edge, the selected row
-/// lit.
+/// Whether a menu has a switch in it, and so a column for ticks.
+fn has_checks(rows: &[MenuRow]) -> bool {
+    rows.iter()
+        .any(|row| matches!(row, MenuRow::Item { check: Some(_), .. }))
+}
+
+/// The first row an open menu shows: the top one while the whole menu fits,
+/// and otherwise as far down as keeps the selection in view. One arithmetic
+/// for the painter and for a press on a row.
+pub fn menu_start(rows: usize, selection: usize, height: usize) -> usize {
+    selection
+        .saturating_sub(height / 2)
+        .min(rows.saturating_sub(height))
+}
+
+/// Paint an open menu into `area`, the box `menu_box` gave: each item is its
+/// label with its key at the right edge, the selected one lit, and a rule
+/// runs from edge to edge.
 pub fn paint_menu(
     theme: &Theme,
     area: Rect,
-    rows: &[(String, String)],
+    rows: &[MenuRow],
     selection: usize,
     buf: &mut Buffer,
     mut roles: Option<&mut Vec<Vec<Role>>>,
@@ -602,18 +630,38 @@ pub fn paint_menu(
     clear_overlay_rows(buf, area, area.height);
     let inner = paint_box(theme, area, "", "", true, buf, roles.as_deref_mut());
     let width = inner.width as usize - 2;
-    for (i, (does, keys)) in rows.iter().take(inner.height as usize).enumerate() {
-        let (style, role) = if i == selection {
-            (theme.style(Role::PickerActive), Role::PickerActive)
-        } else {
-            (theme.style(Role::Picker), Role::Picker)
+    let height = inner.height as usize;
+    let start = menu_start(rows.len(), selection, height);
+    let checks = has_checks(rows);
+    for (i, row) in rows.iter().enumerate().skip(start).take(height) {
+        let y = inner.y + (i - start) as u16;
+        let MenuRow::Item { label, keys, check } = row else {
+            let line = format!("├{}┤", "─".repeat(inner.width as usize));
+            let edge = Role::BorderFocus;
+            buf.set_stringn(area.x, y, &line, area.width as usize, theme.style(edge));
+            mark_row(
+                &mut roles,
+                y as usize,
+                area.x as usize,
+                area.width as usize,
+                edge,
+            );
+            continue;
         };
-        let keys_w = UnicodeWidthStr::width(keys.as_str());
-        let does_w = width.saturating_sub(keys_w + 2);
-        let does: String = does.chars().take(does_w).collect();
-        let line = format!(" {does:<does_w$}  {keys} ");
-        let y = inner.y + i as u16;
-        buf.set_stringn(inner.x, y, &line, inner.width as usize, style);
+        let role = if i == selection {
+            Role::PickerActive
+        } else {
+            Role::Picker
+        };
+        let label_w = width.saturating_sub(UnicodeWidthStr::width(*keys) + 2);
+        let tick = match check {
+            Some(true) => "✓ ",
+            _ if checks => "  ",
+            _ => "",
+        };
+        let label: String = tick.chars().chain(label.chars()).take(label_w).collect();
+        let line = format!(" {label:<label_w$}  {keys} ");
+        buf.set_stringn(inner.x, y, &line, inner.width as usize, theme.style(role));
         mark_row(
             &mut roles,
             y as usize,
@@ -1091,6 +1139,76 @@ pub fn paint_prompt(
     // for a command, nothing at all for a status message or a confirmation.
     // Painting a `/` here put one in front of every one of them.
     buf.set_stringn(area.x, area.y, text, width, style);
+}
+
+/// Where the Save As box goes: three rows in the middle of the screen, wide
+/// enough for a real path where there is room.
+pub fn save_as_box(screen: Rect) -> Rect {
+    let width = screen
+        .width
+        .saturating_sub(4)
+        .min(76)
+        .max(screen.width.min(4));
+    let height = screen.height.min(3);
+    Rect::new(
+        screen.x + (screen.width - width) / 2,
+        screen.y + (screen.height - height) / 2,
+        width,
+        height,
+    )
+}
+
+/// Paint the Save As box: the path being typed with the cursor in it, or the
+/// question when `replacing` names a file that is already there. `status` is
+/// the reason a name was refused, in the bottom edge as for every overlay.
+pub fn paint_save_as(
+    theme: &Theme,
+    area: Rect,
+    line: &Line,
+    replacing: Option<&Path>,
+    status: &str,
+    buf: &mut Buffer,
+    mut roles: Option<&mut Vec<Vec<Role>>>,
+) {
+    clear_overlay_rows(buf, area, area.height);
+    let hint = match (status.is_empty(), replacing) {
+        (false, _) => status,
+        (true, None) => "Enter saves, Esc cancels",
+        (true, Some(_)) => "y replaces it, n goes back",
+    };
+    let inner = paint_box(
+        theme,
+        area,
+        "Save as",
+        hint,
+        true,
+        buf,
+        roles.as_deref_mut(),
+    );
+    if inner.width < 3 || inner.height == 0 {
+        return;
+    }
+    // A column of air at each side, as in a menu.
+    let row = Rect::new(inner.x + 1, inner.y, inner.width - 2, 1);
+    let style = theme.style(Role::Picker);
+    if let Some(path) = replacing {
+        // The question is what must be read, so a long name gives way to it.
+        const ASK: &str = " is already there. Replace it? (y/n)";
+        let room = (row.width as usize).saturating_sub(ASK.chars().count());
+        let name = path.file_name().unwrap_or_default().to_string_lossy();
+        let name: String = name.chars().take(room).collect();
+        buf.set_stringn(
+            row.x,
+            row.y,
+            format!("{name}{ASK}"),
+            row.width as usize,
+            style,
+        );
+        return;
+    }
+    let (shown, column) = line.window(row.width as usize);
+    buf.set_stringn(row.x, row.y, &shown, row.width as usize, style);
+    paint_cursor(theme, row, 0, column, buf, roles);
 }
 
 /// Paint the reading-stats overlay over the content area.

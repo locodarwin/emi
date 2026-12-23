@@ -1792,6 +1792,25 @@ nothing behind them: emi had no Save As and no New.
 6. **Done when:** the gate is green, a test holds every label to being
    short, and the pty shows each menu, a Save As and a New from end to end.
 
+**Built 2026-12-22**, after Shawn saw a mockup of every menu and said "well
+done, build as shown and go fast". What the build settled:
+
+- **`MENUS` holds `MenuItem::Run(command, label)` and `MenuItem::Rule`.** A
+  test holds every label to three words and sixteen columns.
+- **Ticks** in View beside soft wrap, frontmatter and outline when they are
+  on, from the mockup; `App::menu_rows` fills them in.
+- **`Buffer::named`** is false for a new file until its first save, and
+  `save_buffer` opens the Save As box instead of writing. The two other
+  places that write a file, ticking a task and replace-all, leave a new
+  file edited and unsaved.
+- **The Save As box has every key and the mouse**, a user's own bindings
+  included: the buffer it names must still be there when it writes.
+- **A defect found on the way:** the mouse fuzz of milestone 17 clicks every
+  row of the File menu, and its "Save session" and "Clear session" were the
+  real ones, so running the tests replaced the session saved on the machine.
+  Under test the session is a file of the run's own now.
+- The unit tests: 561, from 552; one golden function and four goldens more.
+
 ## Open items
 
 - Parser: **comrak, settled during Milestone 1.** comrak 0.56.0 with `default-features = false` (the default features drag in a CLI, syntect-onig — a C regex build — and bon; none needed). Its AST has source positions on every node plus alerts/callouts, wiki links and math nodes that later milestones use. ratatui pinned to the 0.29 series for its stable, classic API; the 0.30 rewrite (no_std core, Termina) is a future upgrade item.

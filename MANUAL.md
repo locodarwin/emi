@@ -207,8 +207,8 @@ and an estimated reading time at about 200 words a minute. Any key closes it.
 | `Tab`, `Shift-Tab` | next and previous tab (in the reader; in the editor `Tab` is a tab) |
 | `Ctrl-PgDn`, `Ctrl-PgUp` | next and previous tab, anywhere |
 | `Alt-1`..`Alt-9` | go to that tab |
-| `Ctrl-O` | fuzzy file picker |
-| `Alt-B` | file browser |
+| `Ctrl-O` | open a file by typing part of its name |
+| `Alt-B` | open a file by walking the folders |
 | `Ctrl-G` | search every file under the tree root |
 | `Alt-S` | split: a new window below, on the same file |
 | `Alt-R` | split: a new window to the right |
@@ -338,8 +338,10 @@ Matching is literal and case-sensitive.
 The top row is a menu bar: `File`, `Edit`, `View`, `Go`, `Window`, `Help`.
 `Alt` with a menu's first letter opens it from anywhere, and so does a click
 on its name; `F10` (the `menu` command) opens the first. Every item is a
-command from the table below with its key beside it, so the menus are where
-to look up a key. `Left`/`Right` move between menus, `Up`/`Down` within one,
+command from the table below under a short name, with its key beside it, so
+the menus are where to look up a key. A `…` marks an item that asks for
+something first, and a `✓` a switch that is on. `Left`/`Right` move between
+menus, `Up`/`Down` within one,
 `Enter` runs the item and closes the menu, `Esc` closes it, a click on an
 item runs it, the wheel moves the highlight, a click anywhere else closes
 it. A letter does nothing in a
@@ -347,17 +349,32 @@ menu, as nowhere else outside a text field. `menu = false` in the config
 file takes the row back; the `Alt` letters and `F10` still work, and the
 menu drops from where the bar would be.
 
-The menus took their letters in milestone 13: wrap is `Alt-Z`, the
-frontmatter `Alt-M` and split-right `Alt-R`.
-
 | Menu | Holds |
 | --- | --- |
-| File | the picker, the browser, save, save all, the exports, the session, quit |
-| Edit | edit, undo, redo, cut, copy, paste, select all, delete line, search, next and previous match, replace |
-| View | wrap, frontmatter, the outline, the links, statistics, the image path, the next theme |
-| Go | next and previous heading, the footnote jump, top, bottom, next and previous tab, search every file |
-| Window | split below and right, close, keep only, next and previous window, taller, shorter, wider, narrower, equalize |
-| Help | the help |
+| File | New, Open, Browse folders; Save, Save as, Save all; Export as HTML, Export as PDF; Save session, Clear session; Close, Quit |
+| Edit | Edit source; Undo, Redo; Cut, Copy, Paste; Select all, Delete line; Find, Find next, Find previous, Replace, Find in files |
+| View | Soft wrap, Frontmatter, Outline; Links, Statistics, Image path; Next theme |
+| Go | Next heading, Previous heading, Footnote; Top, Bottom; Next tab, Previous tab |
+| Window | Split below, Split right; Next window, Previous window; Taller, Shorter, Wider, Narrower, Equal sizes; Only this window, Close |
+| Help | Keyboard help |
+
+## New files and Save as
+
+`Ctrl-N` starts an empty file in the editor, called `untitled.md` until it is
+saved. Nothing is written before that: the first `Ctrl-S` opens the Save as
+box, and closing its only window with something typed in it is refused, as
+for any unsaved file.
+
+`F12` opens the Save as box on any file. The file's full path is in it to
+edit, with the cursor keys, `Home`, `End`, `Backspace` and `Delete`; `Enter`
+saves and `Esc` cancels. A name with no folder lands beside the current file,
+and `~/` is your home directory. If the file is already there, emi asks before
+replacing it. A folder that does not exist, or a file open in another tab, is
+refused with the reason, and what you typed stays. After it, the tab is the
+new file's, and the old one is as it was last saved.
+
+Answering "save all and quit" with a new file among the unsaved ones asks for
+its name and then quits; `Esc` there calls the quit off.
 
 ## The command line
 
@@ -371,6 +388,8 @@ file; most have a key already.
 | Command | Key | Does |
 | --- | --- | --- |
 | `:save`, `:w` | `Ctrl-S` | write this file |
+| `:save-as` | `F12` | write this file under another name |
+| `:new` | `Ctrl-N` | start an empty file |
 | `:save-all`, `:wall` | | write every changed file |
 | `:quit`, `:q` | `Ctrl-Q` | leave, asking about unsaved changes |
 | `:quit-force`, `:q!` | | leave without writing anything |
@@ -401,8 +420,8 @@ file; most have a key already.
 | `:links` | `Ctrl-L` | this document's links |
 | `:replace` | `Ctrl-R` | find and replace across open files |
 | `:toggle-task` | `Space` | tick the first task checkbox in view |
-| `:picker` | `Ctrl-O` | fuzzy file picker |
-| `:browser` | `Alt-B` | file browser |
+| `:picker` | `Ctrl-O` | open a file by typing part of its name |
+| `:browser` | `Alt-B` | open a file by walking the folders |
 | `:cross-file-search` | `Ctrl-G` | search every file in the tree |
 | `:help` | `Ctrl-?` | every key and command, in a window of four pages |
 | `:menu` | `F10` | the menus, opened at File |
@@ -439,7 +458,7 @@ a press that slides down the list moves the selection with it and opens
 nothing. In the help a click on a tab opens that page. The wheel moves a list's
 selection a row at a time, stopping at the ends, and scrolls the help. A
 click outside the overlay's box closes it, as `Esc` does, and a click
-anywhere closes the stats. A confirmation and the `:` line ignore the
+anywhere closes the stats. A confirmation, the Save as box and the `:` line ignore the
 mouse: a question needs an answer.
 
 In the editor the mouse selects. A click places the cursor and drops any

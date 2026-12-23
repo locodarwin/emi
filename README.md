@@ -111,6 +111,7 @@ all of it.
 | `Ctrl-T` | hide or show the outline panel, on the right from the start; `F6` puts the keys in it; `Alt-Up` `Alt-Down` step through headings |
 | `Ctrl-L` | the document's links |
 | `Ctrl-R` | replace across every open file |
+| `Ctrl-N`, `Ctrl-O`, `Ctrl-S`, `F12` | new file, open, save, save as |
 | `Alt-Z` `Alt-M` `Alt-I` | wrap, frontmatter, reveal the next image's path |
 | `F10`, `Alt-F`..`Alt-H` | the menus: File Edit View Go Window Help |
 | `Space` | tick the first task checkbox in view, and save |
@@ -134,8 +135,8 @@ false` in the config gives the terminal its own text selection back.
 | `Alt-S` / `Alt-R` | split below / to the right |
 | `F6` / `Shift-F6` | focus the next / previous window |
 | `Ctrl-W` | close this window |
-| `Ctrl-O` | fuzzy file picker |
-| `Alt-B` | file browser |
+| `Ctrl-O` | open a file by typing part of its name |
+| `Alt-B` | open a file by walking the folders |
 | `F4` | reading statistics |
 | `F7`, `F8` | export as HTML, as PDF |
 | `Alt-T` | the next theme |

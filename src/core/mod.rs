@@ -7,6 +7,7 @@ pub mod files;
 pub mod images;
 pub mod keys;
 pub mod layout;
+pub mod line;
 pub mod links;
 pub mod md;
 pub mod model;

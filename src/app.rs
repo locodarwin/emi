@@ -32,6 +32,7 @@ use crate::core::export;
 use crate::core::files::{self, Entry};
 use crate::core::images::{self, ImageStore};
 use crate::core::layout::{ImagePlan, Layout};
+use crate::core::line::Line;
 use crate::core::links::{self, Resolution};
 use crate::core::md;
 use crate::core::model::{LinkEntry, RenderedDoc, Role};
@@ -112,12 +113,12 @@ const HELP_PAGES: &[(&str, &[(&str, &str)])] = &[
         "Everywhere",
         &[
             ("Ctrl-Q", "quit, asking about unsaved changes"),
-            ("Ctrl-S", "save"),
+            ("Ctrl-S, F12", "save, save as"),
             ("F1, Ctrl-?", "this help (Ctrl-/ is the same chord)"),
             (":", "command line, from the reader"),
             ("Esc", "close whatever is open"),
-            ("Ctrl-O", "open a file: the fuzzy picker"),
-            ("Alt-B", "file browser"),
+            ("Ctrl-N", "new file"),
+            ("Ctrl-O, Alt-B", "open a file by name, by folder"),
             ("Ctrl-G", "search every file"),
             ("Ctrl-R", "find and replace"),
             ("Ctrl-PgDn, Ctrl-PgUp", "next, previous tab"),
@@ -192,88 +193,118 @@ const HELP_PAGES: &[(&str, &[(&str, &str)])] = &[
     ),
 ];
 
-/// The menus: a title, the letter that opens it with `Alt`, and the
-/// commands in it by their table names, so an item is the table's
-/// description and key and a test can hold every item to the table.
-pub const MENUS: &[(&str, char, &[&str])] = &[
+/// One row of a menu: a command under the short name people look for, or a
+/// rule between two groups.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MenuItem {
+    /// The command's table name, and what the menu calls it. Not the table's
+    /// description: that is a sentence, for the help, and a menu of
+    /// sentences is what milestone 20 took out. A `…` marks an item that
+    /// asks for something before it does anything.
+    Run(&'static str, &'static str),
+    Rule,
+}
+
+use MenuItem::{Rule, Run};
+
+/// The menus: a title, the letter that opens it with `Alt`, and its items.
+pub const MENUS: &[(&str, char, &[MenuItem])] = &[
     (
         "File",
         'f',
         &[
-            "picker",
-            "browser",
-            "save",
-            "save-all",
-            "export-html",
-            "export-pdf",
-            "save-session",
-            "clear-session",
-            "quit",
+            Run("new", "New"),
+            Run("picker", "Open…"),
+            Run("browser", "Browse folders…"),
+            Rule,
+            Run("save", "Save"),
+            Run("save-as", "Save as…"),
+            Run("save-all", "Save all"),
+            Rule,
+            Run("export-html", "Export as HTML"),
+            Run("export-pdf", "Export as PDF"),
+            Rule,
+            Run("save-session", "Save session"),
+            Run("clear-session", "Clear session"),
+            Rule,
+            Run("close-window", "Close"),
+            Run("quit", "Quit"),
         ],
     ),
     (
         "Edit",
         'e',
         &[
-            "edit",
-            "undo",
-            "redo",
-            "cut",
-            "copy",
-            "paste",
-            "select-all",
-            "delete-line",
-            "search",
-            "find-next",
-            "find-previous",
-            "replace",
+            Run("edit", "Edit source"),
+            Rule,
+            Run("undo", "Undo"),
+            Run("redo", "Redo"),
+            Rule,
+            Run("cut", "Cut"),
+            Run("copy", "Copy"),
+            Run("paste", "Paste"),
+            Rule,
+            Run("select-all", "Select all"),
+            Run("delete-line", "Delete line"),
+            Rule,
+            Run("search", "Find…"),
+            Run("find-next", "Find next"),
+            Run("find-previous", "Find previous"),
+            Run("replace", "Replace…"),
+            Run("cross-file-search", "Find in files…"),
         ],
     ),
     (
         "View",
         'v',
         &[
-            "toggle-wrap",
-            "toggle-frontmatter",
-            "outline",
-            "links",
-            "stats",
-            "image-path",
-            "theme-next",
+            Run("toggle-wrap", "Soft wrap"),
+            Run("toggle-frontmatter", "Frontmatter"),
+            Run("outline", "Outline"),
+            Rule,
+            Run("links", "Links…"),
+            Run("stats", "Statistics"),
+            Run("image-path", "Image path"),
+            Rule,
+            Run("theme-next", "Next theme"),
         ],
     ),
     (
         "Go",
         'g',
         &[
-            "next-heading",
-            "previous-heading",
-            "footnote-jump",
-            "top",
-            "bottom",
-            "next-view",
-            "previous-view",
-            "cross-file-search",
+            Run("next-heading", "Next heading"),
+            Run("previous-heading", "Previous heading"),
+            Run("footnote-jump", "Footnote"),
+            Rule,
+            Run("top", "Top"),
+            Run("bottom", "Bottom"),
+            Rule,
+            Run("next-view", "Next tab"),
+            Run("previous-view", "Previous tab"),
         ],
     ),
     (
         "Window",
         'w',
         &[
-            "split-below",
-            "split-right",
-            "close-window",
-            "keep-only",
-            "next-window",
-            "previous-window",
-            "taller",
-            "shorter",
-            "wider",
-            "narrower",
-            "equalize",
+            Run("split-below", "Split below"),
+            Run("split-right", "Split right"),
+            Rule,
+            Run("next-window", "Next window"),
+            Run("previous-window", "Previous window"),
+            Rule,
+            Run("taller", "Taller"),
+            Run("shorter", "Shorter"),
+            Run("wider", "Wider"),
+            Run("narrower", "Narrower"),
+            Run("equalize", "Equal sizes"),
+            Rule,
+            Run("keep-only", "Only this window"),
+            Run("close-window", "Close"),
         ],
     ),
-    ("Help", 'h', &["help"]),
+    ("Help", 'h', &[Run("help", "Keyboard help")]),
 ];
 
 /// The menu titles, for the bar.
@@ -281,16 +312,61 @@ pub fn menu_titles() -> Vec<&'static str> {
     MENUS.iter().map(|(title, _, _)| *title).collect()
 }
 
-/// A menu's rows: what each command does and its key, from the table.
-pub fn menu_rows(index: usize) -> Vec<(String, String)> {
-    let Some((_, _, names)) = MENUS.get(index) else {
+/// A menu's rows for the painters: each item's label, with its command's
+/// key from the table, and the rules.
+pub fn menu_rows(index: usize) -> Vec<ui::MenuRow> {
+    let Some((_, _, items)) = MENUS.get(index) else {
         return Vec::new();
     };
-    names
+    items
         .iter()
-        .filter_map(|name| Command::table().iter().find(|spec| spec.name == *name))
-        .map(|spec| (spec.description.to_string(), spec.keys.to_string()))
+        .map(|item| match item {
+            Run(name, label) => ui::MenuRow::Item {
+                label,
+                keys: Command::parse(name).map_or("", |command| command.spec().keys),
+                check: None,
+            },
+            Rule => ui::MenuRow::Rule,
+        })
         .collect()
+}
+
+/// The command a row of a menu runs; a rule runs nothing.
+fn menu_command(index: usize, row: usize) -> Option<Command> {
+    match MENUS.get(index)?.2.get(row)? {
+        Run(name, _) => Command::parse(name),
+        Rule => None,
+    }
+}
+
+/// The item one step down (`forward`) or up from `row`, over any rule,
+/// going round at the ends when `wrap` says so and staying put when not.
+/// A menu neither starts nor ends with a rule, which a test holds.
+fn menu_step(index: usize, row: usize, forward: bool, wrap: bool) -> usize {
+    let items = MENUS[index].2;
+    let last = items.len() - 1;
+    let mut next = row;
+    loop {
+        next = match (forward, next) {
+            (true, n) if n == last => {
+                if !wrap {
+                    return row;
+                }
+                0
+            }
+            (true, n) => n + 1,
+            (false, 0) => {
+                if !wrap {
+                    return row;
+                }
+                last
+            }
+            (false, n) => n - 1,
+        };
+        if items[next] != Rule {
+            return next;
+        }
+    }
 }
 
 /// An open menu: which, and which row is selected.
@@ -467,6 +543,19 @@ pub struct PendingCreate {
     pub mode: SplitMode,
 }
 
+/// The Save As box: which buffer, the path being typed, and the question
+/// when that path is taken.
+#[derive(Debug, Clone)]
+pub struct SaveAs {
+    pub buffer: usize,
+    pub line: Line,
+    /// The existing file `Enter` would replace, once it has been pressed.
+    pub replacing: Option<PathBuf>,
+    /// Whether a quit is waiting on this name: "save all and quit" with a
+    /// new file among the unsaved ones.
+    pub quitting: bool,
+}
+
 /// Which pane a view is showing and, over the source, which mode it is in.
 ///
 /// `Reading` is the rendered document the first three milestones built. The
@@ -506,8 +595,13 @@ impl Mode {
 /// parsed render. Viewing state lives on [`View`].
 pub struct Buffer {
     pub path: PathBuf,
-    /// Canonical path used to detect that a file is already open.
+    /// Canonical path used to detect that a file is already open. Empty for
+    /// a new file, which is not on disk and is nobody else's.
     pub key: PathBuf,
+    /// Whether the file has been given its name. False for one started with
+    /// `new` until its first save: `path` is then only where it would go,
+    /// and nothing may be written there without asking.
+    pub named: bool,
     pub text: String,
     pub doc: RenderedDoc,
     /// The text as it was last read from or written to disk. The buffer is
@@ -560,6 +654,7 @@ impl Buffer {
             path: path.to_path_buf(),
             root: root.to_path_buf(),
             key,
+            named: true,
             stale: false,
             saved: text.clone(),
             text,
@@ -567,6 +662,23 @@ impl Buffer {
             modified: false,
             history: History::new(),
         })
+    }
+
+    /// An empty file that is not on disk, to be called `path` unless its
+    /// first save says otherwise.
+    fn unnamed(path: PathBuf, root: &Path) -> Self {
+        Self {
+            doc: md::render_in("", Some(embeds_for(&path, root))),
+            path,
+            root: root.to_path_buf(),
+            key: PathBuf::new(),
+            named: false,
+            stale: false,
+            saved: String::new(),
+            text: String::new(),
+            modified: false,
+            history: History::new(),
+        }
     }
 
     /// Open `path` with its own directory as the root.
@@ -769,6 +881,8 @@ pub struct App {
     pub link_selection: usize,
     /// A pending file-creation confirmation.
     pub confirm_create: Option<PendingCreate>,
+    /// The Save As box, while it is open. It has every key and the mouse.
+    pub save_as: Option<SaveAs>,
     /// A pending quit confirmation: the buffers with unsaved edits are named
     /// in `quit_names`, and `quit_save_all` records whether the answer was
     /// "write and leave" rather than "leave anyway".
@@ -889,6 +1003,7 @@ impl App {
             links_open: false,
             link_selection: 0,
             confirm_create: None,
+            save_as: None,
             status_message: None,
             confirm_quit: false,
             quit_names: Vec::new(),
@@ -998,6 +1113,37 @@ impl App {
             return Ok(self.views[view_index].buffer);
         }
         let buffer_index = self.find_or_open_buffer(path)?;
+        self.show_in_new_view(buffer_index, width);
+        Ok(buffer_index)
+    }
+
+    /// Start an empty file in the focused window, in the editor. It is on no
+    /// disk until its first save, which asks for its name.
+    pub fn new_file(&mut self) {
+        // The new file is what the user wants to look at now.
+        self.picker = None;
+        self.browser = None;
+        self.file_search = None;
+        self.replace = None;
+        self.links_open = false;
+        self.stats_open = false;
+        self.help_open = false;
+        self.outline_focused = false;
+        let taken =
+            |path: &Path| path.exists() || self.buffers.iter().any(|buffer| buffer.path == *path);
+        let path = std::iter::once("untitled.md".to_string())
+            .chain((2..).map(|n| format!("untitled-{n}.md")))
+            .map(|name| self.root.join(name))
+            .find(|path| !taken(path))
+            .expect("some number is free");
+        self.buffers.push(Buffer::unnamed(path, &self.root));
+        let width = self.views[self.active].layout_width();
+        self.show_in_new_view(self.buffers.len() - 1, width);
+        self.set_mode(Mode::Edit);
+    }
+
+    /// Give a buffer a view of its own in the focused window.
+    fn show_in_new_view(&mut self, buffer_index: usize, width: usize) {
         let view_index = self.views.len();
         let tab_width = self.config.tab_width;
         let mut view = View::new(
@@ -1014,7 +1160,6 @@ impl App {
         self.views.push(view);
         self.tree.retarget_leaf(self.active, view_index);
         self.active = view_index;
-        Ok(buffer_index)
     }
 
     /// Open `path` in a fresh pane split off the focused window, then focus
@@ -1350,7 +1495,11 @@ impl App {
             // The help window is centered on the screen and spans the
             // windows, so no picture may draw while it is up; the other
             // overlays sit in the focused window only.
-            if self.help_open || self.menu.is_some() || (is_active && self.overlay_covers()) {
+            if self.help_open
+                || self.save_as.is_some()
+                || self.menu.is_some()
+                || (is_active && self.overlay_covers())
+            {
                 continue;
             }
             let prompt = is_active
@@ -1727,6 +1876,7 @@ impl App {
             || self.confirm_quit
             || self.confirm_replace
             || self.confirm_create.is_some()
+            || self.save_as.is_some()
     }
 
     fn clamp_view_scroll(&mut self, index: usize, view_height: usize) {
@@ -2352,6 +2502,20 @@ impl App {
             if count == 0 {
                 continue;
             }
+            if !self.buffers[buffer_index].named {
+                // A new file has nowhere to be written yet, so the replacing
+                // is an edit like any other: undoable, and unsaved.
+                let start = Cursor::new(0, 0);
+                let buffer = &mut self.buffers[buffer_index];
+                let before = std::mem::replace(&mut buffer.text, new_text.clone());
+                buffer.history.push(before, start, new_text, start);
+                buffer.sync_modified();
+                self.rederive_buffer(buffer_index);
+                self.settle_views(buffer_index);
+                replaced += count;
+                files += 1;
+                continue;
+            }
             let path = self.buffers[buffer_index].path.clone();
             match std::fs::write(&path, &new_text) {
                 Ok(()) => {
@@ -2904,7 +3068,9 @@ impl App {
         self.freshen(buffer_index);
         // `commit_edit` reports the write; replace it with the line, which is
         // what the user wants to know after a toggle.
-        self.save_buffer(buffer_index);
+        if self.buffers[buffer_index].named {
+            self.save_buffer(buffer_index);
+        }
         self.status_message = Some(format!("toggled task on line {line}"));
         true
     }
@@ -2957,7 +3123,16 @@ impl App {
     }
 
     /// Where a session file lives.
+    ///
+    /// Under test it is a file of the test run's own. The mouse fuzz clicks
+    /// every row of the File menu, and until milestone 20 its "Save session"
+    /// and "Clear session" were the user's: running the tests replaced the
+    /// session saved on that machine with one naming files in /tmp.
     pub fn session_path() -> Option<PathBuf> {
+        if cfg!(test) {
+            let name = format!("emi-test-session-{}.toml", std::process::id());
+            return Some(std::env::temp_dir().join(name));
+        }
         config::session_path()
     }
 
@@ -2970,7 +3145,11 @@ impl App {
         let session = self.capture_session(width, height);
         match config::save_session(&session, &path) {
             Ok(()) => {
-                self.status_message = Some(format!("session saved to {}", file_name(&path)));
+                self.status_message = Some(if self.buffers.iter().all(|buffer| buffer.named) {
+                    format!("session saved to {}", file_name(&path))
+                } else {
+                    "session saved, without the new files that have no name yet".to_string()
+                });
                 true
             }
             Err(err) => {
@@ -3185,6 +3364,24 @@ impl App {
         }
     }
 
+    /// An open menu's rows, with a tick beside each switch that is on.
+    pub fn menu_rows(&self, index: usize) -> Vec<ui::MenuRow> {
+        let mut rows = menu_rows(index);
+        for (at, row) in rows.iter_mut().enumerate() {
+            if let ui::MenuRow::Item { check, .. } = row {
+                *check = match menu_command(index, at) {
+                    Some(Command::ToggleWrap) => Some(self.active_view().wrap),
+                    Some(Command::ToggleFrontmatter) => {
+                        Some(!self.active_view().frontmatter_collapsed)
+                    }
+                    Some(Command::Outline) => Some(self.outline_open),
+                    _ => None,
+                };
+            }
+        }
+        rows
+    }
+
     /// The rows of the menu bar and the tab bar above the windows: one for
     /// the bar when the config shows it, one for the tabs.
     fn menu_height(&self) -> usize {
@@ -3246,8 +3443,14 @@ impl App {
         self.save_buffer(buffer_index)
     }
 
-    /// Write `buffer_index` to its file.
+    /// Write `buffer_index` to its file. A new file has none yet, so saving
+    /// it opens the Save As box instead, and nothing has been written when
+    /// this returns.
     pub fn save_buffer(&mut self, buffer_index: usize) -> bool {
+        if !self.buffers[buffer_index].named {
+            self.open_save_as_for(buffer_index);
+            return false;
+        }
         let text = self.buffers[buffer_index].text.clone();
         let path = self.buffers[buffer_index].path.clone();
         if let Err(err) = std::fs::write(&path, &text) {
@@ -3260,7 +3463,77 @@ impl App {
         true
     }
 
-    /// Write every buffer that holds unsaved edits. Used by the quit path,
+    /// Open the Save As box on the focused file.
+    pub fn open_save_as(&mut self) {
+        self.open_save_as_for(self.active_view().buffer);
+    }
+
+    fn open_save_as_for(&mut self, buffer: usize) {
+        let path = &self.buffers[buffer].path;
+        let full = std::path::absolute(path).unwrap_or_else(|_| path.clone());
+        self.save_as = Some(SaveAs {
+            buffer,
+            line: Line::new(full.display().to_string()),
+            replacing: None,
+            quitting: false,
+        });
+    }
+
+    /// `Enter` in the Save As box. Returns whether the file was written; if
+    /// not, the box is still open, with a question or the reason.
+    fn save_as_enter(&mut self) -> bool {
+        let Some(state) = &self.save_as else {
+            return false;
+        };
+        let buffer = state.buffer;
+        let typed = state.line.text().trim();
+        let replace = state.replacing.is_some();
+        let current = std::path::absolute(&self.buffers[buffer].path)
+            .unwrap_or_else(|_| self.buffers[buffer].path.clone());
+        let path = match resolve_typed(typed, &current) {
+            Ok(path) => path,
+            Err(why) => {
+                self.status_message = Some(why);
+                return false;
+            }
+        };
+        let key = std::fs::canonicalize(&path).unwrap_or_else(|_| path.clone());
+        let own = self.buffers[buffer].key == key;
+        if !own && self.buffers.iter().any(|other| other.key == key) {
+            self.status_message = Some(format!("{} is open in another tab", file_name(&path)));
+            return false;
+        }
+        if !own && path.exists() && !replace {
+            if let Some(state) = &mut self.save_as {
+                state.replacing = Some(path);
+            }
+            return false;
+        }
+        let text = self.buffers[buffer].text.clone();
+        if let Err(err) = std::fs::write(&path, &text) {
+            self.status_message = Some(format!("cannot write it: {err}"));
+            if let Some(state) = &mut self.save_as {
+                state.replacing = None;
+            }
+            return false;
+        }
+        self.save_as = None;
+        self.status_message = Some(format!("wrote {}", path.display()));
+        let saved = &mut self.buffers[buffer];
+        saved.key = std::fs::canonicalize(&path).unwrap_or(key);
+        saved.path = path;
+        saved.named = true;
+        saved.saved = text;
+        saved.sync_modified();
+        // Its links, embeds and pictures are looked for from its folder,
+        // which may be another one now.
+        saved.stale = true;
+        self.freshen(buffer);
+        true
+    }
+
+    /// Write every named buffer that holds unsaved edits, then ask for the
+    /// name of the first that has none. Used by the quit path,
     /// where losing a session's work is the worst outcome available.
     pub fn save_all_modified(&mut self) -> bool {
         let targets: Vec<usize> = self
@@ -3270,9 +3543,16 @@ impl App {
             .filter(|(_, buffer)| buffer.modified)
             .map(|(index, _)| index)
             .collect();
+        let (named, new): (Vec<usize>, Vec<usize>) = targets
+            .into_iter()
+            .partition(|index| self.buffers[*index].named);
         let mut all_ok = true;
-        for index in targets {
+        for index in named {
             all_ok &= self.save_buffer(index);
+        }
+        if all_ok && let Some(&index) = new.first() {
+            self.open_save_as_for(index);
+            return false;
         }
         all_ok
     }
@@ -3752,6 +4032,33 @@ fn temp_html(pdf_path: &Path) -> std::io::Result<(PathBuf, std::fs::File)> {
     Err(last.unwrap_or_else(|| std::io::Error::other("no temporary file available")))
 }
 
+/// The path typed into the Save As box: `~/` is the home directory, and
+/// anything relative is beside `current`, the file being saved. What cannot
+/// be a file is refused with the reason.
+fn resolve_typed(typed: &str, current: &Path) -> Result<PathBuf, String> {
+    if typed.is_empty() {
+        return Err("type a file name".to_string());
+    }
+    let folder = current.parent().unwrap_or(Path::new("/"));
+    let path = match typed.strip_prefix("~/") {
+        Some(rest) => match std::env::var_os("HOME") {
+            Some(home) => PathBuf::from(home).join(rest),
+            None => return Err("there is no home directory for ~".to_string()),
+        },
+        None => folder.join(typed),
+    };
+    if typed.ends_with('/') || path.is_dir() {
+        return Err("that is a folder: add a file name".to_string());
+    }
+    match path.parent() {
+        Some(parent) if parent.is_dir() => Ok(path),
+        parent => Err(format!(
+            "there is no folder {}",
+            parent.unwrap_or(&path).display()
+        )),
+    }
+}
+
 fn file_name(path: &Path) -> String {
     path.file_name()
         .and_then(|name| name.to_str())
@@ -3966,7 +4273,7 @@ fn run_loop(
         // The open menu's box, from the same arithmetic the mouse uses.
         let menu_titles = menu_titles();
         let menu_open = app.menu.map(|menu| {
-            let rows = menu_rows(menu.index);
+            let rows = app.menu_rows(menu.index);
             // The dropdown hangs from row 0 either way: under the bar, or
             // over the tabs when the config has no bar.
             let bar_y = 0;
@@ -4382,7 +4689,9 @@ fn run_loop(
                     frame.buffer_mut(),
                     None,
                 );
-            } else if let Some(message) = &status_message {
+            } else if let Some(message) = &status_message
+                && app.save_as.is_none()
+            {
                 let prompt_area = Rect::new(
                     active_inner.x,
                     active_inner.y + active_content_h.saturating_sub(1) as u16,
@@ -4412,6 +4721,18 @@ fn run_loop(
                     1,
                 );
                 paint_prompt(theme, prompt_area, prompt, frame.buffer_mut(), None);
+            }
+
+            if let Some(state) = &app.save_as {
+                ui::paint_save_as(
+                    theme,
+                    ui::save_as_box(Rect::new(0, 0, size.width, size.height)),
+                    &state.line,
+                    state.replacing.as_deref(),
+                    status_hint,
+                    frame.buffer_mut(),
+                    None,
+                );
             }
 
             // The menu bar, and an open menu over everything.
@@ -4522,6 +4843,11 @@ fn dispatch_mouse(app: &mut App, mouse: MouseEvent, frame: &Frame) -> bool {
 /// whether two presses were a double-click.
 fn dispatch_mouse_at(app: &mut App, mouse: MouseEvent, frame: &Frame, now: Instant) -> bool {
     let (column, row) = (mouse.column, mouse.row);
+    // The Save As box is a question, over even the menu bar.
+    if app.save_as.is_some() {
+        app.drag = None;
+        return false;
+    }
     let menu_h = app.menu_height() as u16;
     // The menus are on top of everything. A press on a title opens or
     // closes it, on a row runs it, anywhere else closes the open one.
@@ -4540,11 +4866,12 @@ fn dispatch_mouse_at(app: &mut App, mouse: MouseEvent, frame: &Frame, now: Insta
                 && row > area.y
                 && row + 1 < area.y + area.height
             {
-                let index = (row - area.y - 1) as usize;
-                app.menu = None;
-                if let Some(name) = MENUS[menu.index].2.get(index)
-                    && let Some(command) = Command::parse(name)
-                {
+                let shown = area.height as usize - 2;
+                let start = ui::menu_start(MENUS[menu.index].2.len(), menu.selection, shown);
+                let index = start + (row - area.y - 1) as usize;
+                // A press on a rule is a press that missed: the menu stays.
+                if let Some(command) = menu_command(menu.index, index) {
+                    app.menu = None;
                     return run_command(app, command);
                 }
             } else {
@@ -4555,12 +4882,10 @@ fn dispatch_mouse_at(app: &mut App, mouse: MouseEvent, frame: &Frame, now: Insta
     } else if let Some(mut menu) = app.menu {
         // The wheel moves the highlight a row per notch, stopping at the
         // ends as it does over a list; nothing else reaches past a menu.
-        let rows = MENUS[menu.index].2.len();
+        let step = |forward| menu_step(menu.index, menu.selection, forward, false);
         match mouse.kind {
-            MouseEventKind::ScrollDown => {
-                menu.selection = (menu.selection + 1).min(rows.saturating_sub(1));
-            }
-            MouseEventKind::ScrollUp => menu.selection = menu.selection.saturating_sub(1),
+            MouseEventKind::ScrollDown => menu.selection = step(true),
+            MouseEventKind::ScrollUp => menu.selection = step(false),
             _ => {}
         }
         app.menu = Some(menu);
@@ -5117,6 +5442,11 @@ fn dispatch(app: &mut App, key: KeyCode, modifiers: KeyModifiers, height: usize)
     if app.confirm_create.is_some() || app.confirm_replace || app.confirm_quit {
         return dispatch_confirm(app, key);
     }
+    // Before the user's own bindings: a `q` bound to quit is a letter in a
+    // file name here.
+    if app.save_as.is_some() {
+        return dispatch_save_as(app, key, modifiers);
+    }
     // A user's override beats every built-in key, chords included. Checked
     // before anything else so a binding can shadow even the chords emi
     // handles itself, which is the point of being able to rebind them.
@@ -5197,6 +5527,7 @@ fn global_chord(app: &mut App, key: KeyCode, modifiers: KeyModifiers) -> bool {
             KeyCode::Char('s') => {
                 app.save_active();
             }
+            KeyCode::Char('n') => app.new_file(),
             KeyCode::Char('o') => app.open_picker(),
             KeyCode::Char('g') => app.open_file_search(),
             KeyCode::Char('r') => app.open_replace(),
@@ -5258,6 +5589,7 @@ fn global_chord(app: &mut App, key: KeyCode, modifiers: KeyModifiers) -> bool {
         KeyCode::F(8) => chord(app, Command::ExportPdf),
         KeyCode::F(9) => chord(app, Command::SaveSession),
         KeyCode::F(10) => app.open_menu(0),
+        KeyCode::F(12) => app.open_save_as(),
         _ => {}
     }
     false
@@ -5486,6 +5818,57 @@ fn run_command(app: &mut App, command: Command) -> bool {
     matches!(command.run(app), Outcome::Quit)
 }
 
+/// Keys while the Save As box is open: it has them all. Returns the quit
+/// flag, for the save a quit was waiting on.
+fn dispatch_save_as(app: &mut App, key: KeyCode, modifiers: KeyModifiers) -> bool {
+    let Some(state) = &mut app.save_as else {
+        return false;
+    };
+    let quitting = state.quitting;
+    if state.replacing.is_some() {
+        match key {
+            KeyCode::Char('y') | KeyCode::Char('Y') => {}
+            // Back to the name, which may only want a letter changed.
+            KeyCode::Char('n') | KeyCode::Char('N') | KeyCode::Esc => {
+                state.replacing = None;
+                return false;
+            }
+            _ => return false,
+        }
+    } else {
+        let chord = modifiers.intersects(KeyModifiers::CONTROL | KeyModifiers::ALT);
+        match key {
+            KeyCode::Enter => {}
+            KeyCode::Esc => {
+                app.save_as = None;
+                return false;
+            }
+            KeyCode::Left => state.line.left(),
+            KeyCode::Right => state.line.right(),
+            KeyCode::Home => state.line.home(),
+            KeyCode::End => state.line.end(),
+            KeyCode::Backspace => state.line.backspace(),
+            KeyCode::Delete => state.line.delete(),
+            KeyCode::Char(ch) if !chord => state.line.insert(ch),
+            _ => {}
+        }
+        if key != KeyCode::Enter {
+            return false;
+        }
+    }
+    if !app.save_as_enter() || !quitting {
+        return false;
+    }
+    // The quit goes on: the next new file's name, or out.
+    if app.save_all_modified() {
+        return true;
+    }
+    if let Some(state) = &mut app.save_as {
+        state.quitting = true;
+    }
+    false
+}
+
 /// The file-creation, replace-all and quit confirmations.
 fn dispatch_confirm(app: &mut App, key: KeyCode) -> bool {
     if app.confirm_quit {
@@ -5496,6 +5879,11 @@ fn dispatch_confirm(app: &mut App, key: KeyCode) -> bool {
                 let ok = app.save_all_modified();
                 if ok {
                     return true;
+                }
+                // A new file wants its name first; the quit waits for it.
+                if let Some(state) = &mut app.save_as {
+                    state.quitting = true;
+                    return false;
                 }
                 // A failed write must not look like a successful quit.
                 app.status_message = Some("quit canceled: write failed".to_string());
@@ -5715,11 +6103,11 @@ fn dispatch_menu(app: &mut App, key: KeyCode, modifiers: KeyModifiers) -> bool {
             app.menu = Some(menu);
         }
         KeyCode::Down => {
-            menu.selection = (menu.selection + 1) % rows.max(1);
+            menu.selection = menu_step(menu.index, menu.selection, true, true);
             app.menu = Some(menu);
         }
         KeyCode::Up => {
-            menu.selection = (menu.selection + rows.max(1) - 1) % rows.max(1);
+            menu.selection = menu_step(menu.index, menu.selection, false, true);
             app.menu = Some(menu);
         }
         KeyCode::Home => {
@@ -5732,9 +6120,7 @@ fn dispatch_menu(app: &mut App, key: KeyCode, modifiers: KeyModifiers) -> bool {
         }
         KeyCode::Enter => {
             app.menu = None;
-            if let Some(name) = MENUS[menu.index].2.get(menu.selection)
-                && let Some(command) = Command::parse(name)
-            {
+            if let Some(command) = menu_command(menu.index, menu.selection) {
                 return run_command(app, command);
             }
         }
@@ -5777,6 +6163,7 @@ mod tests {
     use super::App;
     use super::ArgsAction;
     use super::Command;
+    use super::MenuItem;
     use super::Mode;
     use super::SplitMode;
     use super::dispatch;
@@ -5787,6 +6174,7 @@ mod tests {
     use crate::core::config;
     use crate::core::config::{Config, Session, SessionView, ThemeName};
     use crate::core::edit::Cursor;
+    use crate::core::line::Line;
     use crate::core::model::Role;
     use crate::ui;
     use crate::window::Direction;
@@ -7178,18 +7566,34 @@ After
 
     #[test]
     fn every_menu_item_is_a_command_the_table_has() {
-        for (title, letter, names) in super::MENUS {
+        for (index, (title, letter, items)) in super::MENUS.iter().enumerate() {
             assert!(
                 title.to_lowercase().starts_with(*letter),
                 "{title} and {letter}"
             );
-            for name in *names {
+            let mut labels = std::collections::HashSet::new();
+            let mut after_rule = true;
+            for item in *items {
+                let MenuItem::Run(name, label) = item else {
+                    assert!(!after_rule, "{title} has a rule with nothing above it");
+                    after_rule = true;
+                    continue;
+                };
+                after_rule = false;
                 assert!(
                     Command::parse(name).is_some(),
                     "{name} in the {title} menu is not a command"
                 );
+                // A name, not a sentence: what milestone 20 was about.
+                assert!(
+                    label.split(' ').count() <= 3 && label.chars().count() <= 16,
+                    "{label:?} in the {title} menu is too long for a menu"
+                );
+                assert!(label.starts_with(char::is_uppercase), "{label:?}");
+                assert!(labels.insert(label), "{label:?} is in {title} twice");
             }
-            assert_eq!(super::menu_rows(0).len(), super::MENUS[0].2.len());
+            assert!(!after_rule, "{title} ends with a rule");
+            assert_eq!(super::menu_rows(index).len(), items.len());
         }
     }
 
@@ -7275,10 +7679,13 @@ After
         press(&mut app, &only, 1, 0);
         assert_eq!(app.menu.map(|m| m.index), Some(0));
         // The frame carries the box the menu was drawn in; a press on its
-        // third row is the third item, save.
-        only.menu = Some(Rect::new(1, 1, 40, 11));
-        press(&mut app, &only, 9, 4);
+        // fifth row is Save, and one on the rule above it is a miss.
+        only.menu = Some(Rect::new(1, 1, 28, 18));
+        press(&mut app, &only, 9, 5);
+        assert!(app.menu.is_some());
+        press(&mut app, &only, 9, 6);
         assert!(app.menu.is_none());
+        assert!(app.status_message.as_deref().unwrap().starts_with("wrote"));
         // A press elsewhere with a menu open only closes it.
         press(&mut app, &only, 1, 0);
         assert!(app.menu.is_some());
@@ -9308,6 +9715,200 @@ After
         let _ = std::fs::remove_file(path);
     }
 
+    // -- milestone 20: menu names, new and save as ----------------------------
+
+    /// Replace what is in the Save As box and press `Enter`.
+    fn name_it(app: &mut App, path: &str) -> bool {
+        app.save_as.as_mut().expect("the box is open").line = Line::default();
+        keys(app, path);
+        plain(app, KeyCode::Enter)
+    }
+
+    #[test]
+    fn save_as_writes_the_new_file_and_moves_the_tab_to_it() {
+        let root = temp_tree(&["a.md", "sub/b.md"]);
+        let mut app = App::open(&root.join("a.md")).expect("open");
+        app.set_mode(Mode::Edit);
+        keys(&mut app, "new ");
+        let old = std::fs::read_to_string(root.join("a.md")).unwrap();
+        plain(&mut app, KeyCode::F(12));
+        let shown = app.save_as.as_ref().unwrap().line.text().to_string();
+        assert!(Path::new(&shown).is_absolute() && shown.ends_with("a.md"));
+        // The whole path is there to edit: into the folder, under a new name.
+        for _ in 0.."a.md".len() {
+            plain(&mut app, KeyCode::Backspace);
+        }
+        keys(&mut app, "sub/c.md");
+        plain(&mut app, KeyCode::Enter);
+        assert!(app.save_as.is_none(), "{:?}", app.status_message);
+        let written = std::fs::read_to_string(root.join("sub/c.md")).unwrap();
+        assert!(written.starts_with("new "));
+        assert_eq!(std::fs::read_to_string(root.join("a.md")).unwrap(), old);
+        assert!(app.active_buffer().path.ends_with("sub/c.md"));
+        assert!(!app.any_modified());
+        // From here on Ctrl-S is the new file's.
+        keys(&mut app, "x");
+        ctrl(&mut app, 's');
+        assert!(app.save_as.is_none());
+        assert_eq!(std::fs::read_to_string(root.join("a.md")).unwrap(), old);
+        // And the old one can be opened again beside it.
+        app.open_path(&root.join("a.md"), 80).expect("open a again");
+        assert_eq!(app.buffers.len(), 2);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn save_as_asks_before_replacing_and_refuses_what_cannot_be_a_file() {
+        let root = temp_tree(&["a.md", "b.md", "c.md", "sub/d.md"]);
+        std::fs::write(root.join("b.md"), "keep me\n").unwrap();
+        let mut app = App::open(&root.join("a.md")).expect("open");
+        app.open_path(&root.join("c.md"), 80).expect("open c");
+        for (typed, why) in [
+            ("", "type a file name"),
+            ("sub", "folder"),
+            ("new/", "folder"),
+            ("no/such.md", "there is no folder"),
+            ("a.md", "open in another tab"),
+        ] {
+            app.open_save_as();
+            assert!(!name_it(&mut app, typed));
+            assert!(app.save_as.is_some(), "{typed:?} closed the box");
+            let said = app.status_message.clone().unwrap_or_default();
+            assert!(said.contains(why), "{typed:?} said {said:?}");
+        }
+        // b.md is there: the first answer goes back to the name, unwritten.
+        name_it(&mut app, "b.md");
+        assert!(app.save_as.as_ref().unwrap().replacing.is_some());
+        plain(&mut app, KeyCode::Enter);
+        plain(&mut app, KeyCode::Char('n'));
+        assert_eq!(app.save_as.as_ref().unwrap().line.text(), "b.md");
+        let on_disk = || std::fs::read_to_string(root.join("b.md")).unwrap();
+        assert_eq!(on_disk(), "keep me\n");
+        plain(&mut app, KeyCode::Enter);
+        plain(&mut app, KeyCode::Char('y'));
+        assert!(app.save_as.is_none());
+        assert_eq!(on_disk(), app.active_buffer().text);
+        // The file's own name is an ordinary save, with nothing to ask.
+        app.open_save_as();
+        plain(&mut app, KeyCode::Enter);
+        assert!(app.save_as.is_none());
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn a_new_file_is_on_no_disk_until_it_is_named() {
+        let root = temp_tree(&["a.md"]);
+        let mut app = App::open(&root.join("a.md")).expect("open");
+        app.open_picker();
+        ctrl(&mut app, 'n');
+        assert!(app.picker.is_none() && app.is_editing());
+        ctrl(&mut app, 'n');
+        assert_eq!(app.tab_names(), ["a.md", "untitled.md", "untitled-2.md"]);
+        assert!(!app.any_modified(), "an empty new file is nothing to lose");
+        keys(&mut app, "- [ ] one");
+        // Ticking a task and replacing both write a named file. Not this one.
+        app.set_mode(Mode::Reading);
+        assert!(app.toggle_task_on_line(1));
+        assert!(app.save_as.is_none());
+        app.open_replace();
+        keys(&mut app, "one");
+        plain(&mut app, KeyCode::Tab);
+        keys(&mut app, "two");
+        app.replace
+            .as_mut()
+            .unwrap()
+            .hits
+            .iter_mut()
+            .for_each(|hit| hit.checked = true);
+        app.apply_replace();
+        assert_eq!(app.active_buffer().text, "- [x] two");
+        assert!(app.any_modified());
+        assert!(!root.join("untitled-2.md").exists());
+        // Closing it would lose it, so that is refused, and Ctrl-S names it.
+        assert!(!app.close_active());
+        assert_eq!(app.views.len(), 3);
+        ctrl(&mut app, 's');
+        name_it(&mut app, "named.md");
+        assert_eq!(
+            std::fs::read_to_string(root.join("named.md")).unwrap(),
+            "- [x] two"
+        );
+        assert!(app.active_buffer().named && !app.any_modified());
+        app.undo();
+        assert_eq!(app.active_buffer().text, "- [x] one", "undo survives it");
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn save_all_and_quit_asks_for_each_name_and_then_quits() {
+        let root = temp_tree(&["a.md"]);
+        let mut app = App::open(&root.join("a.md")).expect("open");
+        for text in ["one", "two"] {
+            ctrl(&mut app, 'n');
+            keys(&mut app, text);
+        }
+        assert!(!ctrl(&mut app, 'q'));
+        assert!(!plain(&mut app, KeyCode::Char('s')));
+        assert!(!name_it(&mut app, "one.md"), "the second still has no name");
+        assert!(name_it(&mut app, "two.md"));
+        assert_eq!(std::fs::read_to_string(root.join("one.md")).unwrap(), "one");
+        assert_eq!(std::fs::read_to_string(root.join("two.md")).unwrap(), "two");
+        // Esc at the name calls the quit off; naming it later only saves.
+        ctrl(&mut app, 'n');
+        keys(&mut app, "three");
+        ctrl(&mut app, 'q');
+        plain(&mut app, KeyCode::Char('s'));
+        plain(&mut app, KeyCode::Esc);
+        ctrl(&mut app, 's');
+        assert!(!name_it(&mut app, "three.md"));
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn the_save_as_box_has_every_key_and_the_mouse() {
+        let (mut app, path) = open_one("save-as-keys", "# A\n");
+        app.config.menu = true;
+        app.open_save_as();
+        for ch in ['q', 'w', 'n'] {
+            assert!(!ctrl(&mut app, ch));
+        }
+        assert_eq!((app.views.len(), app.confirm_quit), (1, false));
+        let (panes, _) = one_pane();
+        let frame = frame(&panes, &[], 80);
+        press(&mut app, &frame, 1, 0);
+        assert!(app.menu.is_none() && app.save_as.is_some());
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn the_view_menu_ticks_the_switches_that_are_on() {
+        let mut app = open_app("ticks", "# A\n");
+        let ticks = |app: &App| -> Vec<bool> {
+            app.menu_rows(2)
+                .iter()
+                .filter_map(|row| match row {
+                    ui::MenuRow::Item { check, .. } => *check,
+                    ui::MenuRow::Rule => None,
+                })
+                .collect()
+        };
+        let before = ticks(&app);
+        assert_eq!(before.len(), 3);
+        alt(&mut app, KeyCode::Char('z'));
+        alt(&mut app, KeyCode::Char('m'));
+        ctrl(&mut app, 't');
+        let after: Vec<bool> = before.iter().map(|on| !on).collect();
+        assert_eq!(ticks(&app), after);
+    }
+
+    #[test]
+    fn a_menu_taller_than_the_screen_scrolls_to_its_selection() {
+        assert_eq!(ui::menu_start(16, 15, 20), 0, "it fits");
+        assert_eq!(ui::menu_start(16, 0, 6), 0);
+        assert_eq!(ui::menu_start(16, 8, 6), 5);
+        assert_eq!(ui::menu_start(16, 15, 6), 10, "no blank rows at the end");
+    }
+
     // -- milestone 15: small things ------------------------------------------
 
     #[test]
@@ -9316,11 +9917,14 @@ After
         app.config.menu = true;
         app.open_menu(0);
         let rows = super::MENUS[0].2.len();
-        assert!(rows > 2);
         let (panes, _) = one_pane();
         let frame = frame(&panes, &[], 80);
         dispatch_mouse(&mut app, mouse_at(MouseEventKind::ScrollDown, 5, 5), &frame);
         assert_eq!(app.menu.unwrap().selection, 1);
+        for _ in 0..2 {
+            dispatch_mouse(&mut app, mouse_at(MouseEventKind::ScrollDown, 5, 5), &frame);
+        }
+        assert_eq!(app.menu.unwrap().selection, 4, "over the rule");
         for _ in 0..rows + 3 {
             dispatch_mouse(&mut app, mouse_at(MouseEventKind::ScrollDown, 5, 5), &frame);
         }
@@ -9582,7 +10186,9 @@ After
                     // Every so often a key opens or closes something, so the
                     // mouse meets every overlay and the editor.
                     if rng.below(6) == 0 {
-                        let (code, modifiers) = match rng.below(9) {
+                        let (code, modifiers) = match rng.below(11) {
+                            9 => (KeyCode::Char('n'), KeyModifiers::CONTROL),
+                            10 => (KeyCode::F(12), KeyModifiers::NONE),
                             0 => (KeyCode::Char('o'), KeyModifiers::CONTROL),
                             1 => (KeyCode::Char('l'), KeyModifiers::CONTROL),
                             2 => (KeyCode::Char('b'), KeyModifiers::ALT),
@@ -9788,7 +10394,7 @@ After
         let close = super::MENUS[window]
             .2
             .iter()
-            .position(|item| item.starts_with("close"))
+            .position(|item| *item == MenuItem::Run("close-window", "Close"))
             .unwrap();
         app.open_menu(window);
         let area = ui::menu_box(
@@ -9814,7 +10420,7 @@ After
         let quit_row = super::MENUS[0]
             .2
             .iter()
-            .position(|item| *item == "quit")
+            .position(|item| *item == MenuItem::Run("quit", "Quit"))
             .unwrap();
         app.open_menu(0);
         let area = ui::menu_box(screen, 0, &super::menu_titles(), 0, &super::menu_rows(0));

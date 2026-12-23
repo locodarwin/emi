@@ -16,15 +16,16 @@ use emi::core::color::Depth;
 use emi::core::config::ThemeName;
 use emi::core::edit::{Cursor, display_column, line_at, selection_columns, source_doc};
 use emi::core::layout::{ImagePlan, Layout};
+use emi::core::line::Line;
 use emi::core::md::{Embeds, render, render_in};
 use emi::core::model::Role;
 use emi::core::search::Pattern;
 use emi::core::stats;
 use emi::ui::{
-    EditStatus, Theme, edit_status_text, help_box, inner, menu_box, paint, paint_box,
+    EditStatus, MenuRow, Theme, edit_status_text, help_box, inner, menu_box, paint, paint_box,
     paint_browser, paint_cursor, paint_help, paint_list_overlay, paint_menu, paint_menu_bar,
-    paint_outline, paint_picker, paint_prompt, paint_selection, paint_stats, paint_tabs,
-    pane_title, status_text,
+    paint_outline, paint_picker, paint_prompt, paint_save_as, paint_selection, paint_stats,
+    paint_tabs, pane_title, save_as_box, status_text,
 };
 use emi::window::{Direction, Window};
 use ratatui::Terminal;
@@ -561,7 +562,11 @@ fn golden_menu_bar() {
     let theme = Theme::default();
     let titles = menu_titles();
     let (w, h) = (80u16, 24u16);
-    for (key, open) in [("menu.closed", None), ("menu.file", Some(0usize))] {
+    for (key, open) in [
+        ("menu.closed", None),
+        ("menu.file", Some(0usize)),
+        ("menu.view", Some(2)),
+    ] {
         let (screen, attr) = capture_with(w, h, |buf, roles| {
             let doc = render(&md);
             let pane = Rect::new(0, 2, w, h - 2);
@@ -595,10 +600,43 @@ fn golden_menu_bar() {
                 Some(roles),
             );
             if let Some(index) = open {
-                let rows = menu_rows(index);
+                let mut rows = menu_rows(index);
+                if index == 2 {
+                    for (row, on) in rows.iter_mut().zip([true, false, true]) {
+                        if let MenuRow::Item { check, .. } = row {
+                            *check = Some(on);
+                        }
+                    }
+                }
                 let area = menu_box(Rect::new(0, 0, w, h), 0, &titles, index, &rows);
                 paint_menu(&theme, area, &rows, 2, buf, Some(roles));
             }
+        });
+        emit(key, w, h, 0, &screen, &attr);
+    }
+}
+
+#[test]
+fn golden_save_as_box() {
+    // The box over a painted document: a path being typed, the question
+    // about a file that is there, and a narrow screen, where the path
+    // scrolls to its cursor and the reason is in the edge.
+    let theme = Theme::default();
+    let md = read_fixture("headings");
+    let there = std::path::Path::new("/home/me/notes/trip.md");
+    for (key, w, h, replacing, status) in [
+        ("save_as", 80u16, 12u16, None, ""),
+        ("save_as.replace", 80, 12, Some(there), ""),
+        ("save_as.narrow", 30, 7, None, "type a file name"),
+    ] {
+        let line = Line::new("/home/me/notes/a longer folder/trip.md".to_string());
+        let (screen, attr) = capture_with(w, h, |buf, roles| {
+            let doc = render(&md);
+            let layout = Layout::build(&doc, w as usize, true, false, DEFAULT_TAB_WIDTH);
+            let area = Rect::new(0, 0, w, h);
+            paint(&layout, &theme, area, 0, 0, None, buf, Some(roles));
+            let area = save_as_box(area);
+            paint_save_as(&theme, area, &line, replacing, status, buf, Some(roles));
         });
         emit(key, w, h, 0, &screen, &attr);
     }

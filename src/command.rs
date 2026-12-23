@@ -35,7 +35,9 @@ pub enum Outcome {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Command {
     // -- file --
+    New,
     Save,
+    SaveAs,
     SaveAll,
     Quit,
     QuitForce,
@@ -126,6 +128,18 @@ pub const TABLE: &[Spec] = &[
         name: "save",
         description: "Write this file",
         keys: "Ctrl-S",
+    },
+    Spec {
+        command: Command::SaveAs,
+        name: "save-as",
+        description: "Write this file under another name",
+        keys: "F12",
+    },
+    Spec {
+        command: Command::New,
+        name: "new",
+        description: "Start an empty file",
+        keys: "Ctrl-N",
     },
     Spec {
         command: Command::SaveAll,
@@ -376,13 +390,13 @@ pub const TABLE: &[Spec] = &[
     Spec {
         command: Command::Picker,
         name: "picker",
-        description: "Fuzzy file picker",
+        description: "Open a file by typing part of its name",
         keys: "Ctrl-O",
     },
     Spec {
         command: Command::Browser,
         name: "browser",
-        description: "File browser",
+        description: "Open a file by walking the folders",
         keys: "Alt-B",
     },
     Spec {
@@ -554,6 +568,14 @@ impl Command {
         match self {
             Command::Save => {
                 app.save_active();
+                Outcome::Done
+            }
+            Command::SaveAs => {
+                app.open_save_as();
+                Outcome::Done
+            }
+            Command::New => {
+                app.new_file();
                 Outcome::Done
             }
             Command::SaveAll => {
@@ -859,7 +881,9 @@ mod tests {
 
     /// Every variant, kept beside the table so the two cannot drift.
     const ALL_COMMANDS: &[Command] = &[
+        Command::New,
         Command::Save,
+        Command::SaveAs,
         Command::SaveAll,
         Command::Quit,
         Command::QuitForce,
