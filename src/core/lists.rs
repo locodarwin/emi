@@ -126,6 +126,8 @@ fn in_code(text: &str, line: usize) -> bool {
                     open = None;
                 }
             }
+            // Three backticks with more after them are a word in code.
+            None if mark == '`' && typed[count..].contains('`') => {}
             None if count >= 3 => open = Some((mark, count)),
             None => {}
         }
@@ -145,7 +147,8 @@ pub fn enter(text: &str, cursor: Cursor) -> Option<(String, Cursor)> {
     let at: usize = line.chars().take(cursor.col).map(char::len_utf8).sum();
     // In the marker, or before it, it is the line that is being broken.
     let start = line.trim_end_matches('\r').len() - item.text.len();
-    if at < start && !item.text.is_empty() || in_code(text, cursor.line) {
+    let before_marker = at <= item.quote.len() + item.indent.len();
+    if at < start && (!item.text.is_empty() || before_marker) || in_code(text, cursor.line) {
         return None;
     }
     let from = Cursor::new(cursor.line, 0).byte_offset(text);
@@ -171,8 +174,10 @@ pub fn enter(text: &str, cursor: Cursor) -> Option<(String, Cursor)> {
             // would be more of the item.
             _ => {
                 let quote = item.quote;
-                let apart =
-                    before.is_none_or(|line| line[quote.len().min(line.len())..].trim().is_empty());
+                let apart = before.is_none_or(|line| {
+                    let inside = line.strip_prefix(quote.trim_end()).unwrap_or(line);
+                    inside.trim().is_empty()
+                });
                 let put = if apart {
                     quote.to_string()
                 } else {
@@ -223,6 +228,27 @@ mod tests {
         // Before the text it is only a line break.
         assert_eq!(press("|- two"), "\n|- two");
         assert_eq!(press("- [|x] two"), "- [\n|x] two");
+        assert_eq!(press("a\n|- "), "a\n\n|- ");
+    }
+
+    #[test]
+    fn enter_ends_a_quoted_list_under_any_line() {
+        for above in [
+            "\u{201c}Hi\u{201d}",
+            "a\u{e9}",
+            "\u{65e5}\u{672c}",
+            ">\u{e9}",
+            "x",
+        ] {
+            let out = press(&format!("{above}\n> - |"));
+            assert_eq!(out, format!("{above}\n>\n> |"));
+        }
+        assert_eq!(press("> a\n>\n> - |"), "> a\n>\n> |");
+    }
+
+    #[test]
+    fn code_in_a_line_is_not_a_fence() {
+        assert_eq!(press("```x``` y\n- a|"), "```x``` y\n- a\n- |");
     }
 
     #[test]
