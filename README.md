@@ -10,37 +10,21 @@ not a frame around it.
 
 [![tests](https://github.com/locodarwin/emi/actions/workflows/test.yml/badge.svg)](https://github.com/locodarwin/emi/actions/workflows/test.yml)
 
-```text
-+------------------------------------------------------------------------+
-|▌ notes.md                                                              |
-|Project notes                                                           |
-|                                                                        |
-|A paragraph with emphasis, strong, inline code and a link,              |
-|and a footnote[1].                                                      |
-|                                                                        |
-|▌ Tip                                                                   |
-|▌ Callouts render with a tinted bar and a title row.                    |
-|                                                                        |
-|☑ read a file                                                           |
-|☐ write one, then export it                                             |
-|                                                                        |
-|| key    | does    |                                                    |
-|| ------ | ------- |                                                    |
-|| Ctrl-T | outline |                                                    |
-|| Ctrl-F | search  |                                                    |
-|                                                                        |
-|int main(void) {                                                        |
-|    printf("highlighted by a table per language\n");                    |
-|    return 0;                                                           |
-|}                                                                       |
-|                                                                        |
-|────────────────────────────────────────────────────────────────────────|
-| READ  notes.md                             wrap    Ln 1 of 24    Top   |
-+------------------------------------------------------------------------+
-```
+![A page open in emi: a heading, a photo, a callout and a table, with the outline on the right](screenshots/read.png)
 
-In a real terminal it is in color, in whichever of the three themes you
-prefer.
+Everything is rendered in place while you edit. Here the cursor is on the
+lunch line, so that one shows its markdown:
+
+![The same page being edited: only the line with the cursor shows its markdown](screenshots/edit.png)
+
+<details>
+<summary>More: two files side by side, and the light theme</summary>
+
+![Two files side by side, one being read and one being edited](screenshots/windows.png)
+
+![A page of code and lists in the light theme](screenshots/light.png)
+
+</details>
 
 ## What's in it
 
