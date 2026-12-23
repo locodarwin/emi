@@ -132,22 +132,22 @@ help                theme-next          quit-force
 copy-plain          copy-ansi           copy-source
 export-html         export-pdf          next-view
 previous-view       split-below         split-right
-close-window        keep-only           focus-left
-focus-right         focus-up            focus-down
-equalize            resize-left         resize-right
-resize-up           resize-down         scroll-down
-scroll-up           page-down           page-up
-top                 bottom              toggle-wrap
-toggle-frontmatter  outline             next-heading
-previous-heading    footnote-jump       image-path
-search              find-next           find-previous
-stats               links               replace
-toggle-task         picker              browser
-cross-file-search   edit                read
-undo                redo                paste
-copy                cut                 select-all
-delete-line         theme-default       theme-light
-theme-minimal       save-session        clear-session
+close-window        keep-only           next-window
+previous-window     equalize            resize-left
+resize-right        resize-up           resize-down
+scroll-down         scroll-up           page-down
+page-up             top                 bottom
+toggle-wrap         toggle-frontmatter  outline
+next-heading        previous-heading    footnote-jump
+image-path          search              find-next
+find-previous       stats               links
+replace             toggle-task         picker
+browser             cross-file-search   edit
+read                undo                redo
+paste               copy                cut
+select-all          delete-line         theme-default
+theme-light         theme-minimal       save-session
+clear-session
 ```
 
 A name that is not one of these is rejected at startup:

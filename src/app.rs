@@ -6,7 +6,6 @@
 //! Milestone 3 opens one view per buffer (tabs); the window tree that adds
 //! splits sits on top of the same view state.
 
-use std::cmp::Reverse;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -129,11 +128,6 @@ const HELP_PAGES: &[(&str, &[(&str, &str)])] = &[
                 "F10, Alt-F .. Alt-H",
                 "the menus: File Edit View Go Window Help",
             ),
-            (
-                "Ctrl-Left, Ctrl-Right",
-                "the window beside, the outline too",
-            ),
-            ("Alt-Up, Alt-Down", "the window above, below"),
             ("Alt-Shift + an arrow", "move the window's edge that way"),
             ("Alt-O", "close every other window"),
             ("Alt-0", "every window the same size"),
@@ -152,7 +146,7 @@ const HELP_PAGES: &[(&str, &[(&str, &str)])] = &[
             ("PgUp, PgDn", "scroll a page"),
             ("Home, End", "top, bottom"),
             ("Left, Right", "pan a wide row"),
-            ("Tab, Shift-Tab", "next, previous tab"),
+            ("Tab, Shift-Tab", "next, previous window, the outline too"),
             ("Enter, F2, Ctrl-E", "edit the source at this line"),
             ("Ctrl-F", "find"),
             ("F3, Shift-F3", "next, previous match"),
@@ -172,6 +166,7 @@ const HELP_PAGES: &[(&str, &[(&str, &str)])] = &[
             ("typing", "inserts, replacing the selection"),
             ("Enter", "break the line"),
             ("Tab", "insert a tab"),
+            ("Shift-Tab", "the previous window"),
             (
                 "Backspace, Delete",
                 "delete before, under the cursor, or the selection",
@@ -294,10 +289,8 @@ pub const MENUS: &[(&str, char, &[MenuItem])] = &[
             Run("split-below", "Split below"),
             Run("split-right", "Split right"),
             Rule,
-            Run("focus-left", "Go left"),
-            Run("focus-right", "Go right"),
-            Run("focus-up", "Go up"),
-            Run("focus-down", "Go down"),
+            Run("next-window", "Next window"),
+            Run("previous-window", "Previous window"),
             Rule,
             Run("resize-left", "Resize left"),
             Run("resize-right", "Resize right"),
@@ -901,7 +894,7 @@ pub struct App {
     pub menu: Option<MenuState>,
     pub outline_open: bool,
     /// Whether the keys are the outline's: `Up`/`Down` move its selection and
-    /// `Enter` jumps. Reached with `Ctrl-Right`, left with `Esc` or `Enter`.
+    /// `Enter` jumps. Reached with `Tab`, left with `Esc` or `Enter`.
     pub outline_focused: bool,
     pub outline_selection: usize,
     /// What the left button is holding between a press and its release: a
@@ -1365,42 +1358,28 @@ impl App {
         self.tree.split(active, direction, view_index);
     }
 
-    /// Move the focus to the nearest window on that side of the focused one,
-    /// the outline panel included; nowhere when there is none. Of two at
-    /// the same distance it is the one the focus came into the outline
-    /// from, then the one that shares more of the edge.
-    pub fn focus_toward(&mut self, side: Side) {
+    /// Move the focus `by` windows along, in the order they are read in, with
+    /// the outline panel last and the ends joined.
+    pub fn step_window(&mut self, by: isize) {
+        let mut leaves = Vec::new();
+        self.tree.leaves(&mut leaves);
+        let mut stops: Vec<Option<usize>> = leaves.into_iter().map(Some).collect();
         let areas = self.areas(self.screen_width, self.screen_height);
-        let mut windows: Vec<(Option<usize>, Rect)> = self
-            .tree
-            .rects(areas.tree)
-            .into_iter()
-            .map(|(view, area)| (Some(view), area))
-            .collect();
-        windows.extend(areas.panel.map(|area| (None, area)));
+        stops.extend(areas.panel.map(|_| None));
         let here = (!self.outline_focused).then_some(self.active);
-        let Some(&(_, from)) = windows.iter().find(|(window, _)| *window == here) else {
-            return;
-        };
-        let target = windows
-            .iter()
-            .filter_map(|&(window, area)| {
-                let (gap, shared) = side.reach(from, area)?;
-                Some((window, (gap, window != Some(self.active), Reverse(shared))))
-            })
-            .min_by_key(|(_, order)| *order);
-        match target {
-            Some((Some(view), _)) => {
+        let at = stops.iter().position(|stop| *stop == here).unwrap_or(0);
+        let to = (at as isize + by).rem_euclid(stops.len() as isize);
+        match stops[to as usize] {
+            Some(view) => {
                 self.outline_focused = false;
                 self.active = view;
             }
-            Some((None, _)) => {
+            None => {
                 self.outline_focused = true;
                 if let Some(current) = self.current_heading() {
                     self.outline_selection = current;
                 }
             }
-            None => {}
         }
     }
 
@@ -5555,16 +5534,6 @@ fn global_chord(app: &mut App, key: KeyCode, modifiers: KeyModifiers) -> bool {
         _ => None,
     };
     if ctrl {
-        // Not Alt: terminals and window managers take Alt and an arrow for
-        // panes of their own, and it never arrives. Up and down are the
-        // reader's headings.
-        if let Some(side @ (Side::Left | Side::Right)) = side
-            && !shift
-            && !alt
-        {
-            app.focus_toward(side);
-            return false;
-        }
         match key {
             KeyCode::Char('q') => return request_quit(app),
             // Ctrl-S saves from anywhere - the reader, an overlay, a prompt.
@@ -5593,8 +5562,6 @@ fn global_chord(app: &mut App, key: KeyCode, modifiers: KeyModifiers) -> bool {
         if let Some(side) = side {
             if shift {
                 app.resize_window(side);
-            } else if matches!(side, Side::Up | Side::Down) {
-                app.focus_toward(side);
             }
             return false;
         }
@@ -5668,7 +5635,7 @@ pub enum Movement {
 
 fn movement_for(key: KeyCode, ctrl: bool, shift: bool) -> Option<Movement> {
     Some(match (key, ctrl) {
-        // Only to select by: without Shift these go between windows.
+        // Only to select by.
         (KeyCode::Left, true) if shift => Movement::WordLeft,
         (KeyCode::Right, true) if shift => Movement::WordRight,
         (KeyCode::Home, true) => Movement::DocumentStart,
@@ -5726,6 +5693,7 @@ fn dispatch_editor(app: &mut App, key: KeyCode, modifiers: KeyModifiers, height:
         KeyCode::Esc => app.set_mode(Mode::Reading),
         KeyCode::Enter => app.insert_newline(),
         KeyCode::Tab => app.insert_tab(),
+        KeyCode::BackTab => app.step_window(-1),
         KeyCode::Backspace => app.backspace(),
         KeyCode::Delete => app.delete_forward(),
         // A typed character is inserted whatever SHIFT says about it: a
@@ -5799,8 +5767,8 @@ fn dispatch_reading(app: &mut App, key: KeyCode, modifiers: KeyModifiers, height
         KeyCode::Right => {
             app.active_view_mut().x_scroll = app.active_view().x_scroll.saturating_add(1);
         }
-        KeyCode::Tab => app.next_view(),
-        KeyCode::BackTab => app.previous_view(),
+        KeyCode::Tab => app.step_window(1),
+        KeyCode::BackTab => app.step_window(-1),
         KeyCode::Enter => app.set_mode(Mode::Edit),
         // Space toggles the first task checkbox on screen. It does not scroll:
         // a key that means one thing with a checkbox in view and another
@@ -6193,10 +6161,7 @@ fn dispatch_menu(app: &mut App, key: KeyCode, modifiers: KeyModifiers) -> bool {
 /// jumps and gives the keys back to the document, `Esc` only gives them
 /// back. The panel stays either way; `Ctrl-T` is what hides it.
 fn dispatch_outline(app: &mut App, key: KeyCode, modifiers: KeyModifiers) -> bool {
-    let sideways = matches!(key, KeyCode::Left | KeyCode::Right);
-    if modifiers.contains(KeyModifiers::ALT)
-        || (sideways && modifiers.contains(KeyModifiers::CONTROL))
-    {
+    if modifiers.contains(KeyModifiers::ALT) {
         return global_chord(app, key, modifiers);
     }
     let len = app.active_buffer().doc.headings.len();
@@ -6213,6 +6178,8 @@ fn dispatch_outline(app: &mut App, key: KeyCode, modifiers: KeyModifiers) -> boo
             app.outline_focused = false;
         }
         KeyCode::Esc => app.outline_focused = false,
+        KeyCode::Tab => app.step_window(1),
+        KeyCode::BackTab => app.step_window(-1),
         _ => return global_chord(app, key, modifiers),
     }
     false
@@ -7243,13 +7210,13 @@ After
                 app.set_mode(Mode::Edit);
             }
             // The outline is open from the start; Ctrl-T hides and shows
-            // it, and Ctrl-Right is what puts the keys in it.
+            // it, and Shift-Tab is what puts the keys in it.
             assert!(app.outline_open && !app.outline_focused);
             ctrl(&mut app, 't');
             assert!(!app.outline_open);
             ctrl(&mut app, 't');
             assert!(app.outline_open);
-            key(&mut app, KeyCode::Right, KeyModifiers::CONTROL);
+            plain(&mut app, KeyCode::BackTab);
             assert!(app.outline_focused);
             plain(&mut app, KeyCode::Esc);
             assert!(app.outline_open && !app.outline_focused);
@@ -7349,8 +7316,7 @@ After
     #[test]
     fn ctrl_shift_arrows_select_by_word_and_ctrl_home_end_go_by_document() {
         let mut app = open_editing("m9-words", "alpha beta gamma\nlast line\n");
-        // Ctrl and an arrow is not the cursor's.
-        app.outline_open = false;
+        // Without Shift they leave the cursor alone.
         key(&mut app, KeyCode::Right, KeyModifiers::CONTROL);
         key(&mut app, KeyCode::Down, KeyModifiers::CONTROL);
         assert_eq!(app.active_view().cursor, Cursor::new(0, 0));
@@ -7437,18 +7403,14 @@ After
         assert_eq!(app.active, 1);
         alt(&mut app, KeyCode::Char('1'));
         assert_eq!(app.active, 0);
-        plain(&mut app, KeyCode::Tab);
-        assert_eq!(app.active, 1);
-        plain(&mut app, KeyCode::BackTab);
-        assert_eq!(app.active, 0);
         // A split, the window keys, and closing.
         (app.screen_width, app.screen_height) = (80, 24);
         alt(&mut app, KeyCode::Char('r'));
         assert_eq!(app.tree.leaves_len(), 2);
         let focused = app.active;
-        key(&mut app, KeyCode::Right, KeyModifiers::CONTROL);
+        plain(&mut app, KeyCode::Tab);
         assert_ne!(app.active, focused);
-        key(&mut app, KeyCode::Left, KeyModifiers::CONTROL);
+        plain(&mut app, KeyCode::BackTab);
         assert_eq!(app.active, focused);
         alt(&mut app, KeyCode::Char('s'));
         assert_eq!(app.tree.leaves_len(), 3);
@@ -7638,10 +7600,10 @@ After
         assert_eq!(app.outline_selection, 2);
         assert!(app.active_view().scroll > row);
         assert!(!app.outline_focused);
-        // Ctrl-Right into the panel starts at the heading being read.
+        // Tab into the panel starts at the heading being read.
         app.active_view_mut().scroll = 0;
         (app.screen_width, app.screen_height) = (80, 24);
-        key(&mut app, KeyCode::Right, KeyModifiers::CONTROL);
+        plain(&mut app, KeyCode::Tab);
         assert!(app.outline_focused);
         assert_eq!(app.outline_selection, 0);
         plain(&mut app, KeyCode::Down);
@@ -9065,7 +9027,7 @@ After
     }
 
     #[test]
-    fn alt_and_an_arrow_goes_to_the_window_that_way() {
+    fn tab_goes_round_the_windows_and_the_outline() {
         let a = temp_markdown("a", "# A\n");
         let mut app = App::open(&a).expect("open a");
         (app.screen_width, app.screen_height) = (100, 30);
@@ -9073,57 +9035,39 @@ After
         app.split(SplitMode::Split(Direction::SideBySide));
         app.split(SplitMode::Split(Direction::Stacked));
         let (top, right, below) = (0, 1, 2);
-        let go = |app: &mut App, key| {
-            let held = match key {
-                KeyCode::Left | KeyCode::Right => KeyModifiers::CONTROL,
-                _ => KeyModifiers::ALT,
-            };
-            dispatch(app, key, held, 8);
-        };
-        let at = |app: &App| (app.active, app.outline_focused);
-        for (key, expect) in [
-            (KeyCode::Up, (top, false)),
-            (KeyCode::Left, (top, false)),
-            (KeyCode::Down, (below, false)),
-            (KeyCode::Right, (right, false)),
-            (KeyCode::Right, (right, true)),
-            (KeyCode::Right, (right, true)),
-            (KeyCode::Down, (right, true)),
-            (KeyCode::Left, (right, false)),
-            // Of two on that side, the one that shares more of the edge.
-            (KeyCode::Left, (top, false)),
-        ] {
-            go(&mut app, key);
-            assert_eq!(at(&app), expect, "after {key:?}");
+        let tab = |app: &mut App| dispatch(app, KeyCode::Tab, KeyModifiers::NONE, 8);
+        let back = |app: &mut App| dispatch(app, KeyCode::BackTab, KeyModifiers::SHIFT, 8);
+        let at = |app: &App| (!app.outline_focused).then_some(app.active);
+        let round = [Some(top), Some(below), Some(right), None, Some(top)];
+        for pair in round.windows(2) {
+            assert_eq!(at(&app), pair[0]);
+            tab(&mut app);
+            assert_eq!(at(&app), pair[1]);
         }
-        // The same from the editor, where a bare arrow moves the cursor.
+        for pair in round.windows(2).rev() {
+            assert_eq!(at(&app), pair[1]);
+            back(&mut app);
+            assert_eq!(at(&app), pair[0]);
+        }
+        // From the editor Tab is typed, and Shift-Tab still leaves.
+        app.select_view(below);
         app.set_mode(Mode::Edit);
-        go(&mut app, KeyCode::Down);
-        assert_eq!(at(&app), (below, false));
-        // From the outline it is back to the window it was reached from,
-        // even when another shares as much of the edge.
-        app.close_active();
-        app.select_view(1);
-        app.close_active();
-        app.split(SplitMode::Split(Direction::Stacked));
-        for window in [0, 1] {
-            app.select_view(window);
-            go(&mut app, KeyCode::Right);
-            assert!(app.outline_focused);
-            go(&mut app, KeyCode::Left);
-            assert_eq!(at(&app), (window, false));
+        tab(&mut app);
+        assert_eq!(at(&app), Some(below));
+        assert!(app.active_buffer().text.contains('\t'));
+        back(&mut app);
+        assert_eq!(at(&app), Some(top));
+        // Hidden, or on a screen with no room for it, the outline is no stop.
+        for (width, open) in [(19, true), (100, false)] {
+            (app.screen_width, app.outline_open) = (width, open);
+            back(&mut app);
+            assert_eq!(at(&app), Some(right));
+            tab(&mut app);
+            assert_eq!(at(&app), Some(top));
         }
-        // Hidden, or on a screen with no room for it, it is no window.
-        app.screen_width = 19;
-        go(&mut app, KeyCode::Right);
-        assert!(!app.outline_focused);
-        (app.screen_width, app.outline_open) = (100, false);
-        go(&mut app, KeyCode::Right);
-        assert!(!app.outline_focused);
         // F6 is nobody's key now.
-        let before = at(&app);
         dispatch(&mut app, KeyCode::F(6), KeyModifiers::NONE, 8);
-        assert_eq!(at(&app), before);
+        assert_eq!(at(&app), Some(top));
         let _ = std::fs::remove_file(a);
     }
 
@@ -10361,8 +10305,6 @@ After
     fn random_editing_never_panics_and_undo_returns_to_the_start() {
         for seed in 0..150u64 {
             let (mut app, path) = open_one("fuzz-keys", FUZZ_TEXT);
-            // With no outline for Ctrl-Right to go to, every key is typed.
-            app.outline_open = false;
             app.set_mode(Mode::Edit);
             let original = app.active_buffer().text.clone();
             let mut rng = Rng::new(seed);
@@ -10409,8 +10351,8 @@ After
                     // mouse meets every overlay and the editor.
                     if rng.below(6) == 0 {
                         let (code, modifiers) = match rng.below(15) {
-                            11 => (KeyCode::Left, KeyModifiers::CONTROL),
-                            12 => (KeyCode::Right, KeyModifiers::CONTROL),
+                            11 => (KeyCode::BackTab, KeyModifiers::SHIFT),
+                            12 => (KeyCode::Tab, KeyModifiers::NONE),
                             13 => (KeyCode::Down, KeyModifiers::ALT | KeyModifiers::SHIFT),
                             14 => (KeyCode::Char('t'), KeyModifiers::CONTROL),
                             9 => (KeyCode::Char('n'), KeyModifiers::CONTROL),

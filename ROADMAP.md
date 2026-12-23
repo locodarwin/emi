@@ -1838,23 +1838,27 @@ replaces the frame of milestone 12 and the shared edges of milestone 16.
 - **One status bar** along the bottom, for the window that has the keys. The
   messages, the search bar, the `:` line and the questions moved there from
   the window's last row, where they covered the text.
-- **`Alt` and an arrow** goes to the nearest window that way, the outline
-  included (`App::focus_toward`, `Side::reach`), from the reader and the
-  editor. `Alt-Shift` and an arrow moves the window's edge that way.
+- **`Alt` and an arrow** went to the nearest window that way at first (see
+  below for what replaced it). `Alt-Shift` and an arrow moves the window's
+  edge that way.
   Headings moved to `Ctrl-Up` and `Ctrl-Down` to make room. `F6`, `Alt-=`,
   `Alt--`, `Alt-.` and `Alt-,` are free.
-- **The commands follow the keys**: `focus-*` and `resize-*` replace
-  `next-window`, `previous-window`, `taller`, `shorter`, `wider` and
-  `narrower`. A config that names an old one is refused with its name.
+- **The commands follow the keys**: `resize-*` replace `taller`, `shorter`,
+  `wider` and `narrower`. A config that names an old one is refused with its
+  name.
 - **Overlays and menus keep a box**, since they lie over the text; their
   titles moved to the left to match.
 - **`install.sh`**, as Olly and Molly have, also asked for that day.
-- **`Ctrl-Left` and `Ctrl-Right` go between windows**, changed the same
-  evening: "ALT arrows is used by other things apart from emi". They moved
-  the editor's cursor by word, and he gave that up ("I don't use that
-  anyway"); `Ctrl-Shift` still selects by word. "I only need left and right
-  for panes", so `Ctrl-Up` and `Ctrl-Down` stay on headings, and the windows
-  above and below stay on `Alt-Up` and `Alt-Down`, resizing on `Alt-Shift`.
+- **`Tab` and `Shift-Tab` go between windows**, settled the same evening on
+  the third try. `Alt` and an arrow "is used by other things apart from emi".
+  `Ctrl-Left` and `Ctrl-Right` came next, and in his terminal `Ctrl-Right`
+  opened the File menu, most likely because it arrives as `Esc f`, the old
+  word-forward code, which is also `Alt-F`. So: no window key on an arrow. He chose `Tab` over `Ctrl-P` and `Ctrl-Space`.
+  In the editor `Tab` is typed and `Shift-Tab` leaves. File tabs keep
+  `Ctrl-PgDn` and `Ctrl-PgUp`. The commands are `next-window` and
+  `previous-window` again (`App::step_window`).
+- **`Ctrl-Left` and `Ctrl-Right` no longer move by word** ("I don't use that
+  anyway"); with `Shift` they still select by word.
 
 ## Open items
 

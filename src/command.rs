@@ -53,10 +53,8 @@ pub enum Command {
     SplitRight,
     CloseWindow,
     KeepOnly,
-    FocusLeft,
-    FocusRight,
-    FocusUp,
-    FocusDown,
+    NextWindow,
+    PreviousWindow,
     ResizeLeft,
     ResizeRight,
     ResizeUp,
@@ -228,28 +226,16 @@ pub const TABLE: &[Spec] = &[
         keys: "Alt-O",
     },
     Spec {
-        command: Command::FocusLeft,
-        name: "focus-left",
-        description: "Go to the window on the left",
-        keys: "Ctrl-Left",
+        command: Command::NextWindow,
+        name: "next-window",
+        description: "Go to the next window",
+        keys: "Tab",
     },
     Spec {
-        command: Command::FocusRight,
-        name: "focus-right",
-        description: "Go to the window on the right",
-        keys: "Ctrl-Right",
-    },
-    Spec {
-        command: Command::FocusUp,
-        name: "focus-up",
-        description: "Go to the window above",
-        keys: "Alt-Up",
-    },
-    Spec {
-        command: Command::FocusDown,
-        name: "focus-down",
-        description: "Go to the window below",
-        keys: "Alt-Down",
+        command: Command::PreviousWindow,
+        name: "previous-window",
+        description: "Go to the previous window",
+        keys: "Shift-Tab",
     },
     Spec {
         command: Command::ResizeLeft,
@@ -655,20 +641,12 @@ impl Command {
                 app.keep_only();
                 Outcome::Done
             }
-            Command::FocusLeft => {
-                app.focus_toward(Side::Left);
+            Command::NextWindow => {
+                app.step_window(1);
                 Outcome::Done
             }
-            Command::FocusRight => {
-                app.focus_toward(Side::Right);
-                Outcome::Done
-            }
-            Command::FocusUp => {
-                app.focus_toward(Side::Up);
-                Outcome::Done
-            }
-            Command::FocusDown => {
-                app.focus_toward(Side::Down);
+            Command::PreviousWindow => {
+                app.step_window(-1);
                 Outcome::Done
             }
             Command::ResizeLeft => {
@@ -920,10 +898,8 @@ mod tests {
         Command::SplitRight,
         Command::CloseWindow,
         Command::KeepOnly,
-        Command::FocusLeft,
-        Command::FocusRight,
-        Command::FocusUp,
-        Command::FocusDown,
+        Command::NextWindow,
+        Command::PreviousWindow,
         Command::ResizeLeft,
         Command::ResizeRight,
         Command::ResizeUp,

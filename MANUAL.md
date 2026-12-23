@@ -157,9 +157,9 @@ A panel of every heading, indented by level, stands down the right of the
 screen from the start, with the heading at the top of the focused window
 marked as you read. `Ctrl-T` hides and shows it (`outline = false` in the
 config file starts without it, and a screen under twenty columns has no room
-for it). `Ctrl-Right` from the window beside it puts the keys in it, where the arrows,
+for it). `Tab` from the last window puts the keys in it, where the arrows,
 `PgUp`/`PgDn`, `Home`/`End` move, `Enter` jumps to that heading and gives the
-keys back to the document, and `Esc` or `Ctrl-Left` gives them back without
+keys back to the document, and `Esc` or `Shift-Tab` gives them back without
 moving. A click on an entry jumps too. In the reader `Ctrl-Up` and `Ctrl-Down` step through headings without
 touching the panel.
 
@@ -213,16 +213,14 @@ and an estimated reading time at about 200 words a minute. Any key closes it.
 
 | Key | Does |
 | --- | --- |
-| `Tab`, `Shift-Tab` | next and previous tab (in the reader; in the editor `Tab` is a tab) |
-| `Ctrl-PgDn`, `Ctrl-PgUp` | next and previous tab, anywhere |
+| `Ctrl-PgDn`, `Ctrl-PgUp` | next and previous tab |
 | `Alt-1`..`Alt-9` | go to that tab |
 | `Ctrl-O` | open a file by typing part of its name |
 | `Alt-B` | open a file by walking the folders |
 | `Ctrl-G` | search every file under the tree root |
 | `Alt-S` | split: a new window below, on the same file |
 | `Alt-R` | split: a new window to the right |
-| `Ctrl-Left`, `Ctrl-Right` | go to the window on that side, the outline included |
-| `Alt-Up`, `Alt-Down` | go to the window above, below |
+| `Tab`, `Shift-Tab` | next and previous window, the outline included (in the editor `Tab` is a tab, and `Shift-Tab` leaves) |
 | `Alt-Shift-Left`, `Alt-Shift-Right`, `Alt-Shift-Up`, `Alt-Shift-Down` | move the window's edge that way |
 | `Ctrl-W` | close the focused window; the last one asks as `Ctrl-Q` does, and the only window on a file with unsaved edits stays, with a message |
 | `Alt-O` | keep only the focused window |
@@ -230,17 +228,16 @@ and an estimated reading time at about 200 words a minute. Any key closes it.
 
 A **view** is one tab: a file plus a scroll position, a wrap setting and, in
 the editor, a cursor. A **window** is a view on screen. Views that are not in a
-window are still tabs; `Tab` or a number brings one into the focused window.
+window are still tabs; `Ctrl-PgDn` or `Alt` and a number brings one into the focused window.
 Two windows on one file share its text and its undo history and have their own
 cursors.
 
-Both pairs work in the reader and the editor alike, and stop at the edge of
-the screen. From the outline, `Ctrl-Left` goes back to the window you came
-from. `Alt-Shift` and an arrow moves the nearest edge of the window you are in
-the way the arrow points; the mouse drags the line between a side-by-side
-pair. Some terminals keep `Alt` and an arrow for panes of their own, and then
-emi never sees it: a click goes to any window, and the Window menu holds the
-rest.
+`Tab` goes round the windows in the order they are read in, then the outline,
+then the first again; `Shift-Tab` goes the other way. `Alt-Shift` and an arrow
+moves the nearest edge of the window you are in the way the arrow points; the
+mouse drags the line between a side-by-side pair. Some terminals keep `Alt`
+and an arrow for panes of their own, and then emi never sees it: the Window
+menu resizes too.
 
 **The tree root** is the directory of the first file opened, or `root` in the
 config file. The picker, the browser, cross-file search and bare link names
@@ -281,6 +278,7 @@ selected.
 | --- | --- |
 | typing | inserts at the cursor, replacing the selection if there is one |
 | `Enter`, `Tab` | break the line, insert a tab |
+| `Shift-Tab` | go to the previous window |
 | `Backspace`, `Delete` | delete before or under the cursor, or the selection |
 | arrows | move |
 | `Home`, `End` | start and end of the line |
@@ -366,7 +364,7 @@ menu drops from where the bar would be.
 | Edit | Edit source; Undo, Redo; Cut, Copy, Paste; Select all, Delete line; Find, Find next, Find previous, Replace, Find in files |
 | View | Soft wrap, Frontmatter, Outline; Links, Statistics, Image path; Next theme |
 | Go | Next heading, Previous heading, Footnote; Top, Bottom; Next tab, Previous tab |
-| Window | Split below, Split right; Go left, right, up, down; Resize left, right, up, down, Equal sizes; Only this window, Close |
+| Window | Split below, Split right; Next window, Previous window; Resize left, right, up, down, Equal sizes; Only this window, Close |
 | Help | Keyboard help |
 
 ## New files and Save as
@@ -409,12 +407,11 @@ file; most have a key already.
 | `:copy-source`, `:copy source` | `Alt-C` | copy the raw source |
 | `:export-html`, `:export html` | `F7` | write this file as standalone HTML |
 | `:export-pdf`, `:export pdf` | `F8` | write this file as a PDF, through a converter |
-| `:next-view`, `:previous-view` | `Ctrl-PgDn`, `Ctrl-PgUp` (`Tab`, `Shift-Tab` in the reader) | focus the next, previous view |
+| `:next-view`, `:previous-view` | `Ctrl-PgDn`, `Ctrl-PgUp` | focus the next, previous view |
 | `:split-below`, `:split-right` | `Alt-S`, `Alt-R` | split the window |
 | `:close-window` | `Ctrl-W` | close the focused window (the last one quits, asking about unsaved edits; a window holding the only copy of unsaved edits stays) |
 | `:keep-only` | `Alt-O` | close every other window |
-| `:focus-left`, `:focus-right` | `Ctrl-Left`, `Ctrl-Right` | go to the window on that side |
-| `:focus-up`, `:focus-down` | `Alt-Up`, `Alt-Down` | go to the window above, below |
+| `:next-window`, `:previous-window` | `Tab`, `Shift-Tab` | go to the next, previous window |
 | `:equalize` | `Alt-0` | make every window the same size |
 | `:resize-left`, `:resize-right`, `:resize-up`, `:resize-down` | `Alt-Shift` + an arrow | move the window's edge that way |
 | `:scroll-down`, `:scroll-up` | `Down`, `Up` | scroll one line |

@@ -29,29 +29,6 @@ pub enum Side {
     Down,
 }
 
-impl Side {
-    /// How far `to` lies on this side of `from`, and how much of the edge
-    /// between them they share. `None` when it is not on this side, or only
-    /// past a corner.
-    pub fn reach(self, from: Rect, to: Rect) -> Option<(u16, u32)> {
-        let (gap, shared) = match self {
-            Side::Left => (from.x.checked_sub(to.right()), rows_shared(from, to)),
-            Side::Right => (to.x.checked_sub(from.right()), rows_shared(from, to)),
-            Side::Up => (from.y.checked_sub(to.bottom()), columns_shared(from, to)),
-            Side::Down => (to.y.checked_sub(from.bottom()), columns_shared(from, to)),
-        };
-        gap.filter(|_| shared > 0).map(|gap| (gap, shared))
-    }
-}
-
-fn rows_shared(a: Rect, b: Rect) -> u32 {
-    overlap(a.y, b.y, a.bottom(), b.bottom())
-}
-
-fn columns_shared(a: Rect, b: Rect) -> u32 {
-    overlap(a.x, b.x, a.right(), b.right())
-}
-
 const RATIO_MIN: f32 = 0.2;
 const RATIO_MAX: f32 = 0.8;
 const RATIO_STEP: f32 = 0.05;
@@ -497,23 +474,6 @@ mod tests {
         assert_eq!(leaves[0].1.right(), 19);
         assert_eq!(leaves[1].1.x, 20);
         assert_eq!(leaves[1].1.right(), 80, "nothing lost at the right");
-    }
-
-    #[test]
-    fn a_side_is_what_lies_that_way_across_a_shared_edge() {
-        let from = Rect::new(20, 10, 20, 10);
-        let left = Rect::new(0, 5, 19, 10);
-        assert_eq!(Side::Left.reach(from, left), Some((1, 5)));
-        for side in [Side::Right, Side::Up, Side::Down] {
-            assert_eq!(side.reach(from, left), None);
-        }
-        assert_eq!(
-            Side::Down.reach(from, Rect::new(0, 20, 80, 4)),
-            Some((0, 20))
-        );
-        let corner = Rect::new(0, 0, 19, 10);
-        assert_eq!(Side::Left.reach(from, corner), None, "only past a corner");
-        assert_eq!(Side::Up.reach(from, corner), None);
     }
 
     fn rect(x: u16, y: u16, w: u16, h: u16) -> Rect {
