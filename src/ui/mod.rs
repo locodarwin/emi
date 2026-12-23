@@ -13,8 +13,10 @@ use ratatui::style::{Color, Modifier, Style};
 use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
 
+use crate::core::edit::Cursor;
 use crate::core::layout::Layout;
 use crate::core::line::Line;
+use crate::core::live::Live;
 use crate::core::model::{HeadingEntry, RenderedDoc, Role};
 use crate::core::search::Pattern;
 use crate::core::stats::ReadingStats;
@@ -940,6 +942,42 @@ pub fn paint_cursor(
         && let Some(slot) = cells.get_mut(x as usize)
     {
         *slot = Role::Cursor;
+    }
+}
+
+/// Paint the editor's cursor, and the selection under it, over the rows of
+/// `live` already in `area`. `scroll` is the first row shown and the pan.
+#[allow(clippy::too_many_arguments)]
+pub fn paint_editing(
+    theme: &Theme,
+    area: Rect,
+    live: &Live,
+    (scroll, x_scroll): (usize, usize),
+    cursor: Cursor,
+    selection: Option<(Cursor, Cursor)>,
+    buf: &mut Buffer,
+    mut roles: Option<&mut Vec<Vec<Role>>>,
+) {
+    if let Some((from, to)) = selection {
+        for y in 0..area.height as usize {
+            let Some((left, right)) = live.selected(scroll + y, from, to) else {
+                continue;
+            };
+            paint_selection(
+                theme,
+                area,
+                (y, left),
+                (y, right),
+                0,
+                x_scroll,
+                buf,
+                roles.as_deref_mut(),
+            );
+        }
+    }
+    let (row, col) = live.cell_of(cursor);
+    if let (Some(row), Some(col)) = (row.checked_sub(scroll), col.checked_sub(x_scroll)) {
+        paint_cursor(theme, area, row, col, buf, roles);
     }
 }
 

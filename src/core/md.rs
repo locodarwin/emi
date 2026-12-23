@@ -784,7 +784,8 @@ fn spans_width(spans: &[Span]) -> usize {
 /// Any target of [`inline`] traversal: a row being built, or a cell buffer.
 trait SpanSink {
     fn push_role(&mut self, role: Role, text: &str);
-    fn break_row(&mut self);
+    /// End the row, the next one coming from source line `next`.
+    fn break_row(&mut self, next: usize);
 
     /// Record that a reference to `name` sits on the row being built. Only
     /// the paragraph builder can answer where that row will land, so a table
@@ -838,7 +839,7 @@ fn inline(node: Node, sink: &mut impl SpanSink, stack: &mut Vec<Role>) {
         NodeValue::Strikethrough => stack.push(Role::Strikethrough),
         NodeValue::Link(_) | NodeValue::WikiLink(_) => stack.push(Role::Link),
         NodeValue::SoftBreak | NodeValue::LineBreak => {
-            sink.break_row();
+            sink.break_row(data.sourcepos.start.line + 1);
             return;
         }
         _ => return,
@@ -905,10 +906,11 @@ impl SpanSink for LineBuilder<'_> {
         self.push(role, text);
     }
 
-    fn break_row(&mut self) {
+    fn break_row(&mut self, next: usize) {
         if !self.spans.is_empty() {
             self.emit_row();
         }
+        self.line = next.max(self.line);
     }
 }
 
@@ -964,7 +966,7 @@ impl SpanSink for CellSink<'_> {
         push_span(self.0, role, text);
     }
 
-    fn break_row(&mut self) {
+    fn break_row(&mut self, _next: usize) {
         // Table cells cannot hold line breaks; join with a space if parsed.
         push_span(self.0, Role::Plain, " ");
     }

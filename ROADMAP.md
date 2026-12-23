@@ -1860,6 +1860,29 @@ replaces the frame of milestone 12 and the shared edges of milestone 16.
 - **`Ctrl-Left` and `Ctrl-Right` no longer move by word** ("I don't use that
   anyway"); with `Shift` they still select by word.
 
+### Milestone 22 - The page renders while it is written
+
+Shawn, 2026-12-22: "when I'm editing and typing markdown, it should render in
+real time. I just tried to use the heading tags in a new file and when I hit
+enter, it didn't render as it would if I loaded a file."
+
+Until now the editor painted the raw source and only the reader rendered.
+
+- [x] `core/live.rs` lays the document out a source line at a time: each line
+      as the reader shows it, the cursor's own as typed, in the colors of what
+      it renders to. Every source line keeps at least one row.
+- [x] A place in the text and a cell on the screen are turned into each other
+      in one module, for the caret, clicks, drags and the selection. A click on
+      rendered text finds the character it came from.
+- [x] Long lines wrap in the editor, and `Up`/`Down` go by screen rows. With
+      wrap off it pans, as it did.
+- [x] The outline marks and jumps to headings while editing, and follows what
+      is typed.
+- [x] Up to 4,000 lines the whole page renders on every key, about 4 ms at the
+      most. Past that only the cursor's line does until the cursor leaves it:
+      a 48,000-line file takes about 80 ms to render whole and under 1 ms a key.
+- [x] The corpus run checks the editor on every file, wrapped and not.
+
 ## Open items
 
 - Parser: **comrak, settled during Milestone 1.** comrak 0.56.0 with `default-features = false` (the default features drag in a CLI, syntect-onig — a C regex build — and bon; none needed). Its AST has source positions on every node plus alerts/callouts, wiki links and math nodes that later milestones use. ratatui pinned to the 0.29 series for its stable, classic API; the 0.30 rewrite (no_std core, Termina) is a future upgrade item.

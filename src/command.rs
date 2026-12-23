@@ -414,7 +414,7 @@ pub const TABLE: &[Spec] = &[
     Spec {
         command: Command::EnterEdit,
         name: "edit",
-        description: "Edit the source",
+        description: "Edit the file",
         keys: "Enter",
     },
     Spec {

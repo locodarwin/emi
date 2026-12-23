@@ -31,9 +31,10 @@ use crate::core::edit::{self, Cursor, History};
 use crate::core::export;
 use crate::core::files::{self, Entry};
 use crate::core::images::{self, ImageStore};
-use crate::core::layout::{ImagePlan, Layout};
+use crate::core::layout::{ImagePlan, Layout, LayoutRow};
 use crate::core::line::Line;
 use crate::core::links::{self, Resolution};
+use crate::core::live::Live;
 use crate::core::md;
 use crate::core::model::{LinkEntry, RenderedDoc, Role};
 use crate::core::render_out;
@@ -42,9 +43,8 @@ use crate::core::search::{Pattern, SearchMatch};
 use crate::core::stats::{self, ReadingStats};
 use crate::ui::kitty::{self, Placed};
 use crate::ui::{
-    self, EditStatus, Theme, ansi_document, detect_depth, paint, paint_browser, paint_cursor,
-    paint_help, paint_list_overlay, paint_outline, paint_picker, paint_prompt, paint_selection,
-    paint_stats, paint_tabs,
+    self, EditStatus, Theme, ansi_document, detect_depth, paint, paint_browser, paint_help,
+    paint_list_overlay, paint_outline, paint_picker, paint_prompt, paint_stats, paint_tabs,
 };
 use crate::window::{Direction, Side, Window};
 
@@ -147,7 +147,7 @@ const HELP_PAGES: &[(&str, &[(&str, &str)])] = &[
             ("Home, End", "top, bottom"),
             ("Left, Right", "pan a wide row"),
             ("Tab, Shift-Tab", "next, previous window, the outline too"),
-            ("Enter, F2, Ctrl-E", "edit the source at this line"),
+            ("Enter, F2, Ctrl-E", "edit at this line"),
             ("Ctrl-F", "find"),
             ("F3, Shift-F3", "next, previous match"),
             ("Ctrl-T", "outline"),
@@ -554,13 +554,7 @@ pub struct SaveAs {
     pub quitting: bool,
 }
 
-/// Which pane a view is showing and, over the source, which mode it is in.
-///
-/// `Reading` is the rendered document the first three milestones built. The
-/// other three are editor modes over the raw source, and are what the vim
-/// keymap's normal/insert/visual move between. They are kept distinct because
-/// "the reader" and "normal mode over the source" are different places to be:
-/// normal mode edits, the reader does not.
+/// Whether a view is being read or edited.
 ///
 /// The mode is per view, not per buffer: a buffer open in two windows gives
 /// each window its own cursor and mode, the way panes in a normal editor do.
@@ -569,7 +563,8 @@ pub enum Mode {
     /// The rendered markdown document.
     #[default]
     Reading,
-    /// The raw source, with a cursor. One state: typing inserts, and a
+    /// The document with a cursor in it, whose line is shown as it was typed
+    /// and the rest rendered. One state: typing inserts, and a
     /// selection is an anchor the cursor has moved away from with Shift.
     Edit,
 }
@@ -583,7 +578,7 @@ impl Mode {
         }
     }
 
-    /// Whether this mode shows the source editor rather than the render.
+    /// Whether this mode is the editor rather than the reader.
     pub fn is_edit(self) -> bool {
         !matches!(self, Mode::Reading)
     }
@@ -620,12 +615,11 @@ pub struct Buffer {
     /// buffer describe an older `text`. Cleared by `App::freshen`, which is
     /// called when something is about to read them.
     ///
-    /// The editor paints the source, so while a file is being typed into,
-    /// nothing on screen needs the rendered document - and rendering it on
-    /// every keystroke cost 52ms a character on a 48,000-line file. The
-    /// document is rebuilt when a reader view, an overlay or a copy is about
-    /// to look at it, which for a file with one window on it is when `Esc`
-    /// returns to the reader.
+    /// The editor shows the rendered document around the cursor's line, so
+    /// this lasts from a keystroke to the frame after it - except in a very
+    /// long file, where rendering for every character would be felt, and it
+    /// lasts until the cursor leaves the line or a reader view, an overlay
+    /// or a copy is about to look.
     pub stale: bool,
 }
 
@@ -713,8 +707,7 @@ impl Buffer {
 
 /// A pane onto a buffer: its viewport, wrapping and collapse choices, and
 /// search state. The [`Layout`] is the buffer's render laid out at this view's
-/// width; [`View::source_layout`] is the raw source laid out the same way, for
-/// the editor.
+/// width; [`View::live`] is what the editor shows of it.
 pub struct View {
     pub buffer: usize,
     pub scroll: usize,
@@ -723,24 +716,28 @@ pub struct View {
     pub frontmatter_collapsed: bool,
     pub search: SearchState,
     pub layout: Layout,
-    /// The buffer's source lines, one display row each, for edit mode. Kept
-    /// alongside the rendered layout so toggling does not re-render.
-    pub source_layout: Layout,
-    /// Columns a tab is drawn across in the source view. Display only; the
+    /// The document as the editor shows it: rendered, but for the cursor's
+    /// line. `None` until the editor has been opened; [`App::sync_live`]
+    /// brings it up to date before anything reads it.
+    pub live: Option<Live>,
+    /// Columns a tab is drawn across. Display only; the
     /// buffer's characters and every cursor position are unaffected.
     pub tab_width: usize,
     /// Editing mode of this view. `Normal` is the rendered reader.
     pub mode: Mode,
     /// The editing cursor: a 0-based line and char column in the source.
     pub cursor: Cursor,
-    /// The column vertical motion is aiming for, so moving down a short line
-    /// and back up returns to where the cursor started.
-    pub goal_col: usize,
+    /// The screen column vertical motion is aiming for, so moving down past
+    /// a short line and back up returns to where the cursor started. `None`
+    /// once anything else has moved the cursor: it aims from there.
+    pub goal_col: Option<usize>,
     /// Where a selection started: set by the first Shift-movement, dropped
     /// by a movement without Shift. The selection runs from here to the
     /// cursor.
     pub anchor: Option<Cursor>,
     layout_width: usize,
+    /// The content width of the pane, whichever of the two it shows.
+    pane_width: usize,
     /// Whether `layout` was built with an image plan. A view is born
     /// without one, because the terminal's cell size is not known until the
     /// first frame, and is rebuilt once it is.
@@ -748,7 +745,7 @@ pub struct View {
 }
 
 impl View {
-    fn new(buffer: usize, doc: &RenderedDoc, source: &str, width: usize, tab_width: usize) -> Self {
+    fn new(buffer: usize, doc: &RenderedDoc, width: usize, tab_width: usize) -> Self {
         let width = width.max(1);
         Self {
             buffer,
@@ -758,39 +755,20 @@ impl View {
             frontmatter_collapsed: false,
             search: SearchState::default(),
             layout: Layout::build(doc, width, true, false, tab_width),
-            // Built from the buffer's own text, so a view never holds a
-            // source layout that disagrees with the file it shows.
-            source_layout: Layout::build(
-                &edit::source_doc(source, tab_width),
-                width,
-                false,
-                false,
-                tab_width,
-            ),
+            live: None,
             tab_width,
             mode: Mode::Reading,
             cursor: Cursor::default(),
-            goal_col: 0,
+            goal_col: None,
             anchor: None,
             layout_width: width,
+            pane_width: width,
             images_planned: false,
         }
     }
 
     /// Rebuild the layout for a new content width, if it changed.
-    ///
-    /// `source` is the buffer's raw text, taken verbatim: the editor must show
-    /// and edit exactly the bytes on disk. It deliberately does not come from
-    /// `doc.source_lines`, which strips `\r` and drops a trailing empty line,
-    /// so a round-trip through it would rewrite CRLF files and eat the final
-    /// newline.
-    fn relayout(
-        &mut self,
-        doc: &RenderedDoc,
-        source: &str,
-        width: usize,
-        plan: Option<&ImagePlan>,
-    ) {
+    fn relayout(&mut self, doc: &RenderedDoc, width: usize, plan: Option<&ImagePlan>) {
         let width = width.max(1);
         self.layout_width = width;
         self.images_planned = plan.is_some();
@@ -802,13 +780,6 @@ impl View {
             self.tab_width,
             plan,
         );
-        self.source_layout = Layout::build(
-            &edit::source_doc(source, self.tab_width),
-            width,
-            false,
-            false,
-            self.tab_width,
-        );
     }
 
     /// Drop the cached layout so the next relayout rebuilds at the new width.
@@ -816,24 +787,34 @@ impl View {
         self.layout_width = 0;
     }
 
-    /// The content width this view's layout was last built for.
-    pub fn layout_width(&self) -> usize {
-        self.layout_width
+    /// The content width of the pane this view was last laid out for.
+    pub fn pane_width(&self) -> usize {
+        self.pane_width
     }
 
-    /// The layout this view paints: the rendered document while reading, the
-    /// raw source while editing.
+    /// The rows this view paints from `from` on: the rendered document while
+    /// reading, the document being edited while editing.
     ///
     /// A method rather than a condition inside the draw closure because the
     /// closure is not reachable from a test, and the condition there was
     /// wrong for a whole milestone: `mode != Mode::Normal` is true in
     /// `Reading` too, so the reader painted source and the editor painted the
-    /// render. `pane_layout_is_the_render_while_reading` covers it now.
-    pub fn pane_layout(&self) -> &Layout {
-        if self.mode.is_edit() {
-            &self.source_layout
-        } else {
-            &self.layout
+    /// render.
+    pub fn pane_rows(&self, from: usize, count: usize) -> Vec<LayoutRow> {
+        match &self.live {
+            Some(live) if self.mode.is_edit() => live.rows(from, count),
+            _ => {
+                let rows = self.layout.rows.iter();
+                rows.skip(from).take(count).cloned().collect()
+            }
+        }
+    }
+
+    /// How many rows there are to scroll over.
+    fn row_count(&self) -> usize {
+        match &self.live {
+            Some(live) if self.mode.is_edit() => live.row_count(),
+            _ => self.layout.rows.len(),
         }
     }
 }
@@ -846,6 +827,10 @@ impl View {
 /// enough that the fractions a session stores do not round two adjacent
 /// windows onto the same cell.
 const NOMINAL_WIDTH: u16 = 80;
+
+/// The lines past which the page is not rendered again for every character
+/// typed, only when the cursor leaves its line.
+const LONG_FILE: usize = 4000;
 const NOMINAL_HEIGHT: u16 = 24;
 
 /// The full reader state: open buffers, the views onto them, the window tree
@@ -1005,7 +990,7 @@ impl App {
 
     /// The workspace with one buffer in one window.
     fn on(buffer: Buffer, root: PathBuf, config: Config) -> Self {
-        let view = View::new(0, &buffer.doc, &buffer.text, 80, config.tab_width);
+        let view = View::new(0, &buffer.doc, 80, config.tab_width);
         let mut app = Self {
             buffers: vec![buffer],
             views: vec![view],
@@ -1170,7 +1155,7 @@ impl App {
         self.outline_focused = false;
         let path = free_name(&self.root, &self.buffers);
         self.buffers.push(Buffer::unnamed(path, &self.root));
-        let width = self.views[self.active].layout_width();
+        let width = self.views[self.active].pane_width();
         self.show_in_new_view(self.buffers.len() - 1, width);
         self.set_mode(Mode::Edit);
     }
@@ -1179,7 +1164,7 @@ impl App {
     fn new_view(&self, buffer_index: usize, width: usize) -> View {
         let buffer = &self.buffers[buffer_index];
         let tab_width = self.config.tab_width;
-        let mut view = View::new(buffer_index, &buffer.doc, &buffer.text, width, tab_width);
+        let mut view = View::new(buffer_index, &buffer.doc, width, tab_width);
         // A view opened later gets the same wrap default as the first one.
         if !self.config.wrap {
             view.wrap = false;
@@ -1207,13 +1192,12 @@ impl App {
         let Ok(buffer_index) = self.find_or_open_buffer(path) else {
             return;
         };
-        let width = self.views[self.active].layout_width().max(1);
+        let width = self.views[self.active].pane_width().max(1);
         let view_index = self.views.len();
         let tab_width = self.config.tab_width;
         let mut view = View::new(
             buffer_index,
             &self.buffers[buffer_index].doc,
-            &self.buffers[buffer_index].text,
             width,
             tab_width,
         );
@@ -1340,13 +1324,12 @@ impl App {
         };
         let active = self.active;
         let buffer_index = self.views[active].buffer;
-        let width = self.views[active].layout_width();
+        let width = self.views[active].pane_width();
         let view_index = self.views.len();
         let tab_width = self.config.tab_width;
         let mut view = View::new(
             buffer_index,
             &self.buffers[buffer_index].doc,
-            &self.buffers[buffer_index].text,
             width,
             tab_width,
         );
@@ -1433,6 +1416,11 @@ impl App {
     /// Rebuild a view's layout for a new content width, if it changed.
     fn relayout_view(&mut self, index: usize, width: usize) {
         let width = width.max(1);
+        self.views[index].pane_width = width;
+        if self.views[index].mode.is_edit() {
+            self.sync_live(index);
+            return;
+        }
         let buffer_index = self.views[index].buffer;
         // A layout at the right width is still stale if pictures can be
         // drawn now and it was built before the cell size was known.
@@ -1444,13 +1432,49 @@ impl App {
             return;
         }
         let plan = self.image_plan_for(buffer_index);
-        let source = self.buffers[buffer_index].text.clone();
-        self.views[index].relayout(
-            &self.buffers[buffer_index].doc,
-            &source,
+        self.views[index].relayout(&self.buffers[buffer_index].doc, width, plan.as_ref());
+    }
+
+    /// Bring what the editor shows of a view up to date with its text, its
+    /// width and its cursor's line.
+    ///
+    /// Everything that turns a place in the text into a cell, or the other
+    /// way, calls this first. It costs a comparison when nothing changed.
+    fn sync_live(&mut self, index: usize) {
+        let view = &mut self.views[index];
+        let buffer_index = view.buffer;
+        let text = &self.buffers[buffer_index].text;
+        let line = view.cursor.line;
+        let (width, wrap, tab_width) = (view.pane_width.max(1), view.wrap, view.tab_width);
+        if let Some(live) = &mut view.live
+            && live.fits(width, wrap, tab_width)
+        {
+            if live.text() == text {
+                live.activate(line);
+                return;
+            }
+            // Rendering takes a millisecond a thousand lines, on every key.
+            if edit::line_count(text) > LONG_FILE && live.retype(text, line) {
+                return;
+            }
+        }
+        self.freshen(buffer_index);
+        let buffer = &self.buffers[buffer_index];
+        self.views[index].live = Some(Live::build(
+            &buffer.doc,
+            &buffer.text,
             width,
-            plan.as_ref(),
-        );
+            wrap,
+            tab_width,
+            line,
+        ));
+    }
+
+    /// The focused view as the editor shows it, up to date.
+    fn live(&mut self) -> &Live {
+        self.sync_live(self.active);
+        let live = &self.active_view().live;
+        live.as_ref().expect("sync_live leaves one")
     }
 
     /// The image plan for a buffer's layout: every picture the document
@@ -1623,9 +1647,7 @@ impl App {
     /// The largest representable scroll offset for a viewport of `height` rows.
     fn max_scroll(&self, view_height: usize) -> usize {
         self.active_view()
-            .layout
-            .rows
-            .len()
+            .row_count()
             .saturating_sub(view_height.max(1))
     }
 
@@ -1706,10 +1728,12 @@ impl App {
     /// at the end of the text. Returns where the press landed, which is
     /// where a drag that follows it grows from.
     ///
-    /// Source rows are one per line, so the display row is the line. The
-    /// column is translated through `char_at_column`, the inverse of the
-    /// `display_column` the caret is painted with, so clicking either half
-    /// of a wide character or anywhere inside a tab lands on that character.
+    /// What is under the pointer is the text's own only on the cursor's line;
+    /// elsewhere it is what that renders to, and [`Live::place_at`] says which
+    /// character it came from. Clicking either half of a wide character or
+    /// anywhere inside a tab lands on that character. The first press shows
+    /// the line's marks and so moves its text: the presses after it are at
+    /// the place it found, not at whatever has moved under the pointer.
     ///
     /// The window clicked is already focused by the time this runs.
     fn click_in_editor(
@@ -1721,22 +1745,23 @@ impl App {
         shift: bool,
         clicks: u8,
     ) -> Cursor {
+        self.views[view_index].pane_width = area.width.max(1) as usize;
+        self.sync_live(view_index);
         let view = &self.views[view_index];
-        let line = view.scroll + offset as usize;
         let text = &self.buffers[view.buffer].text;
-        let count = edit::line_count(text);
-        let target = if line >= count {
-            // Below the last line is the end of the text, which is where
-            // every editor puts a click there. It did nothing until
-            // milestone 14.
-            let last = count.saturating_sub(1);
-            Cursor::new(last, edit::line_at(text, last).chars().count())
+        let within = (column.saturating_sub(area.x)) as usize + view.x_scroll;
+        let live = view.live.as_ref().expect("sync_live leaves one");
+        // Below the last row is the end of the text, which is where every
+        // editor puts a click there. It did nothing until milestone 14.
+        let row = view.scroll + offset as usize;
+        let target = if clicks > 1 && !shift {
+            view.cursor
         } else {
-            // Every editor row is fixed, so the pan always applies.
-            let within = (column.saturating_sub(area.x)) as usize + view.x_scroll;
-            let col = edit::char_at_column(edit::line_at(text, line), within, view.tab_width);
-            Cursor::new(line, col)
+            live.place_at(row, within)
         };
+        // A line that wraps differently as typed must not slide away from
+        // under the pointer.
+        let settle = clicks <= 1 && row < live.row_count();
         let line = target.line;
         let (anchor, cursor) = if shift {
             (view.anchor.or(Some(view.cursor)), target)
@@ -1759,9 +1784,14 @@ impl App {
         view.anchor = anchor;
         view.cursor = cursor;
         // A click says where the cursor goes, which is also where vertical
-        // motion should aim from now; `set_cursor` would keep an older,
-        // further goal.
-        view.goal_col = cursor.col;
+        // motion should aim from now.
+        view.goal_col = None;
+        if settle {
+            self.sync_live(view_index);
+            let view = &mut self.views[view_index];
+            let live = view.live.as_ref().expect("sync_live leaves one");
+            view.scroll = live.cell_of(target).0.saturating_sub(offset as usize);
+        }
         // The drag that may follow grows from where the press landed, not
         // from the cursor a double-click left at the word's end.
         target
@@ -1818,23 +1848,34 @@ impl App {
         // `area` is the content rectangle, inside the box.
         let height = (area.height as usize).max(1);
         let width = (area.width as usize).max(1);
+        self.views[view_index].pane_width = width;
+        self.sync_live(view_index);
         let view = &self.views[view_index];
         let text = &self.buffers[view.buffer].text;
-        let line = if row < area.y {
+        let live = view.live.as_ref().expect("sync_live leaves one");
+        let at = if row < area.y {
             view.scroll.saturating_sub(1)
         } else if (row - area.y) as usize >= height {
             view.scroll + height
         } else {
             view.scroll + (row - area.y) as usize
         }
-        .min(edit::line_count(text).saturating_sub(1));
+        .min(live.row_count() - 1);
         let within = if column < area.x {
             view.x_scroll.saturating_sub(1)
         } else {
             (column - area.x) as usize + view.x_scroll
         };
-        let col = edit::char_at_column(edit::line_at(text, line), within, view.tab_width);
-        let pointer = Cursor::new(line, col);
+        // The press moved the text of its line by showing its marks, so back
+        // on the cell it was on is back where it landed.
+        let pressed = self
+            .last_click
+            .is_some_and(|click| (click.column, click.row) == (column, row));
+        let pointer = if pressed && live.locate(at).is_some_and(|(line, _)| line == origin.line) {
+            origin
+        } else {
+            live.place_at(at, within)
+        };
         let before = (pointer.line, pointer.col) < (origin.line, origin.col);
         let (anchor, cursor) = match unit {
             Unit::Char => {
@@ -1867,7 +1908,7 @@ impl App {
         let view = &mut self.views[view_index];
         view.anchor = anchor;
         view.cursor = cursor;
-        view.goal_col = cursor.col;
+        view.goal_col = None;
         self.ensure_cursor_visible(height, width);
     }
 
@@ -1894,9 +1935,7 @@ impl App {
 
     fn clamp_view_scroll(&mut self, index: usize, view_height: usize) {
         let max = self.views[index]
-            .layout
-            .rows
-            .len()
+            .row_count()
             .saturating_sub(view_height.max(1));
         self.views[index].scroll = self.views[index].scroll.min(max);
     }
@@ -1934,6 +1973,12 @@ impl App {
             return;
         };
         self.outline_selection = index;
+        if self.is_editing() {
+            let line = self.buffers[buffer_index].doc.headings[index].source_line;
+            self.clear_selection();
+            self.set_cursor(Cursor::new(line.saturating_sub(1), 0));
+            return;
+        }
         if let Some(display) = self.views[self.active]
             .layout
             .display_row_for_logical(row_index)
@@ -2059,6 +2104,7 @@ impl App {
 
     fn refresh_search(&mut self) {
         let buffer_index = self.views[self.active].buffer;
+        self.freshen(buffer_index);
         let pattern = Pattern::new(&self.views[self.active].search.query);
         let matches = pattern
             .as_ref()
@@ -2092,7 +2138,7 @@ impl App {
             let view = self.active_view_mut();
             view.anchor = None;
             view.cursor = Cursor::new(line - 1, col);
-            view.goal_col = col;
+            view.goal_col = None;
             return;
         }
         if let Some(logical) = self.buffers[buffer_index]
@@ -2170,7 +2216,7 @@ impl App {
             });
         } else {
             let path = entry.path.clone();
-            let width = self.views[self.active].layout_width();
+            let width = self.views[self.active].pane_width();
             self.browser = None;
             let _ = self.open_path(&path, width);
         }
@@ -2261,7 +2307,7 @@ impl App {
         let Some(path) = picker.results.get(picker.selection).cloned() else {
             return;
         };
-        let width = self.views[self.active].layout_width();
+        let width = self.views[self.active].pane_width();
         self.picker = None;
         let _ = self.open_path(&path, width);
     }
@@ -2308,7 +2354,7 @@ impl App {
             return;
         };
         self.file_search = None;
-        let width = self.views[self.active].layout_width();
+        let width = self.views[self.active].pane_width();
         if self.open_path(&hit.path, width).is_err() {
             return;
         }
@@ -2523,7 +2569,7 @@ impl App {
                 let before = std::mem::replace(&mut buffer.text, new_text.clone());
                 buffer.history.push(before, start, new_text, start);
                 buffer.sync_modified();
-                self.rederive_buffer(buffer_index);
+                self.buffers[buffer_index].stale = true;
                 self.settle_views(buffer_index);
                 replaced += count;
                 files += 1;
@@ -2574,41 +2620,50 @@ impl App {
 
     // -- editing ----------------------------------------------------------------
 
-    /// Move the focused view into `mode`. Both layouts already exist, so the
-    /// toggle itself touches nothing; only the painter's choice changes.
+    /// Move the focused view into `mode`.
     ///
-    /// Leaving the source for the reader keeps the cursor where it was, so
-    /// dropping back into the editor returns to the same spot. Going the other
-    /// way, from the reader into the editor, drops the cursor on the source
-    /// line the reader has at the top of its viewport, so typing continues from
-    /// where the reader was looking instead of jumping to the first line.
+    /// The window stays where it was: what is at its top while reading is
+    /// what is there while editing, and back. From the reader the cursor
+    /// starts on that line, so typing continues from where the eye was
+    /// instead of jumping to the first line.
     pub fn set_mode(&mut self, mode: Mode) {
         let was_reading = self.active_view().mode == Mode::Reading;
-        if was_reading && mode.is_edit() {
-            let view = self.active_view();
-            let line = view
-                .layout
-                .rows
-                .get(view.scroll)
-                .map_or(0, |row| row.source_line.saturating_sub(1));
-            let target = self.active_view_mut();
-            target.cursor = Cursor::new(line, 0);
-            target.goal_col = 0;
-            target.scroll = line;
-            target.x_scroll = 0;
+        let index = self.active;
+        // The source line at the top of the window, from 0.
+        let view = self.active_view();
+        let top = match &view.live {
+            Some(live) if !was_reading => live.locate(view.scroll).map(|(line, _)| line),
+            _ => (view.layout.rows.get(view.scroll)).map(|row| row.source_line.saturating_sub(1)),
         }
-        if mode == Mode::Reading {
-            // The reader is about to paint the document this buffer's edits
-            // have not been rendered into yet.
-            let buffer_index = self.active_view().buffer;
-            self.freshen(buffer_index);
+        .unwrap_or(0);
+        if was_reading && mode.is_edit() {
+            let view = self.active_view_mut();
+            view.mode = mode;
+            view.cursor = Cursor::new(top, 0);
+            view.goal_col = None;
+            view.x_scroll = 0;
+            self.clamp_cursor();
+            self.active_view_mut().scroll = self.live().first_row(top);
+        }
+        if !was_reading && mode == Mode::Reading {
+            // The reader is about to paint the document, which this buffer's
+            // last edits may not be in yet.
+            self.freshen(self.active_view().buffer);
+            self.active_view_mut().mode = mode;
+            self.relayout_view(index, self.active_view().pane_width);
+            let view = self.active_view_mut();
+            view.x_scroll = 0;
+            view.scroll = view
+                .layout
+                .display_row_for_source_line(top + 1)
+                .unwrap_or(view.layout.rows.len().saturating_sub(1));
         }
         self.active_view_mut().mode = mode;
         self.active_view_mut().anchor = None;
         self.clamp_cursor();
     }
 
-    /// Flip between the rendered reader and the source editor. The editor side of
+    /// Flip between the reader and the editor. The editor side of
     /// the flip lands in insert mode, which is what a user asking to "edit"
     /// this file wants to type into.
     pub fn toggle_mode(&mut self) {
@@ -2623,11 +2678,11 @@ impl App {
 
     // -- the editor's keys ------------------------------------------------------
 
-    /// Put the cursor somewhere, clamped, keeping the goal column in step.
+    /// Put the cursor somewhere, clamped.
     pub fn set_cursor(&mut self, cursor: Cursor) {
         let view = self.active_view_mut();
         view.cursor = cursor;
-        view.goal_col = view.goal_col.max(view.cursor.col);
+        view.goal_col = None;
         self.clamp_cursor();
     }
 
@@ -2667,12 +2722,10 @@ impl App {
             }
             Movement::DocumentStart => {
                 self.set_cursor(edit::document_start());
-                self.active_view_mut().goal_col = 0;
             }
             Movement::DocumentEnd => {
                 let text = self.active_buffer().text.clone();
                 self.set_cursor(edit::document_end(&text));
-                self.active_view_mut().goal_col = 0;
             }
         }
     }
@@ -2688,7 +2741,7 @@ impl App {
         // last line's first column, and a selection that stopped there
         // would leave that line out.
         view.cursor = edit::move_line_end(&text, view.cursor);
-        view.goal_col = view.cursor.col;
+        view.goal_col = None;
     }
 
     /// Drop the selection, keeping the cursor where it is.
@@ -3241,7 +3294,6 @@ impl App {
             let mut new_view = View::new(
                 file,
                 &buffer.doc,
-                &buffer.text,
                 NOMINAL_WIDTH as usize,
                 self.config.tab_width,
             );
@@ -3257,7 +3309,6 @@ impl App {
             self.views.push(View::new(
                 0,
                 &self.buffers[0].doc,
-                &self.buffers[0].text,
                 NOMINAL_WIDTH as usize,
                 self.config.tab_width,
             ));
@@ -3445,6 +3496,13 @@ impl App {
     pub fn current_heading(&self) -> Option<usize> {
         let view = self.active_view();
         let headings = &self.buffers[view.buffer].doc.headings;
+        if view.mode.is_edit() {
+            // The one the cursor is under: that is the place being worked on.
+            return headings
+                .iter()
+                .rposition(|heading| heading.source_line <= view.cursor.line + 1)
+                .or_else(|| (!headings.is_empty()).then_some(0));
+        }
         let mut current = None;
         for (index, heading) in headings.iter().enumerate() {
             match view.layout.display_row_for_logical(heading.row_index) {
@@ -3597,50 +3655,19 @@ impl App {
         self.buffers.iter().any(|buffer| buffer.modified)
     }
 
-    /// Whether the focused view is showing the source editor rather than the
+    /// Whether the focused view is showing the editor rather than the
     /// rendered document.
     pub fn is_editing(&self) -> bool {
         self.active_view().mode.is_edit()
     }
 
-    /// Pull the focused view's cursor back inside its buffer and keep the goal
-    /// column at least as far right as the cursor, so vertical motion after a
-    /// clamp still aims where the user left off.
+    /// Pull the focused view's cursor back inside its buffer.
     pub fn clamp_cursor(&mut self) {
         let index = self.active;
         let buffer_index = self.views[index].buffer;
         let text = &self.buffers[buffer_index].text;
         let view = &mut self.views[index];
         view.cursor = view.cursor.clamp(text);
-        view.goal_col = view.goal_col.max(view.cursor.col);
-    }
-
-    /// Re-render a buffer's document from its in-memory text,
-    /// then hand the new source to every view onto it.
-    ///
-    /// This is the rule that keeps the reader honest: the rendered view is
-    /// derived from the buffer, never re-read from disk, so what the editor
-    /// shows and what the reader renders cannot drift apart.
-    fn rederive_buffer(&mut self, buffer_index: usize) {
-        // Everything downstream of the rendered document waits until it is
-        // wanted. What cannot wait is the source layout, because that is
-        // what the editor is painting right now.
-        self.buffers[buffer_index].stale = true;
-        let source = self.buffers[buffer_index].text.clone();
-        for view in self
-            .views
-            .iter_mut()
-            .filter(|view| view.buffer == buffer_index)
-        {
-            let width = view.layout_width.max(1);
-            view.source_layout = Layout::build(
-                &edit::source_doc(&source, view.tab_width),
-                width,
-                false,
-                false,
-                view.tab_width,
-            );
-        }
     }
 
     /// Bring a buffer's rendered document and reader layouts up
@@ -3723,7 +3750,8 @@ impl App {
             .push(before, cursor_before, after.clone(), cursor_after);
         self.buffers[buffer_index].text = after;
         self.buffers[buffer_index].sync_modified();
-        self.rederive_buffer(buffer_index);
+        self.buffers[buffer_index].stale = true;
+        self.views[self.active].goal_col = None;
         self.views[self.active].cursor = cursor_after;
         self.settle_views(buffer_index);
     }
@@ -3795,7 +3823,8 @@ impl App {
         // Modified is a fact about the bytes: undoing every step back to the
         // text the file was opened with makes the buffer clean again.
         self.buffers[buffer_index].sync_modified();
-        self.rederive_buffer(buffer_index);
+        self.buffers[buffer_index].stale = true;
+        self.views[self.active].goal_col = None;
         self.views[self.active].cursor = cursor_after;
         // The selection was over the text that just changed; nothing it
         // covered is still what it covered. Every editor drops it here.
@@ -3833,45 +3862,41 @@ impl App {
         }
     }
 
-    /// Cursor motions. Each clamps against the buffer and leaves the goal
-    /// column alone, so moving down through a short line and back up returns
-    /// to the column the cursor started in.
+    /// Cursor motions, each kept inside the buffer.
     pub fn move_cursor_left(&mut self) {
         let index = self.active;
         let buffer_index = self.views[index].buffer;
         let view = &mut self.views[index];
-        let cursor = edit::move_left(&self.buffers[buffer_index].text, view.cursor);
-        view.cursor = cursor;
-        view.goal_col = view.goal_col.max(cursor.col);
+        view.cursor = edit::move_left(&self.buffers[buffer_index].text, view.cursor);
+        view.goal_col = None;
     }
 
     pub fn move_cursor_right(&mut self) {
         let index = self.active;
         let buffer_index = self.views[index].buffer;
         let view = &mut self.views[index];
-        let cursor = edit::move_right(&self.buffers[buffer_index].text, view.cursor);
-        view.cursor = cursor;
-        view.goal_col = view.goal_col.max(cursor.col);
+        view.cursor = edit::move_right(&self.buffers[buffer_index].text, view.cursor);
+        view.goal_col = None;
     }
 
+    /// Move by rows of the screen, so a long line that wraps is gone through
+    /// a row at a time. The column aimed for is kept, so moving down past a
+    /// short line and back up returns to the one the cursor started in.
     pub fn move_cursor_vertical(&mut self, delta: i32) {
-        let index = self.active;
-        let buffer_index = self.views[index].buffer;
-        let view = &mut self.views[index];
-        let (cursor, goal) = edit::move_vertical(
-            &self.buffers[buffer_index].text,
-            view.cursor,
-            view.goal_col,
-            delta,
-        );
+        let cursor = self.active_view().cursor;
+        let goal = self.active_view().goal_col;
+        let live = self.live();
+        let goal = goal.unwrap_or_else(|| live.cell_of(cursor).1);
+        let cursor = live.step(cursor, goal, delta);
+        let view = self.active_view_mut();
         view.cursor = cursor;
-        view.goal_col = goal;
+        view.goal_col = Some(goal);
     }
 
     pub fn move_cursor_line_start(&mut self) {
         let view = self.active_view_mut();
         view.cursor = edit::move_line_start(view.cursor);
-        view.goal_col = 0;
+        view.goal_col = None;
     }
 
     pub fn move_cursor_line_end(&mut self) {
@@ -3879,30 +3904,26 @@ impl App {
         let buffer_index = self.views[index].buffer;
         let view = &mut self.views[index];
         view.cursor = edit::move_line_end(&self.buffers[buffer_index].text, view.cursor);
-        view.goal_col = view.cursor.col;
+        view.goal_col = None;
     }
 
-    /// Keep the focused view's cursor on screen: scroll to its line and pan
-    /// horizontally when the column leaves the pane. Source rows are one per
-    /// line, so the display row is the line number.
+    /// Keep the focused view's cursor on screen: scroll to its row, and with
+    /// wrap off pan when the column leaves the pane.
     pub fn ensure_cursor_visible(&mut self, view_height: usize, width: usize) {
         let view_height = view_height.max(1);
         let width = width.max(1);
-        let index = self.active;
-        let line = self.views[index].cursor.line;
-        // Borrow the buffer text before the view mutably, not after.
-        let line_text = edit::line_at(&self.buffers[self.views[index].buffer].text, line);
-        let view = &mut self.views[index];
-        let row = view.cursor.line;
+        self.active_view_mut().pane_width = width;
+        let cursor = self.active_view().cursor;
+        let (row, col) = self.live().cell_of(cursor);
+        let view = self.active_view_mut();
         if row < view.scroll {
             view.scroll = row;
         } else if row >= view.scroll.saturating_add(view_height) {
             view.scroll = row + 1 - view_height;
         }
-        // The caret is a character offset and cells are columns; a tab in
-        // front of it is worth more than one cell.
-        let col = edit::display_column(line_text, view.cursor.col, view.tab_width);
-        if col < view.x_scroll {
+        if view.wrap {
+            view.x_scroll = 0;
+        } else if col < view.x_scroll {
             view.x_scroll = col;
         } else if col >= view.x_scroll.saturating_add(width) {
             view.x_scroll = col + 1 - width;
@@ -3991,7 +4012,7 @@ impl App {
     fn open_link(&mut self, path: &Path, mode: SplitMode) {
         match mode {
             SplitMode::SameView => {
-                let width = self.views[self.active].layout_width();
+                let width = self.views[self.active].pane_width();
                 let _ = self.open_path(path, width);
             }
             SplitMode::Split(direction) => self.open_path_split(path, direction),
@@ -4339,8 +4360,7 @@ fn run_loop(
             app.relayout_view(view_index, inner.width as usize);
             app.clamp_view_scroll(view_index, inner.height as usize);
         }
-        // In the editor the cursor must stay on screen; source rows are one per
-        // line, so the display row is the line number.
+        // In the editor the cursor must stay on screen.
         if app.is_editing()
             && let Some(&(_, area)) = leaf_rects
                 .iter()
@@ -4551,52 +4571,32 @@ fn run_loop(
             for &(view_index, area) in &leaf_rects {
                 let view = &views[view_index];
                 let buffer = &buffers[view.buffer];
-                // In the editor the pane shows the raw source instead of the
-                // rendered document; both are ordinary layouts.
-                let editing = view.mode.is_edit();
-                let layout = view.pane_layout();
+                let layout = Layout::of(view.pane_rows(view.scroll, area.height as usize));
                 let focused = view_index == active && !app.outline_focused;
                 let title = ui::pane_title(&buffer.path, buffer.modified);
                 let content_area =
                     ui::paint_pane(theme, area, &title, focused, frame.buffer_mut(), None);
                 paint(
-                    layout,
+                    &layout,
                     theme,
                     content_area,
-                    view.scroll,
+                    0,
                     view.x_scroll,
                     search_query.as_ref(),
                     frame.buffer_mut(),
                     None,
                 );
-                if editing {
-                    let row = view.cursor.line.saturating_sub(view.scroll);
-                    // The cursor is a character offset but cells are columns,
-                    // so a line with tabs in front of it needs the two
-                    // translated before the caret can be placed.
-                    let line_text = edit::line_at(&buffer.text, view.cursor.line);
-                    let column = edit::display_column(line_text, view.cursor.col, view.tab_width);
-                    let col = column.saturating_sub(view.x_scroll);
-                    if let Some((start, end)) = &selections[view_index] {
-                        // Character offsets are not columns once a line
-                        // holds a tab or a wide character, so the selection
-                        // is translated the way the caret above is. It was
-                        // landing beside the text it covered rather than on
-                        // it.
-                        let (from, to) =
-                            edit::selection_columns(&buffer.text, *start, *end, view.tab_width);
-                        paint_selection(
-                            theme,
-                            content_area,
-                            from,
-                            to,
-                            view.scroll,
-                            view.x_scroll,
-                            frame.buffer_mut(),
-                            None,
-                        );
-                    }
-                    paint_cursor(theme, content_area, row, col, frame.buffer_mut(), None);
+                if let Some(live) = view.live.as_ref().filter(|_| view.mode.is_edit()) {
+                    ui::paint_editing(
+                        theme,
+                        content_area,
+                        live,
+                        (view.scroll, view.x_scroll),
+                        view.cursor,
+                        selections[view_index],
+                        frame.buffer_mut(),
+                        None,
+                    );
                 }
             }
 
@@ -5686,6 +5686,10 @@ fn dispatch_editor(app: &mut App, key: KeyCode, modifiers: KeyModifiers, height:
         return false;
     }
     if alt {
+        if key == KeyCode::Char('z') {
+            chord(app, Command::ToggleWrap);
+            return false;
+        }
         return global_chord(app, key, modifiers);
     }
     match key {
@@ -6579,9 +6583,13 @@ After
 
         click(&mut app, 6, 1);
         assert_eq!(app.active_view().cursor, Cursor::new(0, 6));
-        // Column 2 is inside the tab, which is one character wide to the
-        // buffer and four columns wide on screen.
+        // The line renders without its tab, so what is under the pointer is
+        // the `d` of the text.
         click(&mut app, 2, 2);
+        assert_eq!(app.active_view().cursor, Cursor::new(1, 3));
+        // With the cursor on it the tab is there: one character wide to the
+        // buffer and four columns wide on screen.
+        click(&mut app, 1, 2);
         assert_eq!(app.active_view().cursor, Cursor::new(1, 0));
         click(&mut app, 4, 2);
         assert_eq!(app.active_view().cursor, Cursor::new(1, 1));
@@ -6592,13 +6600,36 @@ After
         click(&mut app, 38, 1);
         assert_eq!(app.active_view().cursor.line, 0);
         assert!(app.active_view().cursor.col <= 10);
-        // The margin is the start of its line.
+        // The margin is the start of its line's text.
         dispatch_mouse(
             &mut app,
             mouse_at(MouseEventKind::Down(MouseButton::Left), 0, sr(2)),
             &only,
         );
-        assert_eq!(app.active_view().cursor, Cursor::new(1, 0));
+        assert_eq!(app.active_view().cursor, Cursor::new(1, 1));
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn a_double_click_on_rendered_text_takes_the_word_that_was_under_it() {
+        let (mut app, path) = open_one("clickmarks", "one\n\n- some **bold** text\n");
+        app.set_mode(Mode::Edit);
+        let pane = editor_pane();
+        let only = frame(&pane, &[], 40);
+        app.live();
+        let row = &app.active_view().pane_rows(2, 1)[0];
+        let shown: String = row.spans.iter().map(|span| span.text.as_str()).collect();
+        let column = shown[..shown.find("bold").expect("shown")].chars().count() as u16;
+        let now = std::time::Instant::now();
+        let down = mouse_at(MouseEventKind::Down(MouseButton::Left), sc(column), sr(3));
+        dispatch_mouse_at(&mut app, down, &only, now);
+        assert_eq!(app.active_view().cursor, Cursor::new(2, 9));
+        // The marks are there now and the text has moved, but a drag that
+        // has not left the cell selects none of it.
+        drag(&mut app, &only, column, 3);
+        assert_eq!(app.active_view().anchor, None);
+        dispatch_mouse_at(&mut app, down, &only, now);
+        assert_eq!(selected(&app).as_deref(), Some("bold"));
         let _ = std::fs::remove_file(&path);
     }
 
@@ -6866,7 +6897,7 @@ After
         assert_eq!(app.active_view().cursor, Cursor::new(0, 7));
         // The goal column follows the click, so Down aims at column 7 and
         // not at wherever the cursor had been furthest.
-        assert_eq!(app.active_view().goal_col, 7);
+        assert_eq!(app.active_view().goal_col, None);
 
         let shifted = |column, row| MouseEvent {
             kind: MouseEventKind::Down(MouseButton::Left),
@@ -8231,14 +8262,15 @@ After
         };
         let mut app = App::open_with(&path, config).expect("open");
         assert_eq!(app.active_view().tab_width, 8);
-        // The source layout is built with that width, so the tab is drawn
-        // across eight cells rather than one.
+        // The editor lays out with that width, so the tab is drawn across
+        // eight cells rather than one.
+        app.set_mode(Mode::Edit);
+        app.move_cursor_vertical(1);
+        app.live();
         let row_text: String = app
             .active_view()
-            .source_layout
-            .rows
+            .pane_rows(1, 1)
             .iter()
-            .skip(1)
             .flat_map(|row| row.spans.iter())
             .map(|span| span.text.as_str())
             .collect();
@@ -8702,7 +8734,7 @@ After
     }
 
     #[test]
-    fn pane_layout_is_the_render_while_reading_and_the_source_while_editing() {
+    fn the_pane_is_the_render_while_reading_and_shows_the_cursors_line_as_typed_while_editing() {
         // The whole reader shipped for five milestones painting raw source,
         // because the draw loop asked `mode != Mode::Edit` instead of
         // `mode.is_edit()`. The golden screens could not catch it: they call
@@ -8711,35 +8743,23 @@ After
         let path = temp_markdown("pane-layout", "# Title\n\nSome **bold** prose.\n");
         let mut app = App::open(&path).expect("open");
 
-        let reading = layout_text(app.active_view().pane_layout());
-        assert!(
-            reading.contains(&"Some bold prose.".to_string()),
-            "reading shows the render: {reading:?}"
-        );
-        // The heading's marks are on the page since milestone 18, so the
-        // emphasis is what tells the render from the source here.
-        assert!(
-            !reading.iter().any(|row| row.contains("**")),
-            "reading must not show markup: {reading:?}"
-        );
+        let shown = |app: &mut App| {
+            app.live();
+            layout_text(&crate::core::layout::Layout::of(
+                app.active_view().pane_rows(0, 20),
+            ))
+        };
+        let reading = shown(&mut app);
+        assert_eq!(reading, ["Title", "", "Some bold prose."]);
 
-        let mode = Mode::Edit;
-        app.set_mode(mode);
-        let editing = layout_text(app.active_view().pane_layout());
-        assert!(
-            editing.contains(&"# Title".to_string()),
-            "{mode:?} shows the source verbatim: {editing:?}"
-        );
-        assert!(
-            editing.contains(&"Some **bold** prose.".to_string()),
-            "{mode:?} keeps the markup: {editing:?}"
-        );
+        app.set_mode(Mode::Edit);
+        assert_eq!(shown(&mut app), ["# Title", "", "Some bold prose.", ""]);
+        app.move_cursor_vertical(2);
+        assert_eq!(shown(&mut app), ["Title", "", "Some **bold** prose.", ""]);
 
         // And back again, so leaving the editor restores the rendered view.
         app.set_mode(Mode::Reading);
-        assert!(
-            layout_text(app.active_view().pane_layout()).contains(&"Some bold prose.".to_string())
-        );
+        assert_eq!(shown(&mut app), reading);
     }
 
     #[test]
@@ -8825,9 +8845,7 @@ After
         let (mut app, path) = open_one("rederive", "# Old\n\nbody\n");
         app.set_mode(Mode::Edit);
         app.apply_edit(|text, cursor| crate::core::edit::insert_text(text, cursor, "# New\n\n"));
-        // While the editor has the file, nothing has rendered the edit: the
-        // editor paints the source, and rendering on every keystroke cost
-        // 52ms a character on a large file.
+        // Nothing has rendered the edit until something is about to show it.
         assert!(app.active_buffer().stale);
         assert_eq!(app.active_buffer().text, "# New\n\n# Old\n\nbody\n");
         // Returning to the reader is what renders it, from the buffer. The
@@ -8884,7 +8902,7 @@ After
     }
 
     #[test]
-    fn editing_keeps_the_source_layout_in_step_with_the_text() {
+    fn editing_keeps_what_is_shown_in_step_with_the_text() {
         let (mut app, _path) = open_one("sourcelayout", "one\ntwo");
         app.set_mode(Mode::Edit);
         app.move_cursor_vertical(1);
@@ -8892,8 +8910,8 @@ After
         // A third line now exists, and the editor's layout has a row for it.
         // The newline pushed "two" down, so the cursor rests on the new blank
         // line at index 1, which is now line index 2.
+        assert_eq!(app.live().row_count(), 3);
         let view = app.active_view();
-        assert_eq!(view.source_layout.rows.len(), 3);
         assert_eq!(view.cursor, Cursor::new(2, 0));
         assert_eq!(app.active_buffer().text, "one\n\ntwo");
     }
@@ -10638,7 +10656,7 @@ After
         // A second window on another file; closing the edited file's only
         // window is refused with a message, and the window stays.
         let other = temp_markdown("close-unsaved-other", "# B\n");
-        let width = app.views[0].layout_width();
+        let width = app.views[0].pane_width();
         app.open_path(&other, width).expect("open other");
         assert_eq!(app.views.len(), 2);
         app.active = 0;

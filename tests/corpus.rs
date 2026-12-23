@@ -21,9 +21,10 @@ use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use emi::core::config::ThemeName;
-use emi::core::edit::source_doc;
+use emi::core::edit::Cursor;
 use emi::core::export;
 use emi::core::layout::{ImagePlan, Layout};
+use emi::core::live::Live;
 use emi::core::md::{Embeds, render_in};
 use emi::core::model::Role;
 use emi::core::search::Pattern;
@@ -211,24 +212,31 @@ fn exercise(path: &Path, text: &str, root: &Path) -> Vec<String> {
     }) {
         problems.push(e);
     }
-    match stage("source", || source_doc(text, TAB_WIDTH)) {
-        Ok(source) => {
-            // The editor keeps a row for the empty line after a final
-            // newline, where the cursor can stand, so it splits on `\n`.
-            if source.rows.len() != text.split('\n').count() {
-                problems.push(format!(
-                    "source: {} rows for {} lines",
-                    source.rows.len(),
-                    text.split('\n').count()
-                ));
+    // The editor, with the cursor on each of a few hundred lines in turn: every
+    // line keeps a row, and what is drawn at the cursor's cell is where it is.
+    let count = text.split('\n').count();
+    for wrap in [true, false] {
+        if let Err(e) = stage("editor", || {
+            let mut live = Live::build(&doc, text, 80, wrap, TAB_WIDTH, 0);
+            for line in (0..count).step_by(count / 300 + 1) {
+                live.activate(line);
+                assert!(live.row_count() >= count);
+                let row = live.first_row(line);
+                assert_eq!(live.locate(row), Some((line, 0)));
+                assert_eq!(live.cell_of(Cursor::new(line, 0)), (row, 0));
+                assert_eq!(live.place_at(row, 0), Cursor::new(line, 0));
+                for near in row.saturating_sub(3)..row + 3 {
+                    for column in [0, 7, 40, 79] {
+                        let place = live.place_at(near, column);
+                        assert_eq!(place, place.clamp(text), "row {near} column {column}");
+                    }
+                    let to = Cursor::new(line + 1, 3);
+                    live.selected(near, Cursor::new(line.saturating_sub(1), 2), to);
+                }
             }
-            if let Err(e) = stage("source layout", || {
-                Layout::build(&source, 80, false, false, TAB_WIDTH)
-            }) {
-                problems.push(e);
-            }
+        }) {
+            problems.push(e);
         }
-        Err(e) => problems.push(e),
     }
     problems
 }

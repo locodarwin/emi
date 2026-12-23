@@ -10,7 +10,6 @@
 //! wide characters still resolves correctly; splicing goes through
 //! [`Cursor::byte_offset`], which always lands on a char boundary.
 
-use crate::core::model::{RenderedDoc, Role, Row, Span};
 use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
 
@@ -129,18 +128,6 @@ pub fn move_right(text: &str, cursor: Cursor) -> Cursor {
         return cursor;
     }
     Cursor::new(cursor.line + 1, 0)
-}
-
-/// Down (`delta > 0`) or up, keeping the goal column so that moving through a
-/// short line and back lands where the cursor started. Returns the new cursor
-/// and the goal column to use next time.
-pub fn move_vertical(text: &str, cursor: Cursor, goal: usize, delta: i32) -> (Cursor, usize) {
-    let cursor = cursor.clamp(text);
-    let goal = goal.max(cursor.col);
-    let last = line_count(text).saturating_sub(1);
-    let line = (cursor.line as i32 + delta).clamp(0, last as i32) as usize;
-    let col = goal.min(line_at(text, line).chars().count());
-    (Cursor::new(line, col), goal)
 }
 
 /// Start of the line.
@@ -677,7 +664,10 @@ fn cluster_width(cluster: &str, tab_width: usize) -> usize {
 /// character count, and its width in columns. The cursor is a character
 /// offset and a cell is a column, and a cluster is where the two meet: a
 /// family emoji is five characters, one cluster, two columns.
-fn clusters(line: &str, tab_width: usize) -> impl Iterator<Item = (usize, usize, usize)> + '_ {
+pub(crate) fn clusters(
+    line: &str,
+    tab_width: usize,
+) -> impl Iterator<Item = (usize, usize, usize)> + '_ {
     let mut at = 0usize;
     line.graphemes(true).map(move |cluster| {
         let start = at;
@@ -706,88 +696,15 @@ pub fn char_at_column(line: &str, column: usize, tab_width: usize) -> usize {
     line.chars().count()
 }
 
-/// The display column of a character offset within one line.
-///
-/// This is the inverse of nothing in particular: a cursor at character `col`
-/// is drawn at this column, which is how the caret lands on the right cell
-/// when the line in front of it contains tabs.
-/// The screen columns a characterwise selection covers: the column its first
-/// character starts at, and the column past its last one.
-///
-/// The two cursors arrive in whatever order they were made in, and in
-/// character offsets. Neither is a column once a line holds a tab or a wide
-/// character, and vim's selection includes the character under its far end,
-/// which may be two columns of it. Doing that arithmetic in one place is the
-/// point: the editor paints the selection and the golden screens paint it
-/// again, and the two have to agree.
-pub fn selection_columns(
-    text: &str,
-    start: Cursor,
-    end: Cursor,
-    tab_width: usize,
-) -> ((usize, usize), (usize, usize)) {
-    let (first, far) = if (start.line, start.col) <= (end.line, end.col) {
-        (start, end)
-    } else {
-        (end, start)
-    };
-    let from = display_column(line_at(text, first.line), first.col, tab_width);
-    let to = display_column(line_at(text, far.line), far.col + 1, tab_width);
-    ((first.line, from), (far.line, to))
-}
-
-/// The display column of character offset `col`. An offset inside a
-/// cluster counts the whole cluster: a caret cannot sit between the parts
-/// of one, so it sits after.
+/// The display column of character offset `col` within one line, which is how
+/// the caret lands on the right cell when the line in front of it holds tabs
+/// or wide characters. An offset inside a cluster counts the whole cluster: a
+/// caret cannot sit between the parts of one, so it sits after.
 pub fn display_column(line: &str, col: usize, tab_width: usize) -> usize {
     clusters(line, tab_width)
         .take_while(|&(start, _, _)| start < col)
         .map(|(_, _, width)| width)
         .sum()
-}
-
-/// Build a display document from the raw source, one row per line, for the
-/// editor to paint.
-///
-/// The rows are marked `fixed` on purpose: `Layout`'s soft wrapper rebuilds a
-/// line from whitespace-delimited words joined by single spaces, which would
-/// silently rewrite the author's spacing on screen. An editor has to show the
-/// source verbatim, so long lines pan horizontally (`h`/`l`) instead of
-/// wrapping. Every row therefore maps to exactly one source line and one row,
-/// which also makes the cursor's column land on the cell it names.
-///
-/// Tabs are expanded to spaces here rather than left as literal characters:
-/// a terminal cell is one column wide, so a literal tab would draw as a
-/// single column and quietly disagree with both the cursor and the configured
-/// tab width. The buffer keeps its tabs either way.
-pub fn source_doc(text: &str, tab_width: usize) -> RenderedDoc {
-    let lines: Vec<&str> = text.split('\n').collect();
-    let rows = lines
-        .iter()
-        .enumerate()
-        .map(|(index, line)| Row {
-            spans: if line.is_empty() {
-                Vec::new()
-            } else {
-                vec![Span::new(Role::Plain, expand_tabs(line, tab_width))]
-            },
-            source_line: index + 1,
-            blank: line.is_empty(),
-            fixed: true,
-        })
-        .collect();
-    RenderedDoc {
-        rows,
-        headings: Vec::new(),
-        links: Vec::new(),
-        total_source_lines: lines.len(),
-        source_lines: lines.into_iter().map(str::to_string).collect(),
-        has_frontmatter: false,
-        // The source view indexes nothing: a footnote jump there would be a
-        // jump between two lines of raw markdown, which `/` already does.
-        footnotes: Vec::new(),
-        images: Vec::new(),
-    }
 }
 
 /// Replace tabs with `tab_width` spaces each, leaving everything else alone.
@@ -818,11 +735,9 @@ mod tests {
     use super::{
         Cursor, History, Range, backspace, char_at_column, delete_char_at, delete_forward,
         delete_lines, delete_range, display_column, document_end, document_start, insert_text,
-        is_task_line, line_at, line_count, move_left, move_line_end, move_line_start, move_right,
-        move_vertical, selection_columns, source_doc, toggle_task_line, word_bounds, word_last,
-        word_prev, word_start,
+        is_task_line, line_count, move_left, move_line_end, move_line_start, move_right,
+        toggle_task_line, word_bounds, word_last, word_prev, word_start,
     };
-    use crate::core::model::Role;
 
     #[test]
     fn word_bounds_is_the_run_of_one_class_around_the_cursor() {
@@ -950,89 +865,10 @@ mod tests {
     }
 
     #[test]
-    fn vertical_motion_remembers_the_goal_column() {
-        let text = "abcd\nx\nefgh";
-        // Aim at column 3, but line 1 only has one char.
-        let (short, goal) = move_vertical(text, Cursor::new(0, 3), 0, 1);
-        assert_eq!(short, Cursor::new(1, 1));
-        assert_eq!(goal, 3);
-        // Coming back down returns to column 3.
-        let (back, _) = move_vertical(text, short, goal, 1);
-        assert_eq!(back, Cursor::new(2, 3));
-    }
-
-    #[test]
-    fn vertical_motion_stops_at_the_first_and_last_line() {
-        let text = "ab\ncd";
-        assert_eq!(
-            move_vertical(text, Cursor::new(0, 1), 0, -1).0,
-            Cursor::new(0, 1)
-        );
-        assert_eq!(
-            move_vertical(text, Cursor::new(1, 1), 0, 1).0,
-            Cursor::new(1, 1)
-        );
-    }
-
-    #[test]
     fn line_home_and_end() {
         let text = "hello\nx";
         assert_eq!(move_line_end(text, Cursor::new(0, 0)), Cursor::new(0, 5));
         assert_eq!(move_line_start(Cursor::new(0, 3)), Cursor::new(0, 0));
-    }
-
-    #[test]
-    fn source_doc_gives_one_fixed_row_per_source_line() {
-        let text = "# Title\n\n- [ ] task\n";
-        let doc = source_doc(text, 4);
-        // A trailing newline means a final empty line.
-        assert_eq!(doc.rows.len(), 4);
-        assert_eq!(doc.total_source_lines, 4);
-        for (index, row) in doc.rows.iter().enumerate() {
-            assert!(row.fixed, "editor rows must never soft-wrap");
-            assert_eq!(row.source_line, index + 1);
-        }
-        assert_eq!(doc.rows[0].spans[0].text, "# Title");
-        assert_eq!(doc.rows[0].spans[0].role, Role::Plain);
-        assert!(doc.rows[1].blank);
-    }
-
-    #[test]
-    fn source_doc_preserves_spacing_that_soft_wrap_would_collapse() {
-        // The layout wrapper joins words with one space; the editor must not.
-        let doc = source_doc("a    b\n", 4);
-        let joined: String = doc.rows[0].spans.iter().map(|s| s.text.as_str()).collect();
-        assert_eq!(joined, "a    b");
-    }
-
-    #[test]
-    fn source_doc_shows_the_source_verbatim_apart_from_tab_width() {
-        let text = "  leading\n\tcode\n\nplain";
-        let doc = source_doc(text, 4);
-        // Every non-tab character sits at the same offset it has in the
-        // source, which is what keeps the cursor on the right character.
-        assert_eq!(doc.rows[0].spans[0].text, "  leading");
-        assert_eq!(doc.rows[3].spans[0].text, "plain");
-        // The tab is the one thing that differs: drawn across four columns
-        // rather than the one cell it would otherwise occupy.
-        assert_eq!(doc.rows[1].spans[0].text, "    code");
-        assert_eq!(line_count(text), doc.rows.len());
-        assert_eq!(line_at(text, 1), "\tcode");
-    }
-
-    #[test]
-    fn a_tab_only_line_becomes_blanks() {
-        let doc = source_doc("\t\n\t\t\n", 4);
-        assert_eq!(doc.rows[0].spans[0].text, "    ");
-        assert_eq!(doc.rows[1].spans[0].text, "        ");
-        // Still not blank rows: they hold whitespace the cursor can sit in.
-        assert!(!doc.rows[0].blank);
-    }
-
-    #[test]
-    fn tab_width_one_leaves_a_tab_as_one_column() {
-        let doc = source_doc("\ta", 1);
-        assert_eq!(doc.rows[0].spans[0].text, " a");
     }
 
     #[test]
@@ -1065,41 +901,6 @@ mod tests {
         assert_eq!(char_at_column(line, 4, 4), 1);
         // Past the end is one past the last character.
         assert_eq!(char_at_column(line, 999, 4), line.chars().count());
-    }
-
-    #[test]
-    fn a_selection_is_measured_in_columns_and_past_its_last_character() {
-        let text = "ab\tcd\n你好世界\n";
-        // Plain: from the first character to past the last one.
-        assert_eq!(
-            selection_columns(text, Cursor::new(0, 0), Cursor::new(0, 1), 4),
-            ((0, 0), (0, 2))
-        );
-        // A tab before the far end is worth its width.
-        assert_eq!(
-            selection_columns(text, Cursor::new(0, 0), Cursor::new(0, 3), 4),
-            ((0, 0), (0, 7))
-        );
-        // A wide character at the far end is covered whole, not half.
-        assert_eq!(
-            selection_columns(text, Cursor::new(1, 0), Cursor::new(1, 1), 4),
-            ((1, 0), (1, 4))
-        );
-        // And one before the near end pushes it along.
-        assert_eq!(
-            selection_columns(text, Cursor::new(1, 2), Cursor::new(1, 2), 4),
-            ((1, 4), (1, 6))
-        );
-    }
-
-    #[test]
-    fn a_backwards_selection_is_the_same_selection() {
-        // The anchor and the cursor arrive in whatever order they were made.
-        let text = "hello\n";
-        assert_eq!(
-            selection_columns(text, Cursor::new(0, 3), Cursor::new(0, 1), 4),
-            selection_columns(text, Cursor::new(0, 1), Cursor::new(0, 3), 4)
-        );
     }
 
     #[test]

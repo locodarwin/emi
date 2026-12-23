@@ -14,19 +14,19 @@ use std::path::{Path, PathBuf};
 use emi::app::{help_pages, menu_rows, menu_titles};
 use emi::core::color::Depth;
 use emi::core::config::ThemeName;
-use emi::core::edit::{Cursor, display_column, line_at, selection_columns, source_doc};
+use emi::core::edit::Cursor;
 use emi::core::layout::{ImagePlan, Layout};
 use emi::core::line::Line;
+use emi::core::live::Live;
 use emi::core::md::{Embeds, render, render_in};
 use emi::core::model::Role;
 use emi::core::search::Pattern;
 use emi::core::stats;
 use emi::ui::{
     EditStatus, MenuRow, StatusBar, Theme, edit_status_text, help_box, menu_box, paint,
-    paint_browser, paint_cursor, paint_divider, paint_help, paint_list_overlay, paint_menu,
+    paint_browser, paint_divider, paint_editing, paint_help, paint_list_overlay, paint_menu,
     paint_menu_bar, paint_outline, paint_pane, paint_picker, paint_prompt, paint_save_as,
-    paint_selection, paint_stats, paint_status_bar, paint_tabs, pane_inner, pane_title,
-    save_as_box, status_text,
+    paint_stats, paint_status_bar, paint_tabs, pane_inner, pane_title, save_as_box, status_text,
 };
 use emi::window::{Direction, Window};
 use ratatui::Terminal;
@@ -735,8 +735,9 @@ fn golden_tab_bar() {
     }
 }
 
-/// Capture the editor pane for `source` at the given viewport: raw source
-/// rows, the cursor, and the editor status line.
+/// Capture the editor pane for `source` at the given viewport: the document
+/// with the cursor's line as typed, the selection, the cursor, and the
+/// editor status line. It wraps unless it is panned.
 #[allow(clippy::too_many_arguments)]
 fn capture_editor(
     path: &Path,
@@ -744,30 +745,30 @@ fn capture_editor(
     w: u16,
     h: u16,
     cursor: (usize, usize),
+    selection: Option<((usize, usize), (usize, usize))>,
     scroll: usize,
     x_scroll: usize,
     mode: &str,
     modified: bool,
 ) -> (Vec<String>, Vec<String>) {
-    // Source rows are fixed and never soft-wrap, so the pane width is the only
-    // thing the layout needs.
-    let layout = Layout::build(
-        &source_doc(source, DEFAULT_TAB_WIDTH),
+    let cursor = Cursor::new(cursor.0, cursor.1);
+    let live = Live::build(
+        &render(source),
+        source,
         w as usize,
-        false,
-        false,
+        x_scroll == 0,
         DEFAULT_TAB_WIDTH,
+        cursor.line,
     );
     let theme = Theme::default();
     let content_h = h.saturating_sub(1);
     let content = Rect::new(0, 0, w, content_h);
-    let (line, col) = cursor;
-    let total_lines = source.split('\n').count();
+    let layout = Layout::of(live.rows(scroll, content_h as usize));
     let status = EditStatus {
         mode: if mode == "SELECT" { "SELECT" } else { "EDIT" },
-        line: line + 1,
-        col: col + 1,
-        total_lines,
+        line: cursor.line + 1,
+        col: cursor.col + 1,
+        total_lines: source.split('\n').count(),
         x_scroll,
     };
     capture_with(w, h, |buf, roles| {
@@ -775,17 +776,19 @@ fn capture_editor(
             &layout,
             &theme,
             content,
-            scroll,
+            0,
             x_scroll,
             None,
             buf,
             Some(roles),
         );
-        paint_cursor(
+        paint_editing(
             &theme,
             content,
-            line.saturating_sub(scroll),
-            display_column(line_at(source, line), col, DEFAULT_TAB_WIDTH).saturating_sub(x_scroll),
+            &live,
+            (scroll, x_scroll),
+            cursor,
+            selection.map(|(from, to)| (Cursor::new(from.0, from.1), Cursor::new(to.0, to.1))),
             buf,
             Some(roles),
         );
@@ -833,6 +836,7 @@ fn check_editor(
         w,
         h,
         cursor,
+        None,
         scroll,
         x_scroll,
         mode,
@@ -871,88 +875,6 @@ fn golden_editor_horizontal_pan_and_scroll() {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn capture_editor_with_selection(
-    path: &Path,
-    source: &str,
-    w: u16,
-    h: u16,
-    cursor: (usize, usize),
-    selection: Option<((usize, usize), (usize, usize))>,
-    scroll: usize,
-    x_scroll: usize,
-    mode: &str,
-    modified: bool,
-) -> (Vec<String>, Vec<String>) {
-    let (screen, attr) =
-        capture_editor(path, source, w, h, cursor, scroll, x_scroll, mode, modified);
-    if selection.is_none() {
-        return (screen, attr);
-    }
-    // Re-run the capture with the selection band painted under the cursor, so
-    // the snapshot records both the text and what is selected.
-    let layout = Layout::build(
-        &source_doc(source, DEFAULT_TAB_WIDTH),
-        w as usize,
-        false,
-        false,
-        DEFAULT_TAB_WIDTH,
-    );
-    let theme = Theme::default();
-    let content_h = h.saturating_sub(1);
-    let content = Rect::new(0, 0, w, content_h);
-    let (line, col) = cursor;
-    let total_lines = source.split('\n').count();
-    let status = EditStatus {
-        mode: if mode == "SELECT" { "SELECT" } else { "EDIT" },
-        line: line + 1,
-        col: col + 1,
-        total_lines,
-        x_scroll,
-    };
-    let (start, end) = selection.expect("selection present");
-    // Translated the way the editor translates them, by the same function:
-    // a character offset is not a column, and a harness doing its own
-    // arithmetic here would test the arithmetic instead of the paint.
-    let (start, end) = selection_columns(
-        source,
-        Cursor::new(start.0, start.1),
-        Cursor::new(end.0, end.1),
-        DEFAULT_TAB_WIDTH,
-    );
-    capture_with(w, h, |buf, roles| {
-        paint(
-            &layout,
-            &theme,
-            content,
-            scroll,
-            x_scroll,
-            None,
-            buf,
-            Some(roles),
-        );
-        paint_selection(
-            &theme,
-            content,
-            start,
-            end,
-            scroll,
-            x_scroll,
-            buf,
-            Some(roles),
-        );
-        paint_cursor(
-            &theme,
-            content,
-            line.saturating_sub(scroll),
-            display_column(line_at(source, line), col, DEFAULT_TAB_WIDTH).saturating_sub(x_scroll),
-            buf,
-            Some(roles),
-        );
-        paint_editor_bar(&theme, content_h, path, modified, &status, buf, roles);
-    })
-}
-
-#[allow(clippy::too_many_arguments)]
 fn check_editor_selection(
     key: &str,
     source: &str,
@@ -964,7 +886,7 @@ fn check_editor_selection(
     x_scroll: usize,
     mode: &str,
 ) {
-    let (screen, attr) = capture_editor_with_selection(
+    let (screen, attr) = capture_editor(
         Path::new("notes.md"),
         source,
         w,
@@ -1008,9 +930,9 @@ fn golden_editor_selection() {
     );
 }
 
-/// A selection over text whose characters are not one column each. The
-/// editor translates both ends through `selection_columns`; before it did,
-/// the highlight sat beside the characters it covered.
+/// A selection over text whose characters are not one column each. Before the
+/// editor turned both ends into columns, the highlight sat beside the
+/// characters it covered.
 #[test]
 fn golden_editor_selection_over_wide_text() {
     let source = "a\t日本語 and more\nplain second line\n";

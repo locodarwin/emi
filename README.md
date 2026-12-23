@@ -4,8 +4,8 @@
 
 emi renders a markdown file the way it is meant to be read - headings,
 emphasis, lists, tables, callouts, math, footnotes, syntax-highlighted code -
-and `Enter` drops you straight into the raw source to edit it. It is a reader
-first: what fills the screen is your document, not a frame around it.
+and goes on rendering while you edit it: only the line you are typing shows
+its markdown. It is a reader first: what fills the screen is your document, not a frame around it.
 
 [![tests](https://github.com/locodarwin/emi/actions/workflows/test.yml/badge.svg)](https://github.com/locodarwin/emi/actions/workflows/test.yml)
 
@@ -53,7 +53,8 @@ prefer.
 - **Wikilinks and transclusion.** `L` follows a link; `![[note]]` on a line of
   its own pulls that file in behind a gutter, and `![[note#Heading]]` pulls in
   one section.
-- **Editing** in the raw source with the keys every editor has: arrows,
+- **Editing** with the page rendered around you, live: press `Enter` after
+  `# Title` and it is a heading. The keys are the ones every editor has: arrows,
   `Shift` to select, `Ctrl-C`/`X`/`V`, `Ctrl-Z`. No modes. Undo and redo per
   file, explicit saves.
 - **Getting around**: tabs, splits with `Tab` to move between them, an
@@ -126,7 +127,7 @@ all of it.
 | `Alt-Z` `Alt-M` `Alt-I` | wrap, frontmatter, reveal the next image's path |
 | `F10`, `Alt-F`..`Alt-H` | the menus: File Edit View Go Window Help |
 | `Space` | tick the first task checkbox in view, and save |
-| `Enter` `F2` `Ctrl-E` | edit the source |
+| `Enter` `F2` `Ctrl-E` | edit the file |
 | `Ctrl-?` | help: every key and command, in a window of four pages |
 | `Ctrl-Q` | quit |
 
@@ -156,8 +157,9 @@ false` in the config gives the terminal its own text selection back.
 
 ## Writing
 
-`Enter` takes you from the reader into the source at the line you were
-looking at. `Esc` brings you back. There is nothing to learn first: type.
+`Enter` starts editing at the line you were looking at. `Esc` brings you back.
+There is nothing to learn first: type. The page stays rendered as you go, and
+the line the cursor is on shows its markdown.
 
 | Key | Does |
 | --- | --- |

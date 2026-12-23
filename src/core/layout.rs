@@ -235,6 +235,15 @@ impl Layout {
         }
     }
 
+    /// Rows laid out already, to paint as they are.
+    pub fn of(rows: Vec<LayoutRow>) -> Layout {
+        Layout {
+            rows,
+            images: Vec::new(),
+            first_display: Vec::new(),
+        }
+    }
+
     /// The first display row produced for a logical row.
     pub fn display_row_for_logical(&self, logical: usize) -> Option<usize> {
         self.first_display.get(logical).copied()
@@ -259,7 +268,7 @@ fn is_frontmatter_content(row: &crate::core::model::Row) -> bool {
 
 /// Word-wrap `spans` into display rows of at most `width` columns. Rows that
 /// already fit are returned untouched.
-fn wrap_row(spans: &[Span], width: usize) -> Vec<Vec<Span>> {
+pub(crate) fn wrap_row(spans: &[Span], width: usize) -> Vec<Vec<Span>> {
     if spans.is_empty() {
         return vec![Vec::new()];
     }

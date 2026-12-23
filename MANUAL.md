@@ -99,7 +99,7 @@ markup.
 | `PgUp`, `PgDn` | scroll one page |
 | `Home`, `End` | top and bottom of the document |
 | `Left`, `Right` | pan code and tables sideways (see below) |
-| `Enter`, `F2`, `Ctrl-E` | edit the source, at the line at the top of the window |
+| `Enter`, `F2`, `Ctrl-E` | edit, at the line at the top of the window |
 | `Ctrl-F` | find in this file; `F3` and `Shift-F3` next and previous |
 | `Ctrl-T` | hide or show the outline panel |
 | `Ctrl-Up`, `Ctrl-Down` | previous and next heading |
@@ -265,10 +265,23 @@ expression: it runs over every file in the tree on every keystroke.
 
 ## Editing
 
-`Enter`, `F2` or `Ctrl-E` from the reader drops into the source at the line
-you were looking at. `Esc`, `F2` or `Ctrl-E` from the editor returns to the
-reader, which re-renders the document from the buffer. Nothing is written to
-disk until you ask.
+`Enter`, `F2` or `Ctrl-E` from the reader starts editing at the line you were
+looking at. `Esc`, `F2` or `Ctrl-E` from the editor returns to the reader.
+Nothing is written to disk until you ask.
+
+**The page renders as you type.** The line the cursor is on shows its
+markdown, `# Title` or `**bold**`, in the colors it will have; every other
+line looks as it does in the reader. Move off a line, with `Enter`, an arrow
+or a click, and it renders. Every line of the file keeps a line on screen, so
+blank lines are all there and nothing jumps: the fences around a code block
+are blank until the cursor is inside it, and a line that renders to nothing,
+such as a link definition, is shown as typed. A click on rendered text puts
+the cursor at the character clicked. In a file of more than 4,000 lines the
+effect of a line on the lines around it shows once the cursor leaves it.
+
+Long lines wrap, and `Up` and `Down` move by the lines on screen. With wrap
+off (`Alt-Z`, here as in the reader) they run past the edge and the window
+follows the cursor sideways.
 
 The editor has one state. Typing inserts; there is no mode to enter first and
 none to leave. The status bar reads `EDIT`, or `SELECT` while something is
@@ -280,7 +293,7 @@ selected.
 | `Enter`, `Tab` | break the line, insert a tab |
 | `Shift-Tab` | go to the previous window |
 | `Backspace`, `Delete` | delete before or under the cursor, or the selection |
-| arrows | move |
+| arrows | move; `Alt-Z` turns wrap on or off |
 | `Home`, `End` | start and end of the line |
 | `Ctrl-Home`, `Ctrl-End` | start and end of the file |
 | `PgUp`, `PgDn` | move a page |
@@ -434,7 +447,7 @@ file; most have a key already.
 | `:cross-file-search` | `Ctrl-G` | search every file in the tree |
 | `:help` | `Ctrl-?` | every key and command, in a window of four pages |
 | `:menu` | `F10` | the menus, opened at File |
-| `:edit` | `Enter` | edit the source |
+| `:edit` | `Enter` | edit the file |
 | `:read` | `Esc` | back to the rendered view |
 | `:undo`, `:redo` | `Ctrl-Z`, `Ctrl-Y` | undo, redo |
 | `:paste` | `Ctrl-V` | paste at the cursor |
