@@ -18,7 +18,9 @@ lunch line, so that one shows its markdown:
 ![The same page being edited: only the line with the cursor shows its markdown](screenshots/edit.png)
 
 <details>
-<summary>More: two files side by side, and the light theme</summary>
+<summary>More: the file menu, two files side by side, and the light theme</summary>
+
+![The Files panel with a file's menu open: open, new file, rename, cut, copy, paste, delete](screenshots/files.png)
 
 ![Two files side by side, one being read and one being edited](screenshots/windows.png)
 
