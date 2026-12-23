@@ -1849,6 +1849,7 @@ replaces the frame of milestone 12 and the shared edges of milestone 16.
   `narrower`. A config that names an old one is refused with its name.
 - **Overlays and menus keep a box**, since they lie over the text; their
   titles moved to the left to match.
+- **`install.sh`**, as Olly and Molly have, also asked for that day.
 
 ## Open items
 

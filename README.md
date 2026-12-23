@@ -67,6 +67,25 @@ prefer.
 
 ## Install
 
+```sh
+curl -fsSL https://raw.githubusercontent.com/locodarwin/emi/main/install.sh | sh
+```
+
+It downloads the source, compiles it, installs `emi` to `~/.local/bin` and puts
+that directory on your `PATH` if it isn't there already. It needs a C compiler
+and never runs `sudo`; if your machine has no Rust, or an older one, it uses a
+temporary copy and removes it afterwards. Run it again to update. To remove
+emi, delete `~/.local/bin/emi`.
+
+While this repository is private the same script comes through the GitHub CLI,
+signed in to an account that can read it:
+
+```sh
+gh api repos/locodarwin/emi/contents/install.sh -H 'Accept: application/vnd.github.raw' | sh
+```
+
+### From a clone
+
 You need Rust 1.88 or newer (emi is edition 2024 and uses let-chains).
 
 ```sh
