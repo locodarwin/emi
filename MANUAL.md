@@ -10,6 +10,7 @@ a test fails if a command in emi's table is missing from this file.
 ```sh
 emi notes.md             # open a file
 emi a.md b.md c.md       # open several, one tab each; the last is focused
+emi plan.md              # not there yet: start it
 emi                      # reopen the session saved by :save-session
 emi --help               # every key and command, briefly (Ctrl-? inside emi)
 emi --version            # or -V
@@ -27,6 +28,10 @@ The theme defaults to the config file's, and the flag beats the file.
 `untitled.md` until its first save, which asks for its name; opening another
 file before typing anything replaces it. If a session has been saved, `emi`
 reopens that instead: the same files, windows and cursors.
+
+A name that is not there yet starts that file: it opens empty, ready to type
+in, and `Ctrl-S` makes it. Quitting without typing leaves nothing behind. The
+folder has to be there already.
 
 A file that is not valid UTF-8 is refused with a message naming it. A file
 with CRLF line endings reads fine; the editor keeps the endings it finds.

@@ -435,7 +435,7 @@ impl App {
     /// The file in the focused window, if it is one on disk.
     fn current_file(&self) -> Option<PathBuf> {
         let buffer = self.active_buffer();
-        (!buffer.key.as_os_str().is_empty()).then(|| buffer.key.clone())
+        (buffer.named && !buffer.fresh).then(|| buffer.key.clone())
     }
 
     pub(super) fn paint_files(&self, theme: &Theme, area: Rect, buf: &mut ratatui::buffer::Buffer) {

@@ -462,7 +462,8 @@ emi - read and write markdown in the terminal
 
 Usage: emi [--theme <name>] [file.md ...]
 
-With no file, emi starts a new one, or reopens the session saved by
+A file that is not there is started, and made when it is saved. With no
+file, emi starts a new one, or reopens the session saved by
 `:save-session` - the same files, windows and cursors - if there is one.
 
 Options:
@@ -610,6 +611,9 @@ pub struct Buffer {
     /// `new` until its first save: `path` is then only where it would go,
     /// and nothing may be written there without asking.
     pub named: bool,
+    /// Whether it has a name and nothing is there yet: one the command line
+    /// named, until its first save.
+    pub fresh: bool,
     pub text: String,
     pub doc: RenderedDoc,
     /// The text as it was last read from or written to disk. The buffer is
@@ -646,6 +650,23 @@ fn embeds_for(path: &Path, root: &Path) -> md::Embeds {
     }
 }
 
+/// The folder a file is in, or would be, as it really is. `None` when there
+/// is no such folder, or the path is a folder's own.
+fn real_folder(path: &Path) -> Option<PathBuf> {
+    if path.as_os_str().to_string_lossy().ends_with('/') {
+        return None;
+    }
+    let folder = path.parent()?;
+    let folder = if folder.as_os_str().is_empty() {
+        Path::new(".")
+    } else {
+        folder
+    };
+    std::fs::canonicalize(folder)
+        .ok()
+        .filter(|path| path.is_dir())
+}
+
 /// A file's text. What is not text is said to be just that, on its first few
 /// bytes, rather than after reading a film into memory.
 fn read_text(path: &Path) -> Result<String, String> {
@@ -678,6 +699,7 @@ impl Buffer {
             root: root.to_path_buf(),
             key,
             named: true,
+            fresh: false,
             stale: false,
             saved: text.clone(),
             text,
@@ -685,6 +707,23 @@ impl Buffer {
             modified: false,
             history: History::new(),
         })
+    }
+
+    /// Open `path`, or start it when nothing is there: an empty file with that
+    /// name, which its first save makes.
+    fn open_or_start(path: &Path, root: &Path) -> Result<Self, String> {
+        let missing =
+            std::fs::symlink_metadata(path).is_err_and(|err| err.kind() == io::ErrorKind::NotFound);
+        if !missing {
+            return Self::open_in(path, root);
+        }
+        let folder = real_folder(path)
+            .ok_or_else(|| format!("cannot start {}: no such folder", path.display()))?;
+        let name = path.file_name().unwrap_or_default();
+        let mut buffer = Self::unnamed(path.to_path_buf(), root);
+        buffer.key = folder.join(name);
+        (buffer.named, buffer.fresh) = (true, true);
+        Ok(buffer)
     }
 
     /// An empty file that is not on disk, to be called `path` unless its
@@ -696,6 +735,7 @@ impl Buffer {
             root: root.to_path_buf(),
             key: PathBuf::new(),
             named: false,
+            fresh: false,
             stale: false,
             saved: String::new(),
             text: String::new(),
@@ -1007,10 +1047,13 @@ impl App {
             None => std::fs::canonicalize(path)
                 .ok()
                 .and_then(|resolved| resolved.parent().map(Path::to_path_buf))
+                .or_else(|| real_folder(path))
                 .unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."))),
         };
-        let buffer = Buffer::open_in(path, &root)?;
-        Ok(Self::on(buffer, root, config))
+        let buffer = Buffer::open_or_start(path, &root)?;
+        let mut app = Self::on(buffer, root, config);
+        app.write_if_fresh();
+        Ok(app)
     }
 
     /// A workspace on a new file, in the editor: what `emi` by itself opens.
@@ -1026,6 +1069,14 @@ impl App {
         let mut app = Self::on(buffer, root, config);
         app.set_mode(Mode::Edit);
         app
+    }
+
+    /// A file that is not there yet is one to write, not to read.
+    fn write_if_fresh(&mut self) {
+        if self.active_buffer().fresh {
+            self.set_mode(Mode::Edit);
+            self.status_message = Some("a new file, there once you save it".to_string());
+        }
     }
 
     /// The workspace with one buffer in one window.
@@ -1118,7 +1169,8 @@ impl App {
     }
 
     /// Open several files from the command line. The first must open; a later
-    /// file that fails to read is skipped rather than aborting the session.
+    /// one that cannot be read is said so rather than aborting the session.
+    /// One that is not there is started.
     pub fn open_many(paths: &[PathBuf]) -> Result<Self, String> {
         Self::open_many_with(paths, Config::default())
     }
@@ -1130,7 +1182,19 @@ impl App {
         };
         let mut app = Self::open_with(first, config.clone())?;
         for path in paths.iter().skip(1) {
-            let _ = app.open_path(path, 80);
+            let opened = match Buffer::open_or_start(path, &app.root) {
+                Ok(buffer) if buffer.fresh && app.view_showing(path).is_none() => {
+                    app.buffers.push(buffer);
+                    app.show_in_new_view(app.buffers.len() - 1, 80);
+                    app.write_if_fresh();
+                    Ok(())
+                }
+                Ok(_) => app.open_path(path, 80).map(|_| ()),
+                Err(why) => Err(why),
+            };
+            if let Err(why) = opened {
+                app.status_message = Some(why);
+            }
         }
         Ok(app)
     }
@@ -3186,11 +3250,17 @@ impl App {
         let session = self.capture_session(width, height);
         match config::save_session(&session, &path) {
             Ok(()) => {
-                self.status_message = Some(if self.buffers.iter().all(|buffer| buffer.named) {
-                    format!("session saved to {}", file_name(&path))
-                } else {
-                    "session saved, without the new files that have no name yet".to_string()
-                });
+                self.status_message = Some(
+                    if self
+                        .buffers
+                        .iter()
+                        .all(|buffer| buffer.named && !buffer.fresh)
+                    {
+                        format!("session saved to {}", file_name(&path))
+                    } else {
+                        "session saved, without the new files that are not saved yet".to_string()
+                    },
+                );
                 true
             }
             Err(err) => {
@@ -3537,9 +3607,28 @@ impl App {
         }
         let text = self.buffers[buffer_index].text.clone();
         let path = self.buffers[buffer_index].path.clone();
-        if let Err(err) = std::fs::write(&path, &text) {
-            self.status_message = Some(format!("cannot write {}: {err}", path.display()));
+        let written = if self.buffers[buffer_index].fresh {
+            // Something may have put a file there since, and it is not ours.
+            std::fs::File::create_new(&path)
+                .and_then(|mut file| io::Write::write_all(&mut file, text.as_bytes()))
+        } else {
+            std::fs::write(&path, &text)
+        };
+        if let Err(err) = written {
+            self.status_message = Some(if err.kind() == io::ErrorKind::AlreadyExists {
+                format!(
+                    "{} is there now: F12 saves by another name",
+                    file_name(&path)
+                )
+            } else {
+                format!("cannot write {}: {err}", path.display())
+            });
             return false;
+        }
+        if self.buffers[buffer_index].fresh {
+            let buffer = &mut self.buffers[buffer_index];
+            buffer.fresh = false;
+            buffer.key = std::fs::canonicalize(&path).unwrap_or(path.clone());
         }
         self.buffers[buffer_index].saved = text;
         self.buffers[buffer_index].sync_modified();
@@ -3606,7 +3695,7 @@ impl App {
         let saved = &mut self.buffers[buffer];
         saved.key = std::fs::canonicalize(&path).unwrap_or(key);
         saved.path = path;
-        saved.named = true;
+        (saved.named, saved.fresh) = (true, false);
         saved.saved = text;
         saved.sync_modified();
         // Its links, embeds and pictures are looked for from its folder,
@@ -9270,6 +9359,56 @@ After
         let results = app.picker.as_ref().unwrap().results.clone();
         assert_eq!(results.len(), 1, "a.md has no b of its own: {results:?}");
         assert!(results[0].ends_with("sub/b.md"));
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn naming_a_file_that_is_not_there_starts_it_and_the_save_makes_it() {
+        let root = temp_tree(&["a.md"]);
+        let new = root.join("plan.md");
+        let mut app = App::open(&new).expect("open");
+        assert!(app.is_editing() && app.active_buffer().text.is_empty());
+        assert_eq!(app.root, std::fs::canonicalize(&root).unwrap());
+        assert!(!app.any_modified() && !new.exists());
+        // Quitting without a word leaves nothing behind.
+        assert!(app.close_active() && !new.exists());
+        app.insert_char('x');
+        assert!(app.save_active() && app.save_as.is_none());
+        assert_eq!(std::fs::read_to_string(&new).unwrap(), "x");
+        // From then on it is a file like any other.
+        app.insert_char('y');
+        assert!(app.save_active());
+        assert_eq!(std::fs::read_to_string(&new).unwrap(), "xy");
+        assert_eq!(app.view_showing(&new), Some(0));
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn a_started_file_does_not_write_over_one_that_turned_up() {
+        let root = temp_tree(&["a.md"]);
+        let new = root.join("plan.md");
+        let mut app = App::open(&new).expect("open");
+        app.insert_char('x');
+        std::fs::write(&new, "theirs").unwrap();
+        assert!(!app.save_active());
+        assert_eq!(std::fs::read_to_string(&new).unwrap(), "theirs");
+        assert!(app.any_modified());
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn several_names_open_what_is_there_and_start_what_is_not() {
+        let root = temp_tree(&["a.md"]);
+        let paths = [root.join("a.md"), root.join("b.md"), root.join("b.md")];
+        let app = App::open_many(&paths).expect("open");
+        assert_eq!(app.views.len(), 2, "the same new file is one tab");
+        assert!(app.active_buffer().fresh && app.is_editing());
+        // A folder that is not there is still an error, and named.
+        let Err(why) = App::open(&root.join("no/such.md")) else {
+            panic!("there is no folder for it");
+        };
+        assert!(why.contains("no such folder"), "{why}");
+        assert!(App::open(&root.join("folder/")).is_err());
         let _ = std::fs::remove_dir_all(root);
     }
 
