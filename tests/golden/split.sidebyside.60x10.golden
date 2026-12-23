@@ -1,23 +1,23 @@
 SIZE=60x10
 SCREEN:
  a.md │ b.md                                                
-┌─────────── a.md ───────────┬─────────── b.md ────────────┐
-│Prose that fills the width  │Prose that fills the width of│
-│of its pane and keeps going │its pane and keeps going past│
-│past the point where a      │the point where a reader     │
-│reader would want to know   │would want to know which     │
-│which document it is.       │document it is.              │
-│                            │                             │
-│                            │                             │
-└─ Ln 1/1  |  100%  |  wrap ─┴─ Ln 1/1  |  100%  |  wrap ──┘
+▌ a.md                       │  b.md                        
+                             │                              
+  Prose that fills the       │  Prose that fills the width  
+  width of its pane and      │  of its pane and keeps       
+  keeps going past the       │  going past the point where  
+  point where a reader       │  a reader would want to      
+  would want to know which   │  know which document it is.  
+  document it is.            │                              
+ READ  a.md                        wrap    Ln 1 of 1    All 
 ATTRS:
 AAAAAAaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
-++++++++++++SSSSSS++++++++++++||||||||||||||||||||||||||||||
-+..........................+++.............................|
-+...........................++.............................|
-+......................+++++++........................||||||
-+.........................++++........................||||||
-+.....................++++++++...............|||||||||||||||
-++++++++++++++++++++++++++++++||||||||||||||||||||||||||||||
-++++++++++++++++++++++++++++++||||||||||||||||||||||||||||||
-++++++++++++++++++++++++++++++||||||||||||||||||||||||||||||
++SSSSSSSSSSSSSSSSSSSSSSSSSSSS|hhhhhhhhhhhhhhhhhhhhhhhhhhhhhh
+.............................|..............................
+.............................|..............................
+.............................|..............................
+.............................|..............................
+.............................|..............................
+.............................|..............................
+.............................|..............................
+rrrrrr_____________________________hhhhhhhhhhhhhhhhhhhhhhhh_

@@ -1,6 +1,6 @@
 SIZE=48x7
 SCREEN:
-┌─────────────────── Links ────────────────────┐
+┌─ Links ──────────────────────────────────────┐
 │docs  →  docs/a.md                            │
 │the note  →  Note Name                        │
 │↗  https://example.com                        │
@@ -8,7 +8,7 @@ SCREEN:
 │                                              │
 └──────────────────────────────────────────────┘
 ATTRS:
-++++++++++++++++++++SSSSSSS+++++++++++++++++++++
+++SSSSSSS+++++++++++++++++++++++++++++++++++++++
 +kkkkkkkkkkkkkkkkkk+++++++++++++++++++++++++++++
 +kkkkkkkkkkkkkkkkkkkkkk+++++++++++++++++++++++++
 +KKKKKKKKKKKKKKKKKKKKKK+++++++++++++++++++++++++

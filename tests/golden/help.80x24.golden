@@ -1,7 +1,7 @@
 SIZE=80x24
 SCREEN:
 One                                                                             
-  ┌────────────────────────────────── Help ──────────────────────────────────┐  
+  ┌─ Help ───────────────────────────────────────────────────────────────────┐  
 Tw│  Everywhere   Reading   Editing   Commands                               │  
   ├──────────────────────────────────────────────────────────────────────────┤  
 Te│ Ctrl-Q                quit, asking about unsaved changes                 │  
@@ -18,15 +18,15 @@ Si│ Ctrl-R                find and replace                                   �
   │ Ctrl-W                close the window                                   │  
   │ Alt-S, Alt-R          split below, split to the right                    │  
   │ F10, Alt-F .. Alt-H   the menus: File Edit View Go Window Help           │  
-  │ F6, Shift-F6          next, previous window                              │  
+  │ Alt + an arrow        the window that way, the outline too               │  
+  │ Alt-Shift + an arrow  move the window's edge that way                    │  
   │ Alt-O                 close every other window                           │  
-  │ Alt-=, Alt--          the window taller, shorter                         │  
-  │ Alt-., Alt-,          the window wider, narrower                         │  
-  └───────────── Left/Right page · Up/Down scroll · Esc closes ──────────────┘  
+  │ Alt-0                 every window the same size                         │  
+  └─ Left/Right page · Up/Down scroll · Esc closes ──────────────────────────┘  
                                                                                 
 ATTRS:
 111.............................................................................
-..+++++++++++++++++++++++++++++++++++SSSSSS+++++++++++++++++++++++++++++++++++..
+..++SSSSSS++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++..
 22++SSSSSSSSSSSS+.........+.........+..........+++++++++++++++++++++++++++++++..
 ..++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++..
 ..++........................................................................++..

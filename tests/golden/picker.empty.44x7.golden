@@ -1,6 +1,6 @@
 SIZE=44x7
 SCREEN:
-┌───────── type to filter files… ──────────┐
+┌─ type to filter files… ──────────────────┐
 │notes/emi.md                              │
 │notes/roadmap.md                          │
 │docs/readme-notes.md                      │
@@ -8,7 +8,7 @@ SCREEN:
 │                                          │
 └──────────────────────────────────────────┘
 ATTRS:
-++++++++++SSSSSSSSSSSSSSSSSSSSSSS+++++++++++
+++SSSSSSSSSSSSSSSSSSSSSSS+++++++++++++++++++
 +QQQQQQQQQQQQ+++++++++++++++++++++++++++++++
 +pppppppppppppppp+++++++++++++++++++++++++++
 +pppppppppppppppppppp+++++++++++++++++++++++

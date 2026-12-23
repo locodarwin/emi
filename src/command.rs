@@ -17,7 +17,7 @@
 //! be the same word in all three places.
 
 use crate::app::{App, Mode, SplitMode};
-use crate::window::{Axis, Direction, Grow};
+use crate::window::{Direction, Side};
 
 /// What running a command did.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -53,13 +53,15 @@ pub enum Command {
     SplitRight,
     CloseWindow,
     KeepOnly,
-    NextWindow,
-    PreviousWindow,
+    FocusLeft,
+    FocusRight,
+    FocusUp,
+    FocusDown,
+    ResizeLeft,
+    ResizeRight,
+    ResizeUp,
+    ResizeDown,
     Equalize,
-    Taller,
-    Shorter,
-    Wider,
-    Narrower,
     // -- reading --
     ScrollDown,
     ScrollUp,
@@ -226,46 +228,58 @@ pub const TABLE: &[Spec] = &[
         keys: "Alt-O",
     },
     Spec {
-        command: Command::NextWindow,
-        name: "next-window",
-        description: "Focus the next window",
-        keys: "F6",
+        command: Command::FocusLeft,
+        name: "focus-left",
+        description: "Go to the window on the left",
+        keys: "Alt-Left",
     },
     Spec {
-        command: Command::PreviousWindow,
-        name: "previous-window",
-        description: "Focus the previous window",
-        keys: "Shift-F6",
+        command: Command::FocusRight,
+        name: "focus-right",
+        description: "Go to the window on the right",
+        keys: "Alt-Right",
+    },
+    Spec {
+        command: Command::FocusUp,
+        name: "focus-up",
+        description: "Go to the window above",
+        keys: "Alt-Up",
+    },
+    Spec {
+        command: Command::FocusDown,
+        name: "focus-down",
+        description: "Go to the window below",
+        keys: "Alt-Down",
+    },
+    Spec {
+        command: Command::ResizeLeft,
+        name: "resize-left",
+        description: "Move the window's edge left",
+        keys: "Alt-Shift-Left",
+    },
+    Spec {
+        command: Command::ResizeRight,
+        name: "resize-right",
+        description: "Move the window's edge right",
+        keys: "Alt-Shift-Right",
+    },
+    Spec {
+        command: Command::ResizeUp,
+        name: "resize-up",
+        description: "Move the window's edge up",
+        keys: "Alt-Shift-Up",
+    },
+    Spec {
+        command: Command::ResizeDown,
+        name: "resize-down",
+        description: "Move the window's edge down",
+        keys: "Alt-Shift-Down",
     },
     Spec {
         command: Command::Equalize,
         name: "equalize",
         description: "Make every window the same size",
         keys: "Alt-0",
-    },
-    Spec {
-        command: Command::Taller,
-        name: "taller",
-        description: "Make the focused window taller",
-        keys: "Alt-=",
-    },
-    Spec {
-        command: Command::Shorter,
-        name: "shorter",
-        description: "Make the focused window shorter",
-        keys: "Alt--",
-    },
-    Spec {
-        command: Command::Wider,
-        name: "wider",
-        description: "Make the focused window wider",
-        keys: "Alt-.",
-    },
-    Spec {
-        command: Command::Narrower,
-        name: "narrower",
-        description: "Make the focused window narrower",
-        keys: "Alt-,",
     },
     Spec {
         command: Command::ScrollDown,
@@ -337,13 +351,13 @@ pub const TABLE: &[Spec] = &[
         command: Command::NextHeading,
         name: "next-heading",
         description: "Jump to the next heading",
-        keys: "Alt-Down",
+        keys: "Ctrl-Down",
     },
     Spec {
         command: Command::PreviousHeading,
         name: "previous-heading",
         description: "Jump to the previous heading",
-        keys: "Alt-Up",
+        keys: "Ctrl-Up",
     },
     Spec {
         command: Command::Search,
@@ -641,28 +655,36 @@ impl Command {
                 app.keep_only();
                 Outcome::Done
             }
-            Command::NextWindow => {
-                app.focus_window(1);
+            Command::FocusLeft => {
+                app.focus_toward(Side::Left);
                 Outcome::Done
             }
-            Command::PreviousWindow => {
-                app.focus_window(-1);
+            Command::FocusRight => {
+                app.focus_toward(Side::Right);
                 Outcome::Done
             }
-            Command::Taller => {
-                app.resize_window(Axis::Height, Grow::Increase);
+            Command::FocusUp => {
+                app.focus_toward(Side::Up);
                 Outcome::Done
             }
-            Command::Shorter => {
-                app.resize_window(Axis::Height, Grow::Decrease);
+            Command::FocusDown => {
+                app.focus_toward(Side::Down);
                 Outcome::Done
             }
-            Command::Wider => {
-                app.resize_window(Axis::Width, Grow::Increase);
+            Command::ResizeLeft => {
+                app.resize_window(Side::Left);
                 Outcome::Done
             }
-            Command::Narrower => {
-                app.resize_window(Axis::Width, Grow::Decrease);
+            Command::ResizeRight => {
+                app.resize_window(Side::Right);
+                Outcome::Done
+            }
+            Command::ResizeUp => {
+                app.resize_window(Side::Up);
+                Outcome::Done
+            }
+            Command::ResizeDown => {
+                app.resize_window(Side::Down);
                 Outcome::Done
             }
             Command::Equalize => {
@@ -898,13 +920,15 @@ mod tests {
         Command::SplitRight,
         Command::CloseWindow,
         Command::KeepOnly,
-        Command::NextWindow,
-        Command::PreviousWindow,
+        Command::FocusLeft,
+        Command::FocusRight,
+        Command::FocusUp,
+        Command::FocusDown,
+        Command::ResizeLeft,
+        Command::ResizeRight,
+        Command::ResizeUp,
+        Command::ResizeDown,
         Command::Equalize,
-        Command::Taller,
-        Command::Shorter,
-        Command::Wider,
-        Command::Narrower,
         Command::ScrollDown,
         Command::ScrollUp,
         Command::PageDown,

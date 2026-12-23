@@ -229,10 +229,15 @@ const SLOTS: &[Role] = &[
     Role::Prompt,
     Role::OutlineItem,
     Role::OutlineActive,
+    Role::OutlineCurrent,
     Role::Diagnostic,
     Role::StatusLine,
     Role::Border,
     Role::BorderFocus,
+    Role::PaneTitle,
+    Role::StatusBar,
+    Role::ModeRead,
+    Role::ModeEdit,
     Role::Tab,
     Role::TabActive,
     Role::Picker,
@@ -284,10 +289,15 @@ fn slot(role: Role) -> Option<usize> {
         Role::Prompt => Role::Prompt,
         Role::OutlineItem => Role::OutlineItem,
         Role::OutlineActive => Role::OutlineActive,
+        Role::OutlineCurrent => Role::OutlineCurrent,
         Role::Diagnostic => Role::Diagnostic,
         Role::StatusLine => Role::StatusLine,
         Role::Border => Role::Border,
         Role::BorderFocus => Role::BorderFocus,
+        Role::PaneTitle => Role::PaneTitle,
+        Role::StatusBar => Role::StatusBar,
+        Role::ModeRead => Role::ModeRead,
+        Role::ModeEdit => Role::ModeEdit,
         Role::Tab => Role::Tab,
         Role::TabActive => Role::TabActive,
         Role::Picker => Role::Picker,
@@ -355,12 +365,17 @@ const MOCHA: &[Spec] = &[
     Spec::fg_bold(0x89dceb),            // TableHeader
     Spec::on(0x11111b, 0xf9e2af),       // Match
     Spec::on(0x11111b, 0x89b4fa),       // Prompt
-    Spec::fg(0x89b4fa),                 // OutlineItem
+    Spec::fg(0x7f849c),                 // OutlineItem
     Spec::on_bold(0x11111b, 0x89b4fa),  // OutlineActive
+    Spec::on(0xcdd6f4, 0x25262f),       // OutlineCurrent
     Spec::fg(0xf38ba8),                 // Diagnostic
     Spec::on_bold(0xcdd6f4, 0x45475a),  // StatusLine
-    Spec::fg(0x585b70),                 // Border
+    Spec::fg(0x45475a),                 // Border
     Spec::fg(0x89b4fa),                 // BorderFocus
+    Spec::on(0x7f849c, 0x25262f),       // PaneTitle
+    Spec::on(0xcdd6f4, 0x25262f),       // StatusBar
+    Spec::on_bold(0x11111b, 0x89b4fa),  // ModeRead
+    Spec::on_bold(0x11111b, 0xa6e3a1),  // ModeEdit
     Spec::fg(0x6c7086),                 // Tab
     Spec::on_bold(0x11111b, 0x89b4fa),  // TabActive
     Spec::plain(),                      // Picker
@@ -428,12 +443,17 @@ const LATTE: &[Spec] = &[
     Spec::fg_bold(0x179299),            // TableHeader
     Spec::on(0x4c4f69, 0xf9e2af),       // Match
     Spec::on(0x4c4f69, 0x1e66f5),       // Prompt
-    Spec::fg(0x1e66f5),                 // OutlineItem
+    Spec::fg(0x6c6f85),                 // OutlineItem
     Spec::on_bold(0x4c4f69, 0xb4befe),  // OutlineActive
+    Spec::on(0x4c4f69, 0xe6e9ef),       // OutlineCurrent
     Spec::fg(0xd20f39),                 // Diagnostic
-    Spec::on_bold(0x4c4f69, 0xdce0e8),  // StatusLine
+    Spec::on_bold(0x4c4f69, 0xccd0da),  // StatusLine
     Spec::fg(0xbcc0cc),                 // Border
     Spec::fg(0x1e66f5),                 // BorderFocus
+    Spec::on(0x6c6f85, 0xe6e9ef),       // PaneTitle
+    Spec::on(0x4c4f69, 0xe6e9ef),       // StatusBar
+    Spec::on_bold(0x4c4f69, 0xb4befe),  // ModeRead
+    Spec::on_bold(0xffffff, 0x40a02b),  // ModeEdit
     Spec::fg(0x9ca0b0),                 // Tab
     Spec::on_bold(0x4c4f69, 0xb4befe),  // TabActive
     Spec::plain(),                      // Picker
@@ -508,10 +528,16 @@ const MINIMAL: &[Spec] = &[
     Spec::reversed(),           // Prompt
     Spec::plain(),              // OutlineItem
     Spec::reversed(),           // OutlineActive
+    Spec::bold(),               // OutlineCurrent
     Spec::fg_bold(0xffffff),    // Diagnostic
     Spec::reversed(),           // StatusLine
     Spec::plain(),              // Border
     Spec::bold(),               // BorderFocus
+    // A line from edge to edge, which is what parts two stacked windows.
+    Spec::underlined(0xffffff), // PaneTitle
+    Spec::reversed(),           // StatusBar
+    Spec::reversed(),           // ModeRead
+    Spec::reversed(),           // ModeEdit
     Spec::italic(),             // Tab
     Spec::reversed(),           // TabActive
     Spec::plain(),              // Picker

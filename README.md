@@ -11,7 +11,7 @@ first: what fills the screen is your document, not a frame around it.
 
 ```text
 +------------------------------------------------------------------------+
-| notes.md                                                               |
+|▌ notes.md                                                              |
 |Project notes                                                           |
 |                                                                        |
 |A paragraph with emphasis, strong, inline code and a link,              |
@@ -34,7 +34,7 @@ first: what fills the screen is your document, not a frame around it.
 |}                                                                       |
 |                                                                        |
 |────────────────────────────────────────────────────────────────────────|
-|notes.md  |  Ln 1/24  |  0%  |  wrap                                    |
+| READ  notes.md                             wrap    Ln 1 of 24    Top   |
 +------------------------------------------------------------------------+
 ```
 
@@ -56,10 +56,9 @@ prefer.
 - **Editing** in the raw source with the keys every editor has: arrows,
   `Shift` to select, `Ctrl-C`/`X`/`V`, `Ctrl-Z`. No modes. Undo and redo per
   file, explicit saves.
-- **Getting around**: tabs (the row shows with two or more), splits sharing one edge, every window in its own box, an outline
-  panel on the right, a fuzzy file picker, a
-  file browser, regex search in one file or literal search across all of
-  them, and replace-all.
+- **Getting around**: tabs, splits with `Alt` and an arrow to move between
+  them, an outline on the right, a fuzzy file picker, a file browser, regex
+  search in one file or literal search across all of them, and replace-all.
 - **Export** to one standalone HTML file, or to PDF through whichever
   converter your machine already has.
 - **Configurable** theme, wrap, tab width, outline, pictures and
@@ -108,7 +107,7 @@ all of it.
 | --- | --- |
 | arrows, `PgUp` `PgDn`, `Home` `End` | scroll; `Left` `Right` pan code and tables |
 | `Ctrl-F` | find; `F3` `Shift-F3` next and previous |
-| `Ctrl-T` | hide or show the outline panel, on the right from the start; `F6` puts the keys in it; `Alt-Up` `Alt-Down` step through headings |
+| `Ctrl-T` | hide or show the outline panel, on the right from the start; `Alt-Right` puts the keys in it; `Ctrl-Up` `Ctrl-Down` step through headings |
 | `Ctrl-L` | the document's links |
 | `Ctrl-R` | replace across every open file |
 | `Ctrl-N`, `Ctrl-O`, `Ctrl-S`, `F12` | new file, open, save, save as |
@@ -121,7 +120,7 @@ all of it.
 
 The mouse works too: the wheel scrolls whatever the pointer is over, a click
 follows a link or ticks a checkbox, a click on a window or a tab focuses it,
-the border between two side-by-side windows can be dragged, a click picks a
+the line between two side-by-side windows can be dragged, a click picks a
 row in any list and a page in the help, and in the editor a drag selects
 text, a double-click a word and a triple-click a line. `mouse =
 false` in the config gives the terminal its own text selection back.
@@ -133,7 +132,8 @@ false` in the config gives the terminal its own text selection back.
 | `Tab` `Shift-Tab`, `Ctrl-PgDn` `Ctrl-PgUp` | next or previous tab |
 | `Alt-1`..`Alt-9` | go to that tab |
 | `Alt-S` / `Alt-R` | split below / to the right |
-| `F6` / `Shift-F6` | focus the next / previous window |
+| `Alt` + an arrow | go to the window on that side, the outline included |
+| `Alt-Shift` + an arrow | move the window's edge that way |
 | `Ctrl-W` | close this window |
 | `Ctrl-O` | open a file by typing part of its name |
 | `Alt-B` | open a file by walking the folders |

@@ -269,13 +269,7 @@ pub fn paint_tabs(
     }
 }
 
-/// Draw the column between two side-by-side windows.
-///
-/// Without it the left pane's text and the right pane's touch wherever prose
-/// fills both widths, and two documents read as one. A stacked split needs
-/// A window's content: its rectangle less the box drawn around it, one
-/// cell each side. The one function that knows the frame's thickness; the
-/// painter, the mouse, the scroll heights and the overlays all ask it.
+/// What is inside a box: its rectangle less the line drawn around it.
 pub fn inner(area: Rect) -> Rect {
     Rect::new(
         area.x.saturating_add(1),
@@ -285,156 +279,208 @@ pub fn inner(area: Rect) -> Rect {
     )
 }
 
+/// A window's content: its rectangle less the title strip along its top and
+/// the margin around its text, which gives way in a window with no room for
+/// it. The one function that knows either; the painter, the mouse and the
+/// scroll heights all ask it.
+pub fn pane_inner(area: Rect) -> Rect {
+    let margin = pane_margin(area.width);
+    let top = (1 + u16::from(area.height >= 8)).min(area.height);
+    Rect::new(
+        area.x + margin,
+        area.y + top,
+        area.width - 2 * margin,
+        area.height - top,
+    )
+}
+
+fn pane_margin(width: u16) -> u16 {
+    match width {
+        0..=7 => 0,
+        8..=15 => 1,
+        _ => 2,
+    }
+}
+
+/// Paint a window's title strip along the top of `area`, and return the
+/// window's content rectangle. The strip of the window that has the keys is
+/// lit, with a mark at its start.
+pub fn paint_pane(
+    theme: &Theme,
+    area: Rect,
+    title: &str,
+    focused: bool,
+    buf: &mut Buffer,
+    mut roles: Option<&mut Vec<Vec<Role>>>,
+) -> Rect {
+    if area.width == 0 || area.height == 0 {
+        return pane_inner(area);
+    }
+    let role = if focused {
+        Role::StatusLine
+    } else {
+        Role::PaneTitle
+    };
+    let style = theme.style(role);
+    let width = area.width as usize;
+    buf.set_stringn(area.x, area.y, " ".repeat(width), width, style);
+    mark_row(&mut roles, area.y as usize, area.x as usize, width, role);
+    if focused {
+        let mark = theme.style(Role::BorderFocus);
+        let mark = Style {
+            fg: mark.fg.or(style.fg),
+            ..style
+        };
+        buf.set_stringn(area.x, area.y, "\u{258c}", 1, mark);
+        mark_row(
+            &mut roles,
+            area.y as usize,
+            area.x as usize,
+            1,
+            Role::BorderFocus,
+        );
+    }
+    let indent = pane_margin(area.width).max(1);
+    let room = area.width.saturating_sub(2 * indent) as usize;
+    buf.set_stringn(
+        area.x + indent.min(area.width - 1),
+        area.y,
+        title,
+        room,
+        style,
+    );
+    pane_inner(area)
+}
+
+/// Draw the column between two side-by-side windows.
+pub fn paint_divider(
+    theme: &Theme,
+    area: Rect,
+    buf: &mut Buffer,
+    mut roles: Option<&mut Vec<Vec<Role>>>,
+) {
+    let style = theme.style(Role::Border);
+    for y in area.top()..area.bottom() {
+        buf.set_stringn(area.x, y, "\u{2502}", 1, style);
+        mark_row(&mut roles, y as usize, area.x as usize, 1, Role::Border);
+    }
+}
+
+/// The bar along the bottom of the screen: what the focused window is doing,
+/// its file, and where it is. A message takes the file's place, and the
+/// whole bar if it needs it; a file name gives way to where it is, since its
+/// window says it too.
+#[derive(Debug, Clone, Copy)]
+pub struct StatusBar<'a> {
+    /// `READ`, `EDIT` or `SELECT`.
+    pub mode: &'a str,
+    pub editing: bool,
+    pub name: &'a str,
+    pub message: Option<&'a str>,
+    pub detail: &'a str,
+}
+
+pub fn paint_status_bar(
+    theme: &Theme,
+    area: Rect,
+    bar: &StatusBar,
+    buf: &mut Buffer,
+    mut roles: Option<&mut Vec<Vec<Role>>>,
+) {
+    if area.width == 0 || area.height == 0 {
+        return;
+    }
+    let width = area.width as usize;
+    let mut set = |x: usize, text: &str, role: Role| {
+        let room = width.saturating_sub(x);
+        if room > 0 {
+            let x = area.x + x as u16;
+            buf.set_stringn(x, area.y, text, room, theme.style(role));
+            let len = UnicodeWidthStr::width(text).min(room);
+            mark_row(&mut roles, area.y as usize, x as usize, len, role);
+        }
+    };
+    set(0, &" ".repeat(width), Role::StatusBar);
+    let mode = format!(" {} ", bar.mode);
+    let role = if bar.editing {
+        Role::ModeEdit
+    } else {
+        Role::ModeRead
+    };
+    set(0, &mode, role);
+    let from = mode.chars().count() + 1;
+    // A column at the right edge, and two between the text and the detail.
+    let detail_at = width.checked_sub(UnicodeWidthStr::width(bar.detail) + 1);
+    let room = detail_at.map_or(0, |at| at.saturating_sub(from + 2));
+    let text = bar.message.unwrap_or(bar.name);
+    let fits = UnicodeWidthStr::width(text) <= room;
+    if fits || bar.message.is_some() {
+        set(from, text, Role::StatusBar);
+    }
+    if let Some(at) = detail_at
+        && at > from
+        && (fits || bar.message.is_none())
+    {
+        set(at, bar.detail, Role::PaneTitle);
+    }
+}
+
 /// Draw a single-line box around `area` with `title` set into its top edge
-/// and `hint` into its bottom edge, both centered and cut to the edge, and
-/// return the content rectangle inside it. The focused window's box is
-/// `BorderFocus`, every other `Border`; the title of a focused box is
-/// `StatusLine`, so the eye finds the window that has the keys. A pane too
-/// small for a box gets what fits of one.
+/// and `hint` into its bottom edge, both at the left and cut to the edge,
+/// and return the content rectangle inside it. What an overlay is drawn in.
 pub fn paint_box(
     theme: &Theme,
     area: Rect,
     title: &str,
     hint: &str,
-    focused: bool,
     buf: &mut Buffer,
     mut roles: Option<&mut Vec<Vec<Role>>>,
 ) -> Rect {
     if area.width == 0 || area.height == 0 {
         return inner(area);
     }
-    let role = if focused {
-        Role::BorderFocus
-    } else {
-        Role::Border
-    };
-    let border = theme.style(role);
-    let right = area.x + area.width - 1;
+    let border = theme.style(Role::BorderFocus);
+    let width = area.width as usize;
     let bottom = area.y + area.height - 1;
-    // A frame cell joins onto a box glyph already in the cell - two
-    // side-by-side windows share an edge, the outline shares the tree's -
-    // by the union of their arms, and the focused box's style wins the
-    // shared cell whichever painted last. Anything else in the cell is
-    // painted over.
-    // A one-row box is a bottom edge: what a status row is when there is
-    // no room for more.
+    // A one-row box is a bottom edge.
     for y in area.y..=bottom {
-        let (left_glyph, right_glyph, fill) = if y == bottom {
+        let (left, right, fill) = if y == bottom {
             ("\u{2514}", "\u{2518}", "\u{2500}")
         } else if y == area.y {
             ("\u{250c}", "\u{2510}", "\u{2500}")
         } else {
             ("\u{2502}", "\u{2502}", " ")
         };
-        for x in area.x..=right {
-            let glyph = if x == area.x {
-                left_glyph
-            } else if x == right {
-                right_glyph
-            } else {
-                fill
-            };
-            if join_frame_cell(buf, x, y, glyph, border, focused) {
-                mark_row(&mut roles, y as usize, x as usize, 1, role);
-            }
+        let row = format!("{left}{}{right}", fill.repeat(width.saturating_sub(2)));
+        buf.set_stringn(area.x, y, row, width, border);
+        mark_row(
+            &mut roles,
+            y as usize,
+            area.x as usize,
+            width,
+            Role::BorderFocus,
+        );
+    }
+    // A stroke of the line, then the text; the corner stays whatever it is.
+    let edge = width.saturating_sub(3);
+    let mut set_into_edge = |text: &str, y: u16, role: Role| {
+        if edge == 0 || text.is_empty() {
+            return;
         }
+        let shown: String = format!(" {text} ").chars().take(edge).collect();
+        buf.set_stringn(area.x + 2, y, &shown, edge, theme.style(role));
+        let len = shown.chars().count();
+        mark_row(&mut roles, y as usize, area.x as usize + 2, len, role);
+    };
+    if area.height > 1 {
+        set_into_edge(title, area.y, Role::StatusLine);
     }
-    // The edge between the corners is where a title or a hint can go.
-    let edge = (area.width as usize).saturating_sub(2);
-    let mut set_into_edge =
-        |text: &str, y: u16, style: Style, role: Role, roles: &mut Option<&mut Vec<Vec<Role>>>| {
-            if edge == 0 || text.is_empty() {
-                return;
-            }
-            let shown: String = text.chars().take(edge).collect();
-            let len = shown.chars().count();
-            let x = area.x + 1 + ((edge - len) / 2) as u16;
-            buf.set_stringn(x, y, &shown, edge, style);
-            mark_row(roles, y as usize, x as usize, len, role);
-        };
-    if !title.is_empty() && area.height > 1 {
-        let (style, role) = if focused {
-            (theme.style(Role::StatusLine), Role::StatusLine)
-        } else {
-            (border, role)
-        };
-        set_into_edge(&format!(" {title} "), area.y, style, role, &mut roles);
-    }
-    if !hint.is_empty() {
-        set_into_edge(&format!(" {hint} "), bottom, border, role, &mut roles);
-    }
+    set_into_edge(hint, bottom, Role::BorderFocus);
     inner(area)
 }
 
-/// Paint one frame cell, joining onto a box glyph already there. Returns
-/// whether this box's role now owns the cell: it does unless an unfocused
-/// box joined onto a cell a focused one drew, whose style is kept.
-fn join_frame_cell(
-    buf: &mut Buffer,
-    x: u16,
-    y: u16,
-    glyph: &str,
-    style: Style,
-    focused: bool,
-) -> bool {
-    let cell = &buf[(x, y)];
-    let (symbol, style, owned) = match (box_arms(cell.symbol()), box_arms(glyph)) {
-        (Some(have), Some(want)) if have != want || !focused => {
-            let style = if focused { style } else { cell.style() };
-            (box_glyph(have | want), style, focused)
-        }
-        _ => (glyph, style, true),
-    };
-    buf.set_stringn(x, y, symbol, 1, style);
-    owned
-}
-
-const ARM_UP: u8 = 1;
-const ARM_DOWN: u8 = 2;
-const ARM_LEFT: u8 = 4;
-const ARM_RIGHT: u8 = 8;
-
-/// The arms of a light box-drawing glyph, or `None` for anything else.
-fn box_arms(glyph: &str) -> Option<u8> {
-    Some(match glyph {
-        "\u{2500}" => ARM_LEFT | ARM_RIGHT,
-        "\u{2502}" => ARM_UP | ARM_DOWN,
-        "\u{250c}" => ARM_DOWN | ARM_RIGHT,
-        "\u{2510}" => ARM_DOWN | ARM_LEFT,
-        "\u{2514}" => ARM_UP | ARM_RIGHT,
-        "\u{2518}" => ARM_UP | ARM_LEFT,
-        "\u{251c}" => ARM_UP | ARM_DOWN | ARM_RIGHT,
-        "\u{2524}" => ARM_UP | ARM_DOWN | ARM_LEFT,
-        "\u{252c}" => ARM_DOWN | ARM_LEFT | ARM_RIGHT,
-        "\u{2534}" => ARM_UP | ARM_LEFT | ARM_RIGHT,
-        "\u{253c}" => ARM_UP | ARM_DOWN | ARM_LEFT | ARM_RIGHT,
-        _ => return None,
-    })
-}
-
-/// The glyph with exactly these arms. A set no glyph has - one arm, or
-/// none - is drawn as the nearest line, which cannot arise from joining
-/// two frames but keeps the function total.
-fn box_glyph(arms: u8) -> &'static str {
-    match arms {
-        a if a == ARM_LEFT | ARM_RIGHT => "\u{2500}",
-        a if a == ARM_UP | ARM_DOWN => "\u{2502}",
-        a if a == ARM_DOWN | ARM_RIGHT => "\u{250c}",
-        a if a == ARM_DOWN | ARM_LEFT => "\u{2510}",
-        a if a == ARM_UP | ARM_RIGHT => "\u{2514}",
-        a if a == ARM_UP | ARM_LEFT => "\u{2518}",
-        a if a == ARM_UP | ARM_DOWN | ARM_RIGHT => "\u{251c}",
-        a if a == ARM_UP | ARM_DOWN | ARM_LEFT => "\u{2524}",
-        a if a == ARM_DOWN | ARM_LEFT | ARM_RIGHT => "\u{252c}",
-        a if a == ARM_UP | ARM_LEFT | ARM_RIGHT => "\u{2534}",
-        a if a == ARM_UP | ARM_DOWN | ARM_LEFT | ARM_RIGHT => "\u{253c}",
-        a if a & (ARM_UP | ARM_DOWN) != 0 => "\u{2502}",
-        _ => "\u{2500}",
-    }
-}
-
 /// A window's title: the file name, with `[+]` in front while the buffer
-/// holds unsaved edits. In the top edge of its box.
+/// holds unsaved edits.
 pub fn pane_title(path: &Path, modified: bool) -> String {
     let name = path
         .file_name()
@@ -447,9 +493,8 @@ pub fn pane_title(path: &Path, modified: bool) -> String {
     }
 }
 
-/// The reader's status: source line, page percent, wrap state and the pan.
-/// In the bottom edge of the window's box; `height` is the content rows,
-/// which the percent is measured against.
+/// Where the reader is: the wrap state, the source line at the top of the
+/// window, and how far down the page that is. `height` is the content rows.
 pub fn status_text(
     layout: &Layout,
     scroll: usize,
@@ -465,29 +510,36 @@ pub fn status_text(
         .max()
         .unwrap_or(0);
     let max_scroll = layout.rows.len().saturating_sub(height);
-    let pct = scroll
-        .saturating_mul(100)
-        .checked_div(max_scroll)
-        .unwrap_or(100);
+    let place = match scroll {
+        _ if max_scroll == 0 => "All".to_string(),
+        0 => "Top".to_string(),
+        _ if scroll >= max_scroll => "End".to_string(),
+        _ => format!("{}%", scroll * 100 / max_scroll),
+    };
     let wrap_state = if wrap { "wrap" } else { "no wrap" };
-    let mut text = format!("Ln {top_line}/{total_lines}  |  {pct}%  |  {wrap_state}");
-    if x_scroll > 0 {
-        text.push_str(&format!("  |  x{x_scroll}"));
-    }
-    text
+    let pan = pan_text(x_scroll);
+    format!("{wrap_state}{pan}    Ln {top_line} of {total_lines}    {place}")
 }
 
-/// The editor's status: cursor position, the line's width, the state
-/// (`EDIT` or `SELECT`) and the pan. In the bottom edge of the box.
+/// Where the editor is: the cursor's line and column, and how many lines
+/// there are.
 pub fn edit_status_text(status: &EditStatus) -> String {
-    let mut text = format!(
-        "Ln {}/{}  |  {}/{}  |  {}",
-        status.line, status.total_lines, status.col, status.line_width, status.mode,
-    );
-    if status.x_scroll > 0 {
-        text.push_str(&format!("  |  x{}", status.x_scroll));
+    let pan = pan_text(status.x_scroll);
+    let lines = status.total_lines;
+    let unit = if lines == 1 { "line" } else { "lines" };
+    format!(
+        "Ln {}, Col {}{pan}    {lines} {unit}",
+        status.line, status.col
+    )
+}
+
+/// How far a window is panned to the right, when it is.
+fn pan_text(x_scroll: usize) -> String {
+    if x_scroll == 0 {
+        String::new()
+    } else {
+        format!("    pan {x_scroll}")
     }
-    text
 }
 
 // -- the menu bar -----------------------------------------------------------
@@ -592,8 +644,8 @@ pub fn menu_box(screen: Rect, bar_y: u16, titles: &[&str], index: usize, rows: &
         .max()
         .unwrap_or(0) as u16
         + if has_checks(rows) { 2 } else { 0 };
-    let width = (widest + 4).min(screen.width.max(4));
-    let height = (rows.len() as u16 + 2).min(screen.height.saturating_sub(bar_y + 1).max(3));
+    let width = (widest + 4).min(screen.width);
+    let height = (rows.len() as u16 + 2).min(screen.height.saturating_sub(bar_y + 1));
     let x = (screen.x + start).min(screen.x + screen.width.saturating_sub(width));
     Rect::new(x, bar_y + 1, width, height)
 }
@@ -628,7 +680,7 @@ pub fn paint_menu(
         return;
     }
     clear_overlay_rows(buf, area, area.height);
-    let inner = paint_box(theme, area, "", "", true, buf, roles.as_deref_mut());
+    let inner = paint_box(theme, area, "", "", buf, roles.as_deref_mut());
     let width = inner.width as usize - 2;
     let height = inner.height as usize;
     let start = menu_start(rows.len(), selection, height);
@@ -749,7 +801,7 @@ pub fn paint_list_overlay(
             buf[(x, y)].reset();
         }
     }
-    let inner = paint_box(theme, area, title, status, true, buf, roles.as_deref_mut());
+    let inner = paint_box(theme, area, title, status, buf, roles.as_deref_mut());
     if inner.width == 0 || inner.height == 0 {
         return;
     }
@@ -856,10 +908,6 @@ pub struct EditStatus {
     pub col: usize,
     /// 1-based count of lines in the buffer.
     pub total_lines: usize,
-    /// Char width of the cursor's own line, shown after the column.
-    pub line_width: usize,
-    /// Whether the buffer holds edits not yet written to disk.
-    pub modified: bool,
     /// The active horizontal pan, when the cursor is off the left edge.
     pub x_scroll: usize,
 }
@@ -1063,10 +1111,10 @@ pub fn outline_start(len: usize, selection: usize, avail: usize) -> usize {
         .min(len.saturating_sub(avail))
 }
 
-/// Paint the outline panel: a box titled `title`, the headings inside,
-/// indented by level, the selected one in `OutlineActive`, the list
-/// scrolled only as far as keeps the selection in view. `focused` says
-/// whether the keys are the panel's, which the box shows.
+/// Paint the outline panel: a window titled `title` holding the headings,
+/// indented by level, the list scrolled only as far as keeps the selection
+/// in view. `focused` says whether the keys are the panel's, which its title
+/// strip and the selected heading both show.
 #[allow(clippy::too_many_arguments)]
 pub fn paint_outline(
     theme: &Theme,
@@ -1081,7 +1129,7 @@ pub fn paint_outline(
     if area.width == 0 || area.height == 0 {
         return;
     }
-    let inner = paint_box(theme, area, title, "", focused, buf, roles.as_deref_mut());
+    let inner = paint_pane(theme, area, title, focused, buf, roles.as_deref_mut());
     if headings.is_empty() || inner.width == 0 || inner.height == 0 {
         return;
     }
@@ -1098,15 +1146,19 @@ pub fn paint_outline(
         for ch in heading.text.chars().take(max_text) {
             text.push(ch);
         }
-        let role = if i == selection {
-            Role::OutlineActive
-        } else {
-            Role::OutlineItem
+        let role = match (i == selection, focused) {
+            (true, true) => Role::OutlineActive,
+            (true, false) => Role::OutlineCurrent,
+            (false, _) => Role::OutlineItem,
         };
-        let line = format!("{indent_str}{text}");
         let y = inner.y + row_y as u16;
-        buf.set_stringn(inner.x, y, &line, width, theme.style(role));
-        mark_row(&mut roles, y as usize, inner.x as usize, width, role);
+        let style = theme.style(role);
+        // The selection is a bar, a column into the margin at each end.
+        let air = u16::from(i == selection && inner.x > area.x);
+        let bar = width + 2 * air as usize;
+        buf.set_stringn(inner.x - air, y, " ".repeat(bar), bar, style);
+        buf.set_stringn(inner.x, y, format!("{indent_str}{text}"), width, style);
+        mark_row(&mut roles, y as usize, (inner.x - air) as usize, bar, role);
     }
 }
 
@@ -1176,15 +1228,7 @@ pub fn paint_save_as(
         (true, None) => "Enter saves, Esc cancels",
         (true, Some(_)) => "y replaces it, n goes back",
     };
-    let inner = paint_box(
-        theme,
-        area,
-        "Save as",
-        hint,
-        true,
-        buf,
-        roles.as_deref_mut(),
-    );
+    let inner = paint_box(theme, area, "Save as", hint, buf, roles.as_deref_mut());
     if inner.width < 3 || inner.height == 0 {
         return;
     }
@@ -1443,7 +1487,6 @@ pub fn paint_help(
         } else {
             status
         },
-        true,
         buf,
         roles.as_deref_mut(),
     );
@@ -1516,7 +1559,7 @@ fn paint_overlay_lines(
         }
     }
     let title = lines.first().map(String::as_str).unwrap_or("");
-    let inner = paint_box(theme, area, title, status, true, buf, roles.as_deref_mut());
+    let inner = paint_box(theme, area, title, status, buf, roles.as_deref_mut());
     let width = inner.width as usize;
     let style = theme.style(Role::Plain);
     for (i, line) in lines.iter().skip(1).take(inner.height as usize).enumerate() {
@@ -1841,62 +1884,47 @@ mod tests {
     }
 
     #[test]
-    fn two_boxes_sharing_a_column_draw_one_edge_with_junctions() {
-        use super::paint_box;
-        let theme = Theme::default();
-        let area = Rect::new(0, 0, 21, 5);
-        let mut buf = Buffer::empty(area);
-        // The left box is focused and painted first; the right one is not
-        // and overlaps its last column.
-        paint_box(&theme, Rect::new(0, 0, 11, 5), "", "", true, &mut buf, None);
-        paint_box(
-            &theme,
-            Rect::new(10, 0, 11, 5),
-            "",
-            "",
-            false,
-            &mut buf,
-            None,
-        );
-        let col =
-            |x: u16| -> Vec<String> { (0..5).map(|y| buf[(x, y)].symbol().to_string()).collect() };
-        assert_eq!(col(10), vec!["┬", "│", "│", "│", "┴"]);
-        assert_eq!(col(0), vec!["┌", "│", "│", "│", "└"]);
-        assert_eq!(col(20), vec!["┐", "│", "│", "│", "┘"]);
-        let focus = theme.style(Role::BorderFocus).fg;
-        assert_eq!(
-            buf[(10, 2)].style().fg,
-            focus,
-            "the focused box's style wins the shared edge"
-        );
-        assert_ne!(buf[(20, 2)].style().fg, focus);
+    fn a_menu_stays_on_the_screen_whatever_its_size() {
+        // On three rows its box hung one below the last, and drawing it
+        // panicked.
+        let titles = ["File", "Edit"];
+        let row = super::MenuRow::Item {
+            label: "Open",
+            keys: "Ctrl-O",
+            check: None,
+        };
+        let rows = [row; 5];
+        for width in 1..20u16 {
+            for height in 1..9u16 {
+                let screen = Rect::new(0, 0, width, height);
+                let area = super::menu_box(screen, 0, &titles, 1, &rows);
+                let mut buf = Buffer::empty(screen);
+                super::paint_menu(&Theme::default(), area, &rows, 0, &mut buf, None);
+            }
+        }
+    }
 
-        // Painted the other way round the focused style still wins, and a
-        // stacked pair beside a tall box meets it with ├.
-        let mut buf = Buffer::empty(area);
-        paint_box(
-            &theme,
-            Rect::new(10, 0, 11, 3),
-            "",
-            "",
-            false,
-            &mut buf,
-            None,
-        );
-        paint_box(
-            &theme,
-            Rect::new(10, 2, 11, 3),
-            "",
-            "",
-            false,
-            &mut buf,
-            None,
-        );
-        paint_box(&theme, Rect::new(0, 0, 11, 5), "", "", true, &mut buf, None);
-        let col =
-            |x: u16| -> Vec<String> { (0..5).map(|y| buf[(x, y)].symbol().to_string()).collect() };
-        assert_eq!(col(10), vec!["┬", "│", "├", "│", "┴"]);
-        assert_eq!(buf[(10, 1)].style().fg, focus);
-        assert_eq!(col(20), vec!["┐", "│", "┤", "│", "┘"]);
+    #[test]
+    fn the_status_bar_gives_a_message_room_and_a_name_none_it_needs() {
+        let bar = |width: u16, message: Option<&str>| -> String {
+            let area = Rect::new(0, 0, width, 1);
+            let mut buf = Buffer::empty(area);
+            let status = super::StatusBar {
+                mode: "READ",
+                editing: false,
+                name: "notes.md",
+                message,
+                detail: "Ln 1 of 9",
+            };
+            super::paint_status_bar(&Theme::default(), area, &status, &mut buf, None);
+            (0..width)
+                .map(|x| buf[(x, 0)].symbol().to_string())
+                .collect()
+        };
+        assert_eq!(bar(30, None), " READ  notes.md     Ln 1 of 9 ");
+        assert_eq!(bar(20, None), " READ     Ln 1 of 9 ");
+        assert_eq!(bar(30, Some("wrote it")), " READ  wrote it     Ln 1 of 9 ");
+        assert_eq!(bar(20, Some("wrote notes.md")), " READ  wrote notes.m");
+        assert_eq!(bar(4, None), " REA");
     }
 }

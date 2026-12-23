@@ -62,7 +62,7 @@ Planned shape, mirrors what Molly proved out.
 - **Layout is its own layer (added Milestone 2).** `core/layout` turns the parsed rows into per-width display rows: it applies word-boundary soft wrap, marks rows that must not wrap (code, tables, rules, frontmatter) so `ui` pans them horizontally, and keeps a map from each display row back to its source line for the status line and diagnostics. `ui` and `app` talk to the layout, not to the raw document rows.
 - **Parser.** comrak (0.56, `default-features = false`): GFM plus footnotes, tables, task lists, strikethrough, alerts/callouts, wiki links and math out of the box, and source positions on every node. Chosen over pulldown-cmark during Milestone 1 because it hands us a tree with offsets instead of an event stream to rebuild.
 - **Semantic roles, not colors.** The renderer resolves roles (heading level, emphasis, code, link, blockquote, callout, table, metadata) through a theme to 16/256/truecolor based on terminal detection.
-- **Buffer, view, session.** A buffer is a file, a view is a pane onto one, a session is open files plus layout plus cursor positions. Tabs and splits live on the same window tree, one view per leaf, status line per window, tab bar per screen. **Milestone 16:** side-by-side boxes share one edge; the tab bar shows only with two or more tabs.
+- **Buffer, view, session.** A buffer is a file, a view is a pane onto one, a session is open files plus layout plus cursor positions. Tabs and splits live on the same window tree, one view per leaf, one status bar and one tab bar per screen. **Milestone 21:** no boxes; each window has a title strip, a divider stands between two side by side, and the tab bar shows only while a tab has no window.
 - **Editing.** Raw source editing over the same buffer the renderer reads, with two keymaps, per-buffer undo, and an explicit save model.
 
 ## Conventions
@@ -1821,6 +1821,34 @@ when typed by itself on a line. default: new file."
 - **An untouched new file gives its window to the next file opened**, so it
   is not left behind as an empty tab. One with text in it, or in a second
   window, stays.
+
+### Milestone 21 - Title strips, and arrows between windows
+
+**Asked by Shawn on 2026-12-22**, with a screenshot of an empty file beside
+the outline: "I do not like the way the windows look - propose something that
+looks better, and also a sane keybind for switching panes. F6 as a pane
+switcher is random and stupid", then "redo the keybinds if there isn't a sane
+one available". He was shown today's look beside two others, one keeping the
+borders and one without, and said "B is the winner, roll with that". This
+replaces the frame of milestone 12 and the shared edges of milestone 16.
+
+- **A window is a title strip and its text** (`ui::paint_pane`), with a
+  margin of two columns and a row that gives way in a small window
+  (`ui::pane_inner`). The focused strip is lit and starts with a mark. A
+  divider has a column of its own between two windows side by side.
+- **One status bar** along the bottom, for the window that has the keys. The
+  messages, the search bar, the `:` line and the questions moved there from
+  the window's last row, where they covered the text.
+- **`Alt` and an arrow** goes to the nearest window that way, the outline
+  included (`App::focus_toward`, `Side::reach`), from the reader and the
+  editor. `Alt-Shift` and an arrow moves the window's edge that way.
+  Headings moved to `Ctrl-Up` and `Ctrl-Down` to make room. `F6`, `Alt-=`,
+  `Alt--`, `Alt-.` and `Alt-,` are free.
+- **The commands follow the keys**: `focus-*` and `resize-*` replace
+  `next-window`, `previous-window`, `taller`, `shorter`, `wider` and
+  `narrower`. A config that names an old one is refused with its name.
+- **Overlays and menus keep a box**, since they lie over the text; their
+  titles moved to the left to match.
 
 ## Open items
 

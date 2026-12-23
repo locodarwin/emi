@@ -42,35 +42,42 @@ terminal is handed back the way it was found.
 ## The screen
 
 ```
-  File   Edit   View   Go   Window   Help                       ← menu bar: Alt-letter or F10
- notes.md │ other.md                                           ← tab bar: shown with two or more tabs
-┌───────── notes.md ─────────┬──────── other.md ──────────┬─── Outline ───┐
-│Heading                     │Other file                  │Heading        │
-│                            │                            │  Second       │
-│Prose, wrapped to the       │  • a list, two columns in  │  Third        │
-│window's width.             │                            │               │
-└── Ln 1/40  |  0%  |  wrap ─┴─ Ln 12/90  |  13%  |  wrap ┴───────────────┘
+  File   Edit   View   Go   Window   Help         ← menu bar: Alt-letter or F10
+▌ notes.md                 │  other.md            │  Outline
+                           │                      │
+  Heading                  │  Other file          │  Heading
+                           │                      │    Second
+  Prose, wrapped to the    │    • a list, two     │    Third
+  window's width.          │      columns in      │
+                           │                      │
+ READ  notes.md                             wrap    Ln 1 of 40    Top
 ```
 
-Every window is drawn in its own **box**. The top edge carries the file
-name, with `[+]` in front while it holds unsaved edits; the bottom edge
-carries the status: the source line at the top of the window over the file's
-line count, how far down the file that is, and `wrap` when soft wrap is on.
-In the editor the bottom edge shows the cursor's line and column over the
-line's width, and `EDIT`, or `SELECT` while something is selected. The box of
-the window that has the keys is bright; the others are dim.
+Every window starts with a **title strip**: the file name, with `[+]` in front
+while it holds unsaved edits. The strip of the window that has the keys is lit,
+with a mark at its start; the others are dim. A thin line stands between two
+windows side by side.
 
-A transient message, such as `wrote notes.md`, appears on the focused window's
-last content row until the next key, or, while an overlay is open, in the
-overlay's bottom edge.
+The **status bar** is the bottom row, and speaks for the window that has the
+keys. It starts with `READ`, `EDIT`, or `SELECT` while something is selected,
+then the file name. At the right the reader shows `wrap` when soft wrap is on,
+the source line at the top of the window, and how far down the page that is
+(`All` when it all fits); the editor shows the cursor's line and column and
+how many lines there are.
 
-The **outline** stands in its own box down the right of the screen; see
+A transient message, such as `wrote notes.md`, takes the file name's place
+until the next key, or, while an overlay is open, sits in the overlay's bottom
+edge. The search bar, the `:` line and the questions emi asks take the whole
+row while they are up.
+
+The **outline** is the window down the right of the screen; see
 [The outline](#the-outline). The **menu bar** is the top row; see
 [The menus](#the-menus).
 
-The **tab bar** lists every view, and shows only while there are two or more
-of them: one tab's name is already in its box. Two windows on one file are
-two tabs with the same name. The active tab is highlighted.
+A **tab bar** appears under the menus while some open file is not in a window,
+and lists every view; otherwise each name is already on a title strip. Two
+windows on one file are two tabs with the same name. The active tab is
+highlighted.
 
 ## Reading
 
@@ -95,7 +102,7 @@ markup.
 | `Enter`, `F2`, `Ctrl-E` | edit the source, at the line at the top of the window |
 | `Ctrl-F` | find in this file; `F3` and `Shift-F3` next and previous |
 | `Ctrl-T` | hide or show the outline panel |
-| `Alt-Up`, `Alt-Down` | previous and next heading |
+| `Ctrl-Up`, `Ctrl-Down` | previous and next heading |
 | `Ctrl-L` | the document's links |
 | `Ctrl-R` | find and replace across open files |
 | `Ctrl-C` | copy the rendered page as text; `Alt-C` copies the raw source |
@@ -128,12 +135,12 @@ as itself, dimmed. `Alt-M` collapses it to a single row and back.
 
 ### Searching in a file
 
-`Ctrl-F` opens the search bar on the window's last row, in the reader or
-over the editor. Typing filters as you go, and every match in view is
+`Ctrl-F` opens the search bar on the bottom row, from the reader or the
+editor. Typing filters as you go, and every match in view is
 highlighted. `Enter` jumps to the next match and the bar shows `(n/m)`;
 `Esc` closes the bar and the highlights. The search is remembered: `F3` and
 `Shift-F3` go to the next and previous match with the bar closed, and say
-which in the window's bottom edge. In the editor a match is where the cursor goes.
+which in the status bar. In the editor a match is where the cursor goes.
 
 The query is a regular expression, matched without regard to case: `colou?r`
 finds both spellings, `^## ` finds the second-level headings, `\d{4}` finds a
@@ -149,11 +156,11 @@ look-around are not supported.
 A panel of every heading, indented by level, stands down the right of the
 screen from the start, with the heading at the top of the focused window
 marked as you read. `Ctrl-T` hides and shows it (`outline = false` in the
-config file starts without it). The panel is the last stop in the window
-cycle: `F6` from the last window puts the keys in it, where the arrows,
+config file starts without it, and a screen under twenty columns has no room
+for it). `Alt-Right` from the window beside it puts the keys in it, where the arrows,
 `PgUp`/`PgDn`, `Home`/`End` move, `Enter` jumps to that heading and gives the
-keys back to the document, and `Esc` gives them back without moving. A click
-on an entry jumps too. `Alt-Up` and `Alt-Down` step through headings without
+keys back to the document, and `Esc` or `Alt-Left` gives them back without
+moving. A click on an entry jumps too. `Ctrl-Up` and `Ctrl-Down` step through headings without
 touching the panel.
 
 ### Links
@@ -214,11 +221,10 @@ and an estimated reading time at about 200 words a minute. Any key closes it.
 | `Ctrl-G` | search every file under the tree root |
 | `Alt-S` | split: a new window below, on the same file |
 | `Alt-R` | split: a new window to the right |
-| `F6`, `Shift-F6` | focus the next, previous window |
+| `Alt-Left`, `Alt-Right`, `Alt-Up`, `Alt-Down` | go to the window on that side, the outline included |
+| `Alt-Shift-Left`, `Alt-Shift-Right`, `Alt-Shift-Up`, `Alt-Shift-Down` | move the window's edge that way |
 | `Ctrl-W` | close the focused window; the last one asks as `Ctrl-Q` does, and the only window on a file with unsaved edits stays, with a message |
 | `Alt-O` | keep only the focused window |
-| `Alt-=`, `Alt--` | the focused window taller, shorter |
-| `Alt-.`, `Alt-,` | the focused window wider, narrower |
 | `Alt-0` | every window the same size |
 
 A **view** is one tab: a file plus a scroll position, a wrap setting and, in
@@ -227,11 +233,11 @@ window are still tabs; `Tab` or a number brings one into the focused window.
 Two windows on one file share its text and its undo history and have their own
 cursors.
 
-Every window has its own box. Side-by-side windows share the edge between
-them, one line with `┬` above and `┴` below, lit for the window that has the
-keys; stacked windows keep two edges, since the upper one's status and the
-lower one's name each need a row. The mouse drags the shared edge to resize
-a side-by-side pair. A window too small for a box gets what fits of one.
+With `Alt` held an arrow goes to the nearest window on that side, in the
+reader and the editor alike, and stops at the edge of the screen. From the
+outline, `Alt-Left` goes back to the window you came from. With `Alt-Shift` it
+moves the nearest edge of the window you are in the way the arrow points; the
+mouse drags the line between a side-by-side pair.
 
 **The tree root** is the directory of the first file opened, or `root` in the
 config file. The picker, the browser, cross-file search and bare link names
@@ -265,7 +271,7 @@ reader, which re-renders the document from the buffer. Nothing is written to
 disk until you ask.
 
 The editor has one state. Typing inserts; there is no mode to enter first and
-none to leave. The window's bottom edge reads `EDIT`, or `SELECT` while something is
+none to leave. The status bar reads `EDIT`, or `SELECT` while something is
 selected.
 
 | Key | Does |
@@ -357,7 +363,7 @@ menu drops from where the bar would be.
 | Edit | Edit source; Undo, Redo; Cut, Copy, Paste; Select all, Delete line; Find, Find next, Find previous, Replace, Find in files |
 | View | Soft wrap, Frontmatter, Outline; Links, Statistics, Image path; Next theme |
 | Go | Next heading, Previous heading, Footnote; Top, Bottom; Next tab, Previous tab |
-| Window | Split below, Split right; Next window, Previous window; Taller, Shorter, Wider, Narrower, Equal sizes; Only this window, Close |
+| Window | Split below, Split right; Go left, right, up, down; Resize left, right, up, down, Equal sizes; Only this window, Close |
 | Help | Keyboard help |
 
 ## New files and Save as
@@ -404,9 +410,9 @@ file; most have a key already.
 | `:split-below`, `:split-right` | `Alt-S`, `Alt-R` | split the window |
 | `:close-window` | `Ctrl-W` | close the focused window (the last one quits, asking about unsaved edits; a window holding the only copy of unsaved edits stays) |
 | `:keep-only` | `Alt-O` | close every other window |
-| `:next-window`, `:previous-window` | `F6`, `Shift-F6` | focus the next, previous window |
+| `:focus-left`, `:focus-right`, `:focus-up`, `:focus-down` | `Alt` + an arrow | go to the window on that side |
 | `:equalize` | `Alt-0` | make every window the same size |
-| `:taller`, `:shorter`, `:wider`, `:narrower` | `Alt-=`, `Alt--`, `Alt-.`, `Alt-,` | resize the focused window |
+| `:resize-left`, `:resize-right`, `:resize-up`, `:resize-down` | `Alt-Shift` + an arrow | move the window's edge that way |
 | `:scroll-down`, `:scroll-up` | `Down`, `Up` | scroll one line |
 | `:page-down`, `:page-up` | `PgDn`, `PgUp` | scroll one page |
 | `:top`, `:bottom` | `Home`, `End` | go to the top, the end |
@@ -415,7 +421,7 @@ file; most have a key already.
 | `:outline` | `Ctrl-T` | hide or show the heading outline |
 | `:footnote-jump` | `Alt-J` | between a footnote and its definition |
 | `:image-path` | `Alt-I` | reveal the next image's path |
-| `:next-heading`, `:previous-heading` | `Alt-Down`, `Alt-Up` | jump to a heading |
+| `:next-heading`, `:previous-heading` | `Ctrl-Down`, `Ctrl-Up` | jump to a heading |
 | `:search` | `Ctrl-F` | search this file |
 | `:find-next`, `:find-previous` | `F3`, `Shift-F3` | the next, previous match of the last search |
 | `:stats` | `F4` | reading statistics |
@@ -448,8 +454,8 @@ rewritten.
 On by default. The wheel scrolls the window under the pointer, without moving
 the focus. A click on a window focuses it; a click on a link follows it, on a
 checkbox ticks it, on a tab selects it, and on an outline entry jumps to it.
-A press on the edge where two side-by-side windows meet and a drag moves it. A click on prose does nothing
-but focus.
+A press on the line between two side-by-side windows and a drag moves it. A
+click on prose does nothing but focus.
 
 While an overlay is open the mouse talks to it, as the keys do. In the
 picker, the file search, the browser, the links and the replace list a

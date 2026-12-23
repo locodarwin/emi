@@ -6,6 +6,7 @@
 //! Milestone 3 opens one view per buffer (tabs); the window tree that adds
 //! splits sits on top of the same view state.
 
+use std::cmp::Reverse;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -46,7 +47,7 @@ use crate::ui::{
     paint_help, paint_list_overlay, paint_outline, paint_picker, paint_prompt, paint_selection,
     paint_stats, paint_tabs,
 };
-use crate::window::{Axis, Direction, Grow, Window};
+use crate::window::{Direction, Side, Window};
 
 /// What the program should do, derived from the command line.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -128,10 +129,9 @@ const HELP_PAGES: &[(&str, &[(&str, &str)])] = &[
                 "F10, Alt-F .. Alt-H",
                 "the menus: File Edit View Go Window Help",
             ),
-            ("F6, Shift-F6", "next, previous window"),
+            ("Alt + an arrow", "the window that way, the outline too"),
+            ("Alt-Shift + an arrow", "move the window's edge that way"),
             ("Alt-O", "close every other window"),
-            ("Alt-=, Alt--", "the window taller, shorter"),
-            ("Alt-., Alt-,", "the window wider, narrower"),
             ("Alt-0", "every window the same size"),
             ("F4", "reading statistics"),
             ("F7, F8", "export as HTML, as PDF"),
@@ -154,7 +154,7 @@ const HELP_PAGES: &[(&str, &[(&str, &str)])] = &[
             ("F3, Shift-F3", "next, previous match"),
             ("Ctrl-T", "outline"),
             ("Ctrl-L", "links"),
-            ("Alt-Up, Alt-Down", "previous, next heading"),
+            ("Ctrl-Up, Ctrl-Down", "previous, next heading"),
             ("Alt-Z", "wrap on or off"),
             ("Alt-M", "frontmatter shown or hidden"),
             ("Alt-I", "image path"),
@@ -290,13 +290,15 @@ pub const MENUS: &[(&str, char, &[MenuItem])] = &[
             Run("split-below", "Split below"),
             Run("split-right", "Split right"),
             Rule,
-            Run("next-window", "Next window"),
-            Run("previous-window", "Previous window"),
+            Run("focus-left", "Go left"),
+            Run("focus-right", "Go right"),
+            Run("focus-up", "Go up"),
+            Run("focus-down", "Go down"),
             Rule,
-            Run("taller", "Taller"),
-            Run("shorter", "Shorter"),
-            Run("wider", "Wider"),
-            Run("narrower", "Narrower"),
+            Run("resize-left", "Resize left"),
+            Run("resize-right", "Resize right"),
+            Run("resize-up", "Resize up"),
+            Run("resize-down", "Resize down"),
             Run("equalize", "Equal sizes"),
             Rule,
             Run("keep-only", "Only this window"),
@@ -895,7 +897,7 @@ pub struct App {
     pub menu: Option<MenuState>,
     pub outline_open: bool,
     /// Whether the keys are the outline's: `Up`/`Down` move its selection and
-    /// `Enter` jumps. Reached with `F6`, left with `Esc` or `Enter`.
+    /// `Enter` jumps. Reached with `Alt-Right`, left with `Esc` or `Enter`.
     pub outline_focused: bool,
     pub outline_selection: usize,
     /// What the left button is holding between a press and its release: a
@@ -1359,35 +1361,42 @@ impl App {
         self.tree.split(active, direction, view_index);
     }
 
-    /// Move focus to the next (`dir = 1`) or previous (`dir = -1`) visible
-    /// window in tree order.
-    pub fn focus_window(&mut self, dir: i32) {
-        let mut leaves = Vec::new();
-        self.tree.leaves(&mut leaves);
-        // The outline panel is the last stop in the cycle while it is open,
-        // so `F6` reaches it from the last window and `Shift-F6` from the
-        // first.
-        let slots = leaves.len() + usize::from(self.outline_open);
-        if slots < 2 {
+    /// Move the focus to the nearest window on that side of the focused one,
+    /// the outline panel included; nowhere when there is none. Of two at
+    /// the same distance it is the one the focus came into the outline
+    /// from, then the one that shares more of the edge.
+    pub fn focus_toward(&mut self, side: Side) {
+        let areas = self.areas(self.screen_width, self.screen_height);
+        let mut windows: Vec<(Option<usize>, Rect)> = self
+            .tree
+            .rects(areas.tree)
+            .into_iter()
+            .map(|(view, area)| (Some(view), area))
+            .collect();
+        windows.extend(areas.panel.map(|area| (None, area)));
+        let here = (!self.outline_focused).then_some(self.active);
+        let Some(&(_, from)) = windows.iter().find(|(window, _)| *window == here) else {
             return;
-        }
-        let position = if self.outline_focused {
-            leaves.len()
-        } else {
-            let Some(position) = leaves.iter().position(|view| *view == self.active) else {
-                return;
-            };
-            position
         };
-        let next = (position as i32 + dir).rem_euclid(slots as i32) as usize;
-        if next == leaves.len() {
-            self.outline_focused = true;
-            if let Some(current) = self.current_heading() {
-                self.outline_selection = current;
+        let target = windows
+            .iter()
+            .filter_map(|&(window, area)| {
+                let (gap, shared) = side.reach(from, area)?;
+                Some((window, (gap, window != Some(self.active), Reverse(shared))))
+            })
+            .min_by_key(|(_, order)| *order);
+        match target {
+            Some((Some(view), _)) => {
+                self.outline_focused = false;
+                self.active = view;
             }
-        } else {
-            self.outline_focused = false;
-            self.active = leaves[next];
+            Some((None, _)) => {
+                self.outline_focused = true;
+                if let Some(current) = self.current_heading() {
+                    self.outline_selection = current;
+                }
+            }
+            None => {}
         }
     }
 
@@ -1429,9 +1438,9 @@ impl App {
         self.buffers = rebuilt;
     }
 
-    /// Grow or shrink the focused window along `axis`.
-    pub fn resize_window(&mut self, axis: Axis, grow: Grow) {
-        self.tree.adjust(self.active, axis, grow);
+    /// Move the focused window's edge one step towards `side`.
+    pub fn resize_window(&mut self, side: Side) {
+        self.tree.move_edge(self.active, side);
     }
 
     pub fn equalize(&mut self) {
@@ -1511,12 +1520,11 @@ impl App {
 
     /// Every picture on screen this frame: each reader view's reservations
     /// that the scroll leaves in view, cropped to what shows, and none
-    /// under an overlay or on the row a prompt is using.
+    /// under an overlay.
     pub fn image_placements(&self, leaves: &[(usize, Rect)]) -> Vec<Placed> {
         let mut out = Vec::new();
         for &(view_index, area) in leaves {
-            // The pane's content is inside its box.
-            let area = ui::inner(area);
+            let area = ui::pane_inner(area);
             let view = &self.views[view_index];
             if view.mode.is_edit() || view.layout.images.is_empty() {
                 continue;
@@ -1532,15 +1540,7 @@ impl App {
             {
                 continue;
             }
-            let prompt = is_active
-                && (view.search.open
-                    || self.command.is_some()
-                    || self.status_message.is_some()
-                    || self.confirm_create.is_some()
-                    || self.confirm_quit
-                    || self.confirm_replace);
-            let content_h = area.height as usize;
-            let visible = content_h.saturating_sub(usize::from(prompt));
+            let visible = area.height as usize;
             if visible == 0 {
                 continue;
             }
@@ -3418,11 +3418,33 @@ impl App {
         usize::from(self.config.menu)
     }
 
-    /// The rows the tab bar takes: one while there is more than one tab to
-    /// choose between, none with a single tab, whose name is in its box's
-    /// top edge already (milestone 16).
+    /// The rows the tab bar takes: one while some tab is not in a window,
+    /// and none while every tab's name is on screen in its window's title
+    /// strip already.
     fn tab_height(&self) -> usize {
-        if self.views.len() > 1 { TAB_HEIGHT } else { 0 }
+        usize::from(self.views.len() > self.tree.leaves_len())
+    }
+
+    /// Where each part of a screen this size goes.
+    fn areas(&self, width: u16, height: u16) -> Areas {
+        let top = ((self.menu_height() + self.tab_height()) as u16).min(height);
+        // The status bar, wherever it leaves a row for a window.
+        let status_h = u16::from(height >= top + 2);
+        let body = height - top - status_h;
+        // The outline takes the right of the screen, behind a divider, on a
+        // screen with room for both.
+        let panel_w = if self.outline_open && width >= 20 {
+            (width / 4).clamp(12, 40)
+        } else {
+            0
+        };
+        let tree_w = width - panel_w - u16::from(panel_w > 0);
+        Areas {
+            tree: Rect::new(0, top, tree_w, body),
+            divider: (panel_w > 0).then(|| Rect::new(tree_w, top, 1, body)),
+            panel: (panel_w > 0).then(|| Rect::new(tree_w + 1, top, panel_w, body)),
+            status: Rect::new(0, height - status_h, width, status_h),
+        }
     }
 
     /// Show or hide the heading outline. Hiding it while the keys are its
@@ -3921,8 +3943,6 @@ impl App {
             line: cursor.line + 1,
             col: cursor.col + 1,
             total_lines: edit::line_count(text),
-            line_width: edit::line_at(text, cursor.line).chars().count() + 1,
-            modified: buffer.modified,
             x_scroll: view.x_scroll,
         }
     }
@@ -4255,9 +4275,16 @@ pub fn run(app: &mut App) -> io::Result<()> {
     run_loop(&mut terminal, app, &theme)
 }
 
-/// Height of the tab bar at the top of the screen. Each window draws its own
-/// status line as its last row.
-const TAB_HEIGHT: usize = 1;
+/// Where the parts of the screen below the menu bar and the tabs go.
+struct Areas {
+    /// The window tree.
+    tree: Rect,
+    /// The outline panel and the divider before it, while it is open.
+    divider: Option<Rect>,
+    panel: Option<Rect>,
+    /// The status bar; no rows on a screen too short for one.
+    status: Rect,
+}
 
 fn run_loop(
     terminal: &mut Terminal<CrosstermBackend<io::Stdout>>,
@@ -4279,37 +4306,16 @@ fn run_loop(
             }
             continue;
         }
-        let width = size.width as usize;
-        let height = size.height as usize;
         // The menu bar, if shown, is row 0; the tabs are under it; the
-        // windows take the rest.
+        // windows take the rest, less the status bar.
         let menu_h = app.menu_height();
         let tab_h = app.tab_height();
-        let top = (menu_h + tab_h) as u16;
-        let body_height = height.saturating_sub(tab_h + menu_h);
-        let panel_w = if app.outline_open {
-            (width / 4).clamp(12, 40)
-        } else {
-            0
-        };
-        // Windows live in the whole body; an open outline panel takes the
-        // right edge of the screen and the window tree takes what is left.
-        let tree_area = Rect::new(
-            0,
-            top,
-            (width.saturating_sub(panel_w)).max(1) as u16,
-            body_height as u16,
-        );
-        // The panel starts on the tree's last column, so its box and the
-        // last window's share an edge.
-        let panel_area = app.outline_open.then(|| {
-            Rect::new(
-                tree_area.width.saturating_sub(1),
-                top,
-                panel_w as u16 + 1,
-                body_height as u16,
-            )
-        });
+        let areas = app.areas(size.width, size.height);
+        let tree_area = areas.tree;
+        let panel_area = areas.panel;
+        if panel_area.is_none() {
+            app.outline_focused = false;
+        }
         // The open menu's box, from the same arithmetic the mouse uses.
         let menu_titles = menu_titles();
         let menu_open = app.menu.map(|menu| {
@@ -4337,16 +4343,16 @@ fn run_loop(
         // after, the first frame laid out without pictures and the second
         // one with, and a document opened on a picture showed it a key late.
         if app.kitty {
-            app.update_cells(cell_size(), body_height);
+            app.update_cells(cell_size(), tree_area.height as usize);
         }
         // Render whatever this frame is about to read, before the layouts
         // that are built from it.
         app.freshen_for_frame();
         // Keep every visible window's layout and scroll valid at its size.
         for &(view_index, area) in &leaf_rects {
-            // The content is inside the box, so the layout is built at the
-            // inner width and the scroll clamped to the inner height.
-            let inner = ui::inner(area);
+            // The layout is built at the content's width and the scroll
+            // clamped to its height.
+            let inner = ui::pane_inner(area);
             app.relayout_view(view_index, inner.width as usize);
             app.clamp_view_scroll(view_index, inner.height as usize);
         }
@@ -4357,12 +4363,9 @@ fn run_loop(
                 .iter()
                 .find(|(view, _)| *view == active_view_index)
         {
-            let inner = ui::inner(area);
+            let inner = ui::pane_inner(area);
             app.ensure_cursor_visible(inner.height as usize, inner.width as usize);
         }
-        let edit_statuses: Vec<EditStatus> = (0..app.views.len())
-            .map(|index| app.edit_status_for(index))
-            .collect();
         // A view's selection, in source coordinates, for the editor painter.
         let selections: Vec<Option<(Cursor, Cursor)>> = (0..app.views.len())
             .map(|index| app.selection_cursors_for(index))
@@ -4373,10 +4376,8 @@ fn run_loop(
             .find(|(view, _)| *view == active)
             .map(|(_, area)| *area)
             .unwrap_or(tree_area);
-        // The focused window's content: its box less the frame. Overlays
-        // take the whole pane, box included, and draw their own.
-        let active_inner = ui::inner(active_area);
-        let active_content_h = active_inner.height as usize;
+        let active_content_h = content_height(active_area);
+        let overlay_area = over_dividers(active_area, border_rects.iter().chain(&areas.divider));
         // Recorded so the command table can page by a real height.
         app.view_height = active_content_h;
         app.screen_width = size.width;
@@ -4506,28 +4507,25 @@ fn run_loop(
             .unwrap_or_default();
         let status_message = app.status_message.clone();
         // While an overlay is up the message sits in the overlay's bottom
-        // edge, where it was never shown before milestone 15.
+        // edge, where the eye is; otherwise it is the status bar's.
         let status_hint = status_message.as_deref().unwrap_or("");
-        let confirm_text = app
-            .confirm_create
-            .as_ref()
-            .map(|pending| format!("Create \"{}\"? (y/n)", pending.path.display()))
+        let bar_message = status_message.as_deref().filter(|_| !app.overlay_open());
+        let status = app.edit_status_for(active);
+        let (mode, detail) = if app.is_editing() {
+            (status.mode, ui::edit_status_text(&status))
+        } else {
+            let view = app.active_view();
+            let height = active_content_h;
+            let place =
+                ui::status_text(&view.layout, view.scroll, view.x_scroll, view.wrap, height);
+            ("READ", place)
+        };
+        // A line being typed and a question take the whole bar.
+        let prompt = confirm_line(app)
+            .or_else(|| app.command.map(|_| format!(":{}", app.command_text)))
             .or_else(|| {
-                app.confirm_quit.then(|| {
-                    format!(
-                        "{} unsaved: save all and quit (s), quit anyway (q), cancel (Esc)?",
-                        app.quit_names.join(", ")
-                    )
-                })
-            })
-            .or_else(|| {
-                app.confirm_replace.then(|| {
-                    format!(
-                        "Replace {} occurrence(s) in {} file(s)? (y/n)",
-                        app.replace_checked_count(),
-                        app.replace_file_count()
-                    )
-                })
+                let search = &app.active_view().search;
+                search.open.then(|| search_line(search))
             });
 
         let views = &app.views;
@@ -4564,6 +4562,9 @@ fn run_loop(
                 );
             }
 
+            for &area in border_rects.iter().chain(&areas.divider) {
+                ui::paint_divider(theme, area, frame.buffer_mut(), None);
+            }
             for &(view_index, area) in &leaf_rects {
                 let view = &views[view_index];
                 let buffer = &buffers[view.buffer];
@@ -4571,31 +4572,10 @@ fn run_loop(
                 // rendered document; both are ordinary layouts.
                 let editing = view.mode.is_edit();
                 let layout = view.pane_layout();
-                // The box: the file in its top edge, the status in its
-                // bottom edge, lit for the window that has the keys.
                 let focused = view_index == active && !app.outline_focused;
                 let title = ui::pane_title(&buffer.path, buffer.modified);
-                let content_rows = ui::inner(area).height as usize;
-                let status = if editing {
-                    ui::edit_status_text(&edit_statuses[view_index])
-                } else {
-                    ui::status_text(
-                        &view.layout,
-                        view.scroll,
-                        view.x_scroll,
-                        view.wrap,
-                        content_rows,
-                    )
-                };
-                let content_area = ui::paint_box(
-                    theme,
-                    area,
-                    &title,
-                    &status,
-                    focused,
-                    frame.buffer_mut(),
-                    None,
-                );
+                let content_area =
+                    ui::paint_pane(theme, area, &title, focused, frame.buffer_mut(), None);
                 paint(
                     layout,
                     theme,
@@ -4640,19 +4620,10 @@ fn run_loop(
             // Overlays cover the focused window.
             let active_view = &views[active];
             let active_buffer = &buffers[active_view.buffer];
-            if active_view.search.open {
-                let prompt_area = Rect::new(
-                    active_inner.x,
-                    active_inner.y + active_content_h.saturating_sub(1) as u16,
-                    active_inner.width,
-                    1,
-                );
-                let shown = search_line(&active_view.search);
-                paint_prompt(theme, prompt_area, &shown, frame.buffer_mut(), None);
-            } else if app.picker.is_some() {
+            if app.picker.is_some() {
                 paint_picker(
                     theme,
-                    active_area,
+                    overlay_area,
                     &picker_query,
                     "type to filter files…",
                     &picker_rows,
@@ -4664,7 +4635,7 @@ fn run_loop(
             } else if let Some(state) = &app.file_search {
                 paint_picker(
                     theme,
-                    active_area,
+                    overlay_area,
                     &state.query,
                     "type to search files…",
                     &file_search_rows,
@@ -4676,7 +4647,7 @@ fn run_loop(
             } else if let Some(title) = &replace_title {
                 paint_list_overlay(
                     theme,
-                    active_area,
+                    overlay_area,
                     title,
                     &replace_rows,
                     replace_selection,
@@ -4688,7 +4659,7 @@ fn run_loop(
             } else if let Some(dir) = &browser_dir {
                 paint_browser(
                     theme,
-                    active_area,
+                    overlay_area,
                     dir,
                     &browser_rows,
                     browser_selection,
@@ -4699,7 +4670,7 @@ fn run_loop(
             } else if app.links_open {
                 paint_list_overlay(
                     theme,
-                    active_area,
+                    overlay_area,
                     "Links",
                     &link_rows,
                     link_selection,
@@ -4722,45 +4693,27 @@ fn run_loop(
             } else if app.stats_open {
                 paint_stats(
                     theme,
-                    active_area,
+                    overlay_area,
                     &app.stats,
                     &active_buffer.path.display().to_string(),
                     status_hint,
                     frame.buffer_mut(),
                     None,
                 );
-            } else if let Some(message) = &status_message
-                && app.save_as.is_none()
-            {
-                let prompt_area = Rect::new(
-                    active_inner.x,
-                    active_inner.y + active_content_h.saturating_sub(1) as u16,
-                    active_inner.width,
-                    1,
-                );
-                paint_prompt(theme, prompt_area, message, frame.buffer_mut(), None);
             }
 
-            // A pending `:` line, then a creation or quit prompt over whatever else
-            // is shown.
-            if app.command.is_some() {
-                let prompt_area = Rect::new(
-                    active_inner.x,
-                    active_inner.y + active_content_h.saturating_sub(1) as u16,
-                    active_inner.width,
-                    1,
-                );
-                let shown = format!(":{}", app.command_text);
-                paint_prompt(theme, prompt_area, &shown, frame.buffer_mut(), None);
-            }
-            if let Some(prompt) = &confirm_text {
-                let prompt_area = Rect::new(
-                    active_inner.x,
-                    active_inner.y + active_content_h.saturating_sub(1) as u16,
-                    active_inner.width,
-                    1,
-                );
-                paint_prompt(theme, prompt_area, prompt, frame.buffer_mut(), None);
+            let name = ui::pane_title(&active_buffer.path, active_buffer.modified);
+            let bar = ui::StatusBar {
+                mode,
+                editing: active_view.mode.is_edit(),
+                name: &name,
+                message: bar_message,
+                detail: &detail,
+            };
+            ui::paint_status_bar(theme, areas.status, &bar, frame.buffer_mut(), None);
+            if let Some(prompt) = &prompt {
+                let last_row = Rect::new(0, size.height - 1, size.width, 1);
+                paint_prompt(theme, last_row, prompt, frame.buffer_mut(), None);
             }
 
             if let Some(state) = &app.save_as {
@@ -4807,7 +4760,7 @@ fn run_loop(
             borders: &border_rects,
             outline: panel_area,
             menu: menu_open.as_ref().map(|(_, _, area)| *area),
-            overlay: app.overlay_box(active_area, help_box),
+            overlay: app.overlay_box(overlay_area, help_box),
         };
         // A text drag held past the pane's edge scrolls on by itself: a
         // terminal reports a drag only while the pointer moves, so while
@@ -4970,7 +4923,7 @@ fn dispatch_mouse_at(app: &mut App, mouse: MouseEvent, frame: &Frame, now: Insta
                 && row >= panel.y
                 && row < panel.y + panel.height
             {
-                let inner = ui::inner(panel);
+                let inner = ui::pane_inner(panel);
                 let avail = inner.height as usize;
                 if row >= inner.y && row < inner.y + inner.height && avail > 0 {
                     let len = app.active_buffer().doc.headings.len();
@@ -4996,16 +4949,14 @@ fn dispatch_mouse_at(app: &mut App, mouse: MouseEvent, frame: &Frame, now: Insta
             // clicked rather than in whichever one happened to be focused.
             app.select_view(view);
             app.outline_focused = false;
-            // The box is the window's edge and is not the document.
-            let inner = ui::inner(area);
-            if row < inner.y
-                || row >= inner.y + inner.height
-                || column < inner.x
-                || column >= inner.x + inner.width
-            {
+            // The title strip is the window's and not the document's.
+            let inner = ui::pane_inner(area);
+            if inner.width == 0 || row < inner.y || row >= inner.bottom() {
                 return false;
             }
             if app.views[view].mode.is_edit() {
+                // A press in the margin is one at that end of the line.
+                let column = column.clamp(inner.x, inner.right() - 1);
                 let shift = mouse.modifiers.contains(KeyModifiers::SHIFT);
                 let clicks = app.register_click(column, row, now);
                 let origin = app.click_in_editor(view, inner, column, row - inner.y, shift, clicks);
@@ -5021,7 +4972,7 @@ fn dispatch_mouse_at(app: &mut App, mouse: MouseEvent, frame: &Frame, now: Insta
                     unit,
                     pointer: None,
                 });
-            } else {
+            } else if column >= inner.x && column < inner.right() {
                 app.click_in_document(view, inner, column, row);
             }
         }
@@ -5305,7 +5256,7 @@ fn drag_to(
     let area = frame.leaves.iter().find(|(index, _)| *index == view);
     match area {
         Some(&(_, area)) if app.active == view && app.views[view].mode.is_edit() => {
-            let inner = ui::inner(area);
+            let inner = ui::pane_inner(area);
             app.drag_text(view, origin, unit, inner, column, row);
             // Past the top or bottom edge the drag goes on by itself: the
             // loop ticks on the pointer while it is held there.
@@ -5410,10 +5361,42 @@ fn leaf_at(leaves: &[(usize, Rect)], column: u16, row: u16) -> Option<&(usize, R
     })
 }
 
-/// A window's content rows: its rectangle less the status line it draws as
-/// its own last row.
+/// Where an overlay on a window goes: over it and over the dividers beside
+/// it, which would otherwise double the lines of its box.
+fn over_dividers<'a>(window: Rect, dividers: impl Iterator<Item = &'a Rect>) -> Rect {
+    dividers
+        .filter(|line| line.y <= window.y && line.bottom() >= window.bottom())
+        .filter(|line| line.right() == window.x || line.x == window.right())
+        .fold(window, |area, line| Rect {
+            y: window.y,
+            height: window.height,
+            ..area.union(*line)
+        })
+}
+
+/// A window's content rows.
 fn content_height(area: Rect) -> usize {
-    ui::inner(area).height as usize
+    ui::pane_inner(area).height as usize
+}
+
+/// The question waiting for an answer, if there is one.
+fn confirm_line(app: &App) -> Option<String> {
+    if let Some(pending) = &app.confirm_create {
+        Some(format!("Create \"{}\"? (y/n)", pending.path.display()))
+    } else if app.confirm_quit {
+        Some(format!(
+            "{} unsaved: save all and quit (s), quit anyway (q), cancel (Esc)?",
+            app.quit_names.join(", ")
+        ))
+    } else if app.confirm_replace {
+        Some(format!(
+            "Replace {} occurrence(s) in {} file(s)? (y/n)",
+            app.replace_checked_count(),
+            app.replace_file_count()
+        ))
+    } else {
+        None
+    }
 }
 
 /// The text of the in-file search bar: the `/` the reader typed to open it,
@@ -5586,6 +5569,21 @@ fn global_chord(app: &mut App, key: KeyCode, modifiers: KeyModifiers) -> bool {
         return false;
     }
     if alt {
+        let side = match key {
+            KeyCode::Left => Some(Side::Left),
+            KeyCode::Right => Some(Side::Right),
+            KeyCode::Up => Some(Side::Up),
+            KeyCode::Down => Some(Side::Down),
+            _ => None,
+        };
+        if let Some(side) = side {
+            if shift {
+                app.resize_window(side);
+            } else {
+                app.focus_toward(side);
+            }
+            return false;
+        }
         match key {
             KeyCode::Char(digit @ '1'..='9') => {
                 let index = digit as usize - '1' as usize;
@@ -5609,10 +5607,6 @@ fn global_chord(app: &mut App, key: KeyCode, modifiers: KeyModifiers) -> bool {
             KeyCode::Char('t') => chord(app, Command::ThemeNext),
             KeyCode::Char('j') => chord(app, Command::FootnoteJump),
             KeyCode::Char('o') => chord(app, Command::KeepOnly),
-            KeyCode::Char('=') => chord(app, Command::Taller),
-            KeyCode::Char('-') => chord(app, Command::Shorter),
-            KeyCode::Char('.') => chord(app, Command::Wider),
-            KeyCode::Char(',') => chord(app, Command::Narrower),
             KeyCode::Char('0') => chord(app, Command::Equalize),
             _ => {}
         }
@@ -5624,7 +5618,6 @@ fn global_chord(app: &mut App, key: KeyCode, modifiers: KeyModifiers) -> bool {
         KeyCode::F(2) => app.toggle_mode(),
         KeyCode::F(3) => app.find_next(if shift { -1 } else { 1 }),
         KeyCode::F(4) => chord(app, Command::Stats),
-        KeyCode::F(6) => app.focus_window(if shift { -1 } else { 1 }),
         KeyCode::F(7) => chord(app, Command::ExportHtml),
         KeyCode::F(8) => chord(app, Command::ExportPdf),
         KeyCode::F(9) => chord(app, Command::SaveSession),
@@ -5736,8 +5729,6 @@ fn dispatch_reading(app: &mut App, key: KeyCode, modifiers: KeyModifiers, height
     let alt = modifiers.contains(KeyModifiers::ALT);
     if alt {
         match key {
-            KeyCode::Up => app.step_heading(-1),
-            KeyCode::Down => app.step_heading(1),
             KeyCode::Char('z') => {
                 let wrap = app.active_view().wrap;
                 app.active_view_mut().wrap = !wrap;
@@ -5757,6 +5748,14 @@ fn dispatch_reading(app: &mut App, key: KeyCode, modifiers: KeyModifiers, height
     }
     if ctrl {
         return match key {
+            KeyCode::Up => {
+                app.step_heading(-1);
+                false
+            }
+            KeyCode::Down => {
+                app.step_heading(1);
+                false
+            }
             KeyCode::Char('f') => {
                 app.open_search();
                 false
@@ -6179,6 +6178,9 @@ fn dispatch_menu(app: &mut App, key: KeyCode, modifiers: KeyModifiers) -> bool {
 /// jumps and gives the keys back to the document, `Esc` only gives them
 /// back. The panel stays either way; `Ctrl-T` is what hides it.
 fn dispatch_outline(app: &mut App, key: KeyCode, modifiers: KeyModifiers) -> bool {
+    if modifiers.contains(KeyModifiers::ALT) {
+        return global_chord(app, key, modifiers);
+    }
     let len = app.active_buffer().doc.headings.len();
     let last = len.saturating_sub(1);
     match key {
@@ -6325,8 +6327,8 @@ mod tests {
 After
 ",
         );
-        // Outer rects: the content inside the box is 80x40 from (1, 1).
-        let leaves = [(0usize, Rect::new(0, 0, 82, 42))];
+        // Outer rects: the content is 80x40 from (2, 2).
+        let leaves = [(0usize, Rect::new(0, 0, 84, 42))];
         app.relayout_view(0, 80);
         let layout = &app.views[0].layout;
         assert_eq!(layout.images.len(), 1);
@@ -6335,25 +6337,25 @@ After
         let placed = app.image_placements(&leaves);
         assert_eq!(placed.len(), 1);
         assert_eq!(placed[0].id, 1);
-        assert_eq!((placed[0].col, placed[0].row), (1, 1 + first as u16));
+        assert_eq!((placed[0].col, placed[0].row), (2, 2 + first as u16));
         assert_eq!((placed[0].cols, placed[0].rows), (40, 15));
         assert_eq!(placed[0].crop, (0, 0, 400, 300));
         // Scrolled so the top three reserved rows are gone: the picture
         // starts at the pane's first row and shows its lower four fifths.
         app.views[0].scroll = first + 3;
         let placed = app.image_placements(&leaves);
-        assert_eq!(placed[0].row, 1);
+        assert_eq!(placed[0].row, 2);
         assert_eq!(placed[0].rows, 12);
         assert_eq!(placed[0].crop, (0, 60, 400, 240));
         // A short pane cuts the bottom: five rows show, the top third.
         app.views[0].scroll = first;
-        let short = [(0usize, Rect::new(0, 0, 82, 7))];
+        let short = [(0usize, Rect::new(0, 0, 84, 6))];
         let placed = app.image_placements(&short);
         assert_eq!(placed[0].rows, 5);
         assert_eq!(placed[0].crop, (0, 0, 400, 100));
-        // A status message takes the last content row, so one row fewer.
+        // A message is the status bar's and covers nothing of it.
         app.status_message = Some("hello".to_string());
-        assert_eq!(app.image_placements(&short)[0].rows, 4);
+        assert_eq!(app.image_placements(&short)[0].rows, 5);
         app.status_message = None;
         // An overlay over the window hides the picture; the editor shows
         // the source and has no picture to show.
@@ -6505,15 +6507,16 @@ After
     #[test]
     fn a_click_on_the_tab_bar_selects_that_tab() {
         let (mut app, path) = open_one("tabclick", "# One\n");
-        app.split(SplitMode::Split(Direction::SideBySide));
-        app.active = 0;
+        let other = temp_markdown("tabclick-b", "# Two\n");
+        app.open_path(&other, 80).expect("open");
+        app.select_view(0);
         // Row zero is the tab bar, whatever the windows below it are.
         let names = app.tab_names();
         let second = names[0].chars().count() + 3 + 2;
         dispatch_mouse(
             &mut app,
             mouse_at(MouseEventKind::Down(MouseButton::Left), second as u16, 0),
-            &frame(&two_panes().0, &[], 80),
+            &frame(&one_pane().0, &[], 80),
         );
         assert_eq!(app.active, 1);
         let _ = std::fs::remove_file(&path);
@@ -6527,11 +6530,11 @@ After
         let (mut app, path) = open_one("clickbox", source);
         let pane = vec![(0, Rect::new(0, 0, 42, 11))];
         let only = frame(&pane, &[], 40);
-        // Display row 1 is the second item; the tab bar is row 0. The list
-        // sits two columns in, so the box is at columns 3 and 4.
+        // The text starts at column 2, row 2, and the list sits two columns
+        // in, so the second item's box is at column 4, row 3.
         dispatch_mouse(
             &mut app,
-            mouse_at(MouseEventKind::Down(MouseButton::Left), 3, 2),
+            mouse_at(MouseEventKind::Down(MouseButton::Left), 4, 3),
             &only,
         );
         let text = &app.buffers[0].text;
@@ -6556,10 +6559,10 @@ After
         app.config.menu = false;
         let pane = vec![(0, Rect::new(0, 0, 42, 11))];
         let only = frame(&pane, &[], 40);
-        // `See ` is four columns, so the link starts at column 4.
+        // `See ` is four columns, so the link starts four into the text.
         dispatch_mouse(
             &mut app,
-            mouse_at(MouseEventKind::Down(MouseButton::Left), 6, 1),
+            mouse_at(MouseEventKind::Down(MouseButton::Left), 7, 2),
             &only,
         );
         assert_eq!(app.buffers.len(), 2, "the target opened");
@@ -6584,33 +6587,38 @@ After
         let click = |app: &mut App, column: u16, row: u16| {
             dispatch_mouse(
                 app,
-                mouse_at(MouseEventKind::Down(MouseButton::Left), column, row),
+                mouse_at(MouseEventKind::Down(MouseButton::Left), sc(column), sr(row)),
                 &only,
             );
         };
 
-        // Screen columns are one more than text columns: the box takes
-        // the first.
-        click(&mut app, 7, 1);
+        click(&mut app, 6, 1);
         assert_eq!(app.active_view().cursor, Cursor::new(0, 6));
         // Column 2 is inside the tab, which is one character wide to the
         // buffer and four columns wide on screen.
-        click(&mut app, 3, 2);
+        click(&mut app, 2, 2);
         assert_eq!(app.active_view().cursor, Cursor::new(1, 0));
-        click(&mut app, 5, 2);
+        click(&mut app, 4, 2);
         assert_eq!(app.active_view().cursor, Cursor::new(1, 1));
         // The right half of the second wide character.
-        click(&mut app, 4, 3);
+        click(&mut app, 3, 3);
         assert_eq!(app.active_view().cursor, Cursor::new(2, 1));
         // Past the end of a line stops at its end.
-        click(&mut app, 40, 1);
+        click(&mut app, 38, 1);
         assert_eq!(app.active_view().cursor.line, 0);
         assert!(app.active_view().cursor.col <= 10);
+        // The margin is the start of its line.
+        dispatch_mouse(
+            &mut app,
+            mouse_at(MouseEventKind::Down(MouseButton::Left), 0, sr(2)),
+            &only,
+        );
+        assert_eq!(app.active_view().cursor, Cursor::new(1, 0));
         let _ = std::fs::remove_file(&path);
     }
 
     #[test]
-    fn a_click_on_prose_or_a_status_line_only_moves_the_focus() {
+    fn a_click_on_prose_or_a_title_only_moves_the_focus() {
         // Nothing to do, and inventing something - a jump, a selection, a
         // cursor the reader does not have - would be a surprise.
         let source = "Just a paragraph of prose.\n";
@@ -6618,7 +6626,7 @@ After
         let before = app.buffers[0].text.clone();
         let pane = vec![(0, Rect::new(0, 0, 42, 11))];
         let only = frame(&pane, &[], 40);
-        for (column, row) in [(6u16, 1u16), (6, 9)] {
+        for (column, row) in [(7u16, 2u16), (7, 0)] {
             dispatch_mouse(
                 &mut app,
                 mouse_at(MouseEventKind::Down(MouseButton::Left), column, row),
@@ -6688,8 +6696,8 @@ After
         );
         let width = app.tree.rects(only.tree)[0].1.width;
         assert!(
-            width >= 80 / 5,
-            "a fifth of the width at least, got {width}"
+            width >= 80 / 5 - 1,
+            "a fifth of the width at least, less the divider, got {width}"
         );
         let _ = std::fs::remove_file(&path);
     }
@@ -6734,28 +6742,38 @@ After
 
     // -- milestone 10: the mouse selects text ---------------------------------
 
-    /// A pane whose box leaves forty columns by eight rows of content from
-    /// screen column 1, row 1: the tests below speak in content columns,
-    /// and the press, drag and release helpers add the box's column.
+    /// A pane with forty columns by eight rows of content. The tests below
+    /// speak in columns of the text from 0 and rows of it from 1, and the
+    /// press, drag and release helpers turn those into the screen's.
     fn editor_pane() -> Vec<(usize, Rect)> {
-        vec![(0, Rect::new(0, 0, 42, 10))]
+        vec![(0, Rect::new(0, 0, 44, 10))]
     }
 
     /// Screen column for a content column.
     fn sc(column: u16) -> u16 {
-        column + 1
+        column + 2
+    }
+
+    /// Screen row for a content row, counted from 1.
+    fn sr(row: u16) -> u16 {
+        row + 1
     }
 
     /// A press that is never a double-click: each one is dated ten seconds
     /// after the last, since two real presses in one test land well inside
     /// the double-click interval.
     fn press(app: &mut App, frame: &super::Frame, column: u16, row: u16) {
+        press_at(app, frame, sc(column), sr(row));
+    }
+
+    /// The same, at a column and a row of the screen.
+    fn press_at(app: &mut App, frame: &super::Frame, column: u16, row: u16) {
         static PRESSES: AtomicUsize = AtomicUsize::new(0);
         let spaced = std::time::Instant::now()
             + std::time::Duration::from_secs(10 * PRESSES.fetch_add(1, Ordering::SeqCst) as u64);
         dispatch_mouse_at(
             app,
-            mouse_at(MouseEventKind::Down(MouseButton::Left), sc(column), row),
+            mouse_at(MouseEventKind::Down(MouseButton::Left), column, row),
             frame,
             spaced,
         );
@@ -6764,7 +6782,7 @@ After
     fn drag(app: &mut App, frame: &super::Frame, column: u16, row: u16) {
         dispatch_mouse(
             app,
-            mouse_at(MouseEventKind::Drag(MouseButton::Left), sc(column), row),
+            mouse_at(MouseEventKind::Drag(MouseButton::Left), sc(column), sr(row)),
             frame,
         );
     }
@@ -6772,7 +6790,7 @@ After
     fn release(app: &mut App, frame: &super::Frame, column: u16, row: u16) {
         dispatch_mouse(
             app,
-            mouse_at(MouseEventKind::Up(MouseButton::Left), sc(column), row),
+            mouse_at(MouseEventKind::Up(MouseButton::Left), sc(column), sr(row)),
             frame,
         );
     }
@@ -6868,7 +6886,7 @@ After
         let shifted = |column, row| MouseEvent {
             kind: MouseEventKind::Down(MouseButton::Left),
             column: sc(column),
-            row,
+            row: sr(row),
             modifiers: KeyModifiers::SHIFT,
         };
         dispatch_mouse(&mut app, shifted(3, 2), &only);
@@ -6895,7 +6913,7 @@ After
         let at = |app: &mut App, column, row, ms| {
             dispatch_mouse_at(
                 app,
-                mouse_at(MouseEventKind::Down(MouseButton::Left), sc(column), row),
+                mouse_at(MouseEventKind::Down(MouseButton::Left), sc(column), sr(row)),
                 &only,
                 t0 + std::time::Duration::from_millis(ms),
             );
@@ -6950,7 +6968,7 @@ After
         let pane = editor_pane();
         let only = frame(&pane, &[], 40);
         press(&mut app, &only, 0, 1);
-        // Row 9 is the status line, row 12 is past the pane altogether.
+        // Row 12 is past the pane altogether.
         drag(&mut app, &only, 0, 12);
         assert_eq!(app.active_view().cursor, Cursor::new(8, 0));
         assert_eq!(app.active_view().scroll, 1);
@@ -7078,16 +7096,13 @@ After
         assert!(said.contains("kept "), "got {said}");
         let kept = path.with_extension("html");
         assert!(kept.exists(), "the HTML is still there");
-        // And nothing is left in the temp directory under emi's name.
+        // And its temporary file is gone. The name holds the document's:
+        // other tests, and other copies of emi, have theirs in there too.
+        let ours = format!("emi-export-{}-", path.file_stem().unwrap().display());
         let leftovers = std::fs::read_dir(std::env::temp_dir())
             .expect("temp dir")
             .filter_map(Result::ok)
-            .filter(|entry| {
-                entry
-                    .file_name()
-                    .to_string_lossy()
-                    .starts_with("emi-export-")
-            })
+            .filter(|entry| entry.file_name().to_string_lossy().starts_with(&ours))
             .count();
         assert_eq!(leftovers, 0, "a temporary file was left behind");
         let _ = std::fs::remove_file(&kept);
@@ -7205,17 +7220,18 @@ After
     fn the_chords_open_the_overlays_from_the_reader_and_the_editor() {
         for editing in [false, true] {
             let mut app = open_app("m9-chords", "# Title\n\n[a](b.md)\n");
+            (app.screen_width, app.screen_height) = (80, 24);
             if editing {
                 app.set_mode(Mode::Edit);
             }
             // The outline is open from the start; Ctrl-T hides and shows
-            // it, and F6 is what puts the keys in it.
+            // it, and Alt-Right is what puts the keys in it.
             assert!(app.outline_open && !app.outline_focused);
             ctrl(&mut app, 't');
             assert!(!app.outline_open);
             ctrl(&mut app, 't');
             assert!(app.outline_open);
-            plain(&mut app, KeyCode::F(6));
+            alt(&mut app, KeyCode::Right);
             assert!(app.outline_focused);
             plain(&mut app, KeyCode::Esc);
             assert!(app.outline_open && !app.outline_focused);
@@ -7402,15 +7418,14 @@ After
         assert_eq!(app.active, 1);
         plain(&mut app, KeyCode::BackTab);
         assert_eq!(app.active, 0);
-        // A split, the window keys, and closing. The outline is hidden so
-        // the cycle is the two windows.
-        ctrl(&mut app, 't');
+        // A split, the window keys, and closing.
+        (app.screen_width, app.screen_height) = (80, 24);
         alt(&mut app, KeyCode::Char('r'));
         assert_eq!(app.tree.leaves_len(), 2);
         let focused = app.active;
-        plain(&mut app, KeyCode::F(6));
+        alt(&mut app, KeyCode::Right);
         assert_ne!(app.active, focused);
-        shift(&mut app, KeyCode::F(6));
+        alt(&mut app, KeyCode::Left);
         assert_eq!(app.active, focused);
         alt(&mut app, KeyCode::Char('s'));
         assert_eq!(app.tree.leaves_len(), 3);
@@ -7560,7 +7575,11 @@ After
         alt(&mut app, KeyCode::Char('r'));
         let area = Rect::new(0, 1, 80, 23);
         let before = app.tree.rects(area)[0].1.width;
-        alt(&mut app, KeyCode::Char(','));
+        key(
+            &mut app,
+            KeyCode::Left,
+            KeyModifiers::ALT | KeyModifiers::SHIFT,
+        );
         assert!(app.tree.rects(area)[0].1.width < before);
         alt(&mut app, KeyCode::Char('0'));
         assert_eq!(app.tree.rects(area)[0].1.width, before);
@@ -7596,9 +7615,10 @@ After
         assert_eq!(app.outline_selection, 2);
         assert!(app.active_view().scroll > row);
         assert!(!app.outline_focused);
-        // F6 into the panel starts at the heading being read.
+        // Alt-Right into the panel starts at the heading being read.
         app.active_view_mut().scroll = 0;
-        plain(&mut app, KeyCode::F(6));
+        (app.screen_width, app.screen_height) = (80, 24);
+        alt(&mut app, KeyCode::Right);
         assert!(app.outline_focused);
         assert_eq!(app.outline_selection, 0);
         plain(&mut app, KeyCode::Down);
@@ -7720,20 +7740,20 @@ After
         let pane = vec![(0, Rect::new(0, 2, 80, 20))];
         let mut only = frame(&pane, &[], 80);
         // " File " starts at column 1 on the bar.
-        press(&mut app, &only, 1, 0);
+        press_at(&mut app, &only, 2, 0);
         assert_eq!(app.menu.map(|m| m.index), Some(0));
         // The frame carries the box the menu was drawn in; a press on its
         // fifth row is Save, and one on the rule above it is a miss.
         only.menu = Some(Rect::new(1, 1, 28, 18));
-        press(&mut app, &only, 9, 5);
+        press_at(&mut app, &only, 10, 5);
         assert!(app.menu.is_some());
-        press(&mut app, &only, 9, 6);
+        press_at(&mut app, &only, 10, 6);
         assert!(app.menu.is_none());
         assert!(app.status_message.as_deref().unwrap().starts_with("wrote"));
         // A press elsewhere with a menu open only closes it.
-        press(&mut app, &only, 1, 0);
+        press_at(&mut app, &only, 2, 0);
         assert!(app.menu.is_some());
-        press(&mut app, &only, 60, 10);
+        press_at(&mut app, &only, 61, 10);
         assert!(app.menu.is_none());
         assert_eq!(app.active_view().scroll, 0);
         let _ = std::fs::remove_file(&path);
@@ -7760,8 +7780,15 @@ After
             if spec.keys.is_empty() || spec.keys.starts_with(':') {
                 continue;
             }
+            // Four keys that differ by their arrow share a row.
+            let keys = match spec.keys.rsplit_once('-') {
+                Some((held, "Left" | "Right" | "Up" | "Down")) if held.starts_with("Alt") => {
+                    format!("{held} + an arrow")
+                }
+                _ => spec.keys.to_string(),
+            };
             assert!(
-                super::keys_help().contains(spec.keys),
+                super::keys_help().contains(&keys),
                 "{} is on {} and the help does not say so",
                 spec.name,
                 spec.keys
@@ -8742,7 +8769,7 @@ After
         assert_eq!(app.views.len(), 2);
         // A split leaves focus where it was, so move into the new pane; the
         // point of the test is that focus comes back to whichever pane had it.
-        app.focus_window(1);
+        app.select_view(1);
         assert_eq!(app.active, 1);
         app.active_view_mut().scroll = 2;
         let session = app.capture_session(80, 24);
@@ -8887,7 +8914,7 @@ After
     }
 
     #[test]
-    fn the_status_line_reports_the_cursor_and_the_dirty_flag() {
+    fn the_status_reports_the_cursor_and_the_mode() {
         let (mut app, _path) = open_one("status", "alpha\nbeta");
         app.set_mode(Mode::Edit);
         app.move_cursor_vertical(1);
@@ -8896,13 +8923,10 @@ After
         assert_eq!(clean.line, 2);
         assert_eq!(clean.col, 2);
         assert_eq!(clean.total_lines, 2);
-        assert_eq!(clean.line_width, 5);
         assert_eq!(clean.mode, "EDIT");
-        assert!(!clean.modified);
 
         app.insert_char('!');
         let dirty = app.edit_status();
-        assert!(dirty.modified);
         assert_eq!(dirty.col, 3);
         assert_eq!(dirty.mode, "EDIT");
         // With a selection the status says so.
@@ -9018,32 +9042,114 @@ After
     }
 
     #[test]
-    fn focus_cycles_through_visible_windows_only() {
+    fn alt_and_an_arrow_goes_to_the_window_that_way() {
         let a = temp_markdown("a", "# A\n");
         let mut app = App::open(&a).expect("open a");
-        app.split(SplitMode::Split(crate::window::Direction::SideBySide));
-        app.outline_open = false;
-        app.focus_window(1);
-        assert_eq!(app.active, 1);
-        app.focus_window(1);
-        assert_eq!(app.active, 0, "wraps around");
-        app.focus_window(-1);
-        assert_eq!(app.active, 1);
-        // With the outline open it is the last stop: from the last window
-        // F6 reaches it, F6 again comes back round to the first, and
-        // Shift-F6 from the first goes into it.
-        app.outline_open = true;
-        app.focus_window(1);
-        assert!(app.outline_focused);
-        assert_eq!(app.active, 1, "the document focus is kept underneath");
-        app.focus_window(1);
+        (app.screen_width, app.screen_height) = (100, 30);
+        // Two windows stacked on the left, one beside them, the outline.
+        app.split(SplitMode::Split(Direction::SideBySide));
+        app.split(SplitMode::Split(Direction::Stacked));
+        let (top, right, below) = (0, 1, 2);
+        let alt = |app: &mut App, key| dispatch(app, key, KeyModifiers::ALT, 8);
+        let at = |app: &App| (app.active, app.outline_focused);
+        for (key, expect) in [
+            (KeyCode::Up, (top, false)),
+            (KeyCode::Left, (top, false)),
+            (KeyCode::Down, (below, false)),
+            (KeyCode::Right, (right, false)),
+            (KeyCode::Right, (right, true)),
+            (KeyCode::Right, (right, true)),
+            (KeyCode::Down, (right, true)),
+            (KeyCode::Left, (right, false)),
+            // Of two on that side, the one that shares more of the edge.
+            (KeyCode::Left, (top, false)),
+        ] {
+            alt(&mut app, key);
+            assert_eq!(at(&app), expect, "after {key:?}");
+        }
+        // The same from the editor, where a bare arrow moves the cursor.
+        app.set_mode(Mode::Edit);
+        alt(&mut app, KeyCode::Down);
+        assert_eq!(at(&app), (below, false));
+        // From the outline it is back to the window it was reached from,
+        // even when another shares as much of the edge.
+        app.close_active();
+        app.select_view(1);
+        app.close_active();
+        app.split(SplitMode::Split(Direction::Stacked));
+        for window in [0, 1] {
+            app.select_view(window);
+            alt(&mut app, KeyCode::Right);
+            assert!(app.outline_focused);
+            alt(&mut app, KeyCode::Left);
+            assert_eq!(at(&app), (window, false));
+        }
+        // Hidden, or on a screen with no room for it, it is no window.
+        app.screen_width = 19;
+        alt(&mut app, KeyCode::Right);
         assert!(!app.outline_focused);
-        assert_eq!(app.active, 0);
-        app.focus_window(-1);
-        assert!(app.outline_focused);
-        app.focus_window(-1);
+        (app.screen_width, app.outline_open) = (100, false);
+        alt(&mut app, KeyCode::Right);
         assert!(!app.outline_focused);
-        assert_eq!(app.active, 1);
+        // F6 is nobody's key now.
+        let before = at(&app);
+        dispatch(&mut app, KeyCode::F(6), KeyModifiers::NONE, 8);
+        assert_eq!(at(&app), before);
+        let _ = std::fs::remove_file(a);
+    }
+
+    #[test]
+    fn an_overlay_covers_the_dividers_beside_its_window() {
+        let window = Rect::new(20, 5, 10, 5);
+        let left = Rect::new(19, 1, 1, 20);
+        let right = Rect::new(30, 5, 1, 5);
+        let over = |lines: &[Rect]| super::over_dividers(window, lines.iter());
+        assert_eq!(over(&[left, right]), Rect::new(19, 5, 12, 5));
+        assert_eq!(over(&[right]), Rect::new(20, 5, 11, 5));
+        // One that stops short of the window, or is elsewhere, stays.
+        let short = Rect::new(30, 5, 1, 3);
+        assert_eq!(over(&[short, Rect::new(40, 1, 1, 20)]), window);
+    }
+
+    #[test]
+    fn alt_shift_and_an_arrow_moves_the_windows_edge() {
+        let a = temp_markdown("a", "# A\n");
+        let mut app = App::open(&a).expect("open a");
+        (app.screen_width, app.screen_height) = (100, 30);
+        app.split(SplitMode::Split(Direction::SideBySide));
+        let edge = |app: &App| app.tree.borders(app.areas(100, 30).tree)[0].x;
+        let start = edge(&app);
+        let press = |app: &mut App, key| {
+            dispatch(app, key, KeyModifiers::ALT | KeyModifiers::SHIFT, 8);
+        };
+        press(&mut app, KeyCode::Right);
+        assert!(edge(&app) > start);
+        assert_eq!(app.active, 0, "it resizes and does not move the focus");
+        app.select_view(1);
+        press(&mut app, KeyCode::Left);
+        assert_eq!(edge(&app), start);
+        let _ = std::fs::remove_file(a);
+    }
+
+    #[test]
+    fn the_screen_is_shared_out_with_nothing_over_the_edge() {
+        let a = temp_markdown("a", "# A\n");
+        let mut app = App::open(&a).expect("open a");
+        for open in [true, false] {
+            app.outline_open = open;
+            for width in 0..90u16 {
+                for height in 0..12u16 {
+                    let screen = Rect::new(0, 0, width, height);
+                    let areas = app.areas(width, height);
+                    let parts = [Some(areas.tree), areas.divider, areas.panel];
+                    for part in parts.into_iter().flatten().chain([areas.status]) {
+                        assert_eq!(part.union(screen), screen, "{width}x{height}: {part:?}");
+                    }
+                    let used: u16 = parts.into_iter().flatten().map(|part| part.width).sum();
+                    assert_eq!(used, width);
+                }
+            }
+        }
         let _ = std::fs::remove_file(a);
     }
 
@@ -9052,7 +9158,7 @@ After
         let a = temp_markdown("a", "# A\n");
         let mut app = App::open(&a).expect("open a");
         app.split(SplitMode::Split(crate::window::Direction::Stacked));
-        app.focus_window(1);
+        app.select_view(1);
         assert_eq!(app.active, 1);
         assert!(!app.close_active());
         assert_eq!(app.views.len(), 1);
@@ -9070,7 +9176,7 @@ After
         let mut app = App::open(&a).expect("open a");
         app.split(SplitMode::Split(crate::window::Direction::Stacked));
         // Both windows share one buffer: closing the second window keeps it.
-        app.focus_window(1);
+        app.select_view(1);
         assert!(!app.close_active());
         assert_eq!(app.buffers.len(), 1);
         let _ = std::fs::remove_file(a);
@@ -9612,7 +9718,7 @@ After
         for i in 0..3 {
             dispatch_mouse_at(
                 &mut app,
-                mouse_at(MouseEventKind::Down(MouseButton::Left), sc(2), 2),
+                mouse_at(MouseEventKind::Down(MouseButton::Left), sc(2), sr(2)),
                 &only,
                 t0 + std::time::Duration::from_millis(i * 100),
             );
@@ -9665,7 +9771,7 @@ After
             matches!(
                 app.drag,
                 Some(Drag::Text {
-                    pointer: Some((_, 9)),
+                    pointer: Some((_, 10)),
                     ..
                 })
             ),
@@ -9702,7 +9808,7 @@ After
         let at = |app: &mut App, column, row, ms| {
             dispatch_mouse_at(
                 app,
-                mouse_at(MouseEventKind::Down(MouseButton::Left), sc(column), row),
+                mouse_at(MouseEventKind::Down(MouseButton::Left), sc(column), sr(row)),
                 &only,
                 t0 + std::time::Duration::from_millis(ms),
             );
@@ -9958,7 +10064,7 @@ After
         assert_eq!((app.views.len(), app.confirm_quit), (1, false));
         let (panes, _) = one_pane();
         let frame = frame(&panes, &[], 80);
-        press(&mut app, &frame, 1, 0);
+        press_at(&mut app, &frame, 2, 0);
         assert!(app.menu.is_none() && app.save_as.is_some());
         let _ = std::fs::remove_file(path);
     }
@@ -10087,12 +10193,15 @@ After
     // -- milestone 16: less frame --------------------------------------------
 
     #[test]
-    fn the_tab_row_shows_only_with_more_than_one_tab() {
+    fn the_tab_row_shows_only_while_a_tab_has_no_window() {
         let (mut app, path) = open_one("tab-row", "# A\n");
-        assert_eq!(app.tab_height(), 0, "one tab: its name is in the box");
+        assert_eq!(app.tab_height(), 0, "its name is on its window");
         app.split(SplitMode::Split(Direction::SideBySide));
-        assert_eq!(app.tab_height(), 1);
-        // With a single tab a press on row 0 is not a tab press, and finds
+        assert_eq!(app.tab_height(), 0, "each has a window with its name");
+        app.new_file();
+        assert_eq!(app.tab_height(), 1, "the file it covered is a tab");
+        assert!(!app.close_active());
+        // With no tab row a press on row 0 is not a tab press, and finds
         // no window either in a frame laid out from row 1.
         assert!(!app.close_active(), "not the last view");
         assert_eq!(app.views.len(), 1);
@@ -10258,8 +10367,7 @@ After
             let mut app = App::open(&root.join("a.md")).expect("open a");
             app.config.menu = true;
             app.split(SplitMode::Split(Direction::SideBySide));
-            let tree_area = Rect::new(0, 1, 60, 9);
-            let outline = Some(Rect::new(59, 1, 21, 9));
+            (app.screen_width, app.screen_height) = (80, 24);
             let help_box = ui::help_box(Rect::new(0, 0, 80, 24), &help_pages());
             let mut rng = Rng::new(seed);
             let mut log: Vec<String> = Vec::new();
@@ -10269,7 +10377,11 @@ After
                     // Every so often a key opens or closes something, so the
                     // mouse meets every overlay and the editor.
                     if rng.below(6) == 0 {
-                        let (code, modifiers) = match rng.below(11) {
+                        let (code, modifiers) = match rng.below(15) {
+                            11 => (KeyCode::Left, KeyModifiers::ALT),
+                            12 => (KeyCode::Right, KeyModifiers::ALT),
+                            13 => (KeyCode::Down, KeyModifiers::ALT | KeyModifiers::SHIFT),
+                            14 => (KeyCode::Char('t'), KeyModifiers::CONTROL),
                             9 => (KeyCode::Char('n'), KeyModifiers::CONTROL),
                             10 => (KeyCode::F(12), KeyModifiers::NONE),
                             0 => (KeyCode::Char('o'), KeyModifiers::CONTROL),
@@ -10317,6 +10429,8 @@ After
                     });
                     // The frame is laid out from the tree as it is now, as
                     // the loop lays it out before every event.
+                    let areas = app.areas(80, 24);
+                    let tree_area = areas.tree;
                     let (panes, borders) = app.tree.layout(tree_area);
                     let active_area = panes
                         .iter()
@@ -10328,7 +10442,7 @@ After
                         tree: tree_area,
                         leaves: &panes,
                         borders: &borders,
-                        outline,
+                        outline: areas.panel,
                         menu,
                         overlay,
                     };

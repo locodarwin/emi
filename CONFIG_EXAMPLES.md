@@ -126,22 +126,28 @@ Commands page lists the ones with no key of their own and whose other pages
 list the keys; the names are:
 
 ```
-save            save-all          quit               quit-force
-copy-plain      copy-ansi         copy-source        export-html
-export-pdf      next-view         previous-view      split-below
-split-right     close-window      keep-only          next-window
-previous-window equalize          taller             shorter
-wider           narrower          scroll-down        scroll-up
-page-down       page-up           top                bottom
-toggle-wrap     toggle-frontmatter                   outline
-next-heading    previous-heading  footnote-jump      image-path
-search          find-next         find-previous      stats
-diagnostics     links             replace            toggle-task
-picker          browser           cross-file-search  edit
-read            undo              redo               paste
-copy            cut               select-all         delete-line
-theme-default   theme-light       theme-minimal      save-session
-clear-session
+new                 save                save-as
+save-all            quit                menu
+help                theme-next          quit-force
+copy-plain          copy-ansi           copy-source
+export-html         export-pdf          next-view
+previous-view       split-below         split-right
+close-window        keep-only           focus-left
+focus-right         focus-up            focus-down
+equalize            resize-left         resize-right
+resize-up           resize-down         scroll-down
+scroll-up           page-down           page-up
+top                 bottom              toggle-wrap
+toggle-frontmatter  outline             next-heading
+previous-heading    footnote-jump       image-path
+search              find-next           find-previous
+stats               links               replace
+toggle-task         picker              browser
+cross-file-search   edit                read
+undo                redo                paste
+copy                cut                 select-all
+delete-line         theme-default       theme-light
+theme-minimal       save-session        clear-session
 ```
 
 A name that is not one of these is rejected at startup:

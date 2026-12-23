@@ -28,6 +28,21 @@ fn every_command_in_the_table_is_in_the_manual() {
 }
 
 #[test]
+fn the_config_examples_list_the_commands_there_are() {
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/CONFIG_EXAMPLES.md");
+    let text = std::fs::read_to_string(path).expect("CONFIG_EXAMPLES.md is in the root");
+    let list = text
+        .split_once("the names are:")
+        .and_then(|(_, rest)| rest.split("```").nth(1))
+        .expect("the list of names");
+    let mut listed: Vec<&str> = list.split_whitespace().collect();
+    let mut names: Vec<&str> = TABLE.iter().map(|spec| spec.name).collect();
+    listed.sort_unstable();
+    names.sort_unstable();
+    assert_eq!(listed, names);
+}
+
+#[test]
 fn every_key_the_table_lists_is_in_the_manual() {
     let text = manual();
     let missing: Vec<&str> = TABLE

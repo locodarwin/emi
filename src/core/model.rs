@@ -99,12 +99,25 @@ pub enum Role {
     /// The in-file search input bar.
     Prompt,
     OutlineItem,
+    /// The outline's selected heading while the keys are the outline's.
     OutlineActive,
+    /// The heading being read, while the keys are the document's.
+    OutlineCurrent,
     Diagnostic,
     /// The column drawn between two side-by-side windows.
     Border,
-    /// The box around the window that has the keys.
+    /// The frame of an overlay or a menu, and the mark at the start of the
+    /// title strip of the window that has the keys.
     BorderFocus,
+    /// The title strip of a window that has not got the keys; the one that
+    /// has them is `StatusLine`.
+    PaneTitle,
+    /// The bar along the bottom of the screen.
+    StatusBar,
+    /// The bar's first word while the focused window is the reader.
+    ModeRead,
+    /// And while it is the editor.
+    ModeEdit,
     /// A tab in the top tab bar.
     Tab,
     /// The active tab in the top tab bar.

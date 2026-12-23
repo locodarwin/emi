@@ -22,10 +22,11 @@ use emi::core::model::Role;
 use emi::core::search::Pattern;
 use emi::core::stats;
 use emi::ui::{
-    EditStatus, MenuRow, Theme, edit_status_text, help_box, inner, menu_box, paint, paint_box,
-    paint_browser, paint_cursor, paint_help, paint_list_overlay, paint_menu, paint_menu_bar,
-    paint_outline, paint_picker, paint_prompt, paint_save_as, paint_selection, paint_stats,
-    paint_tabs, pane_title, save_as_box, status_text,
+    EditStatus, MenuRow, StatusBar, Theme, edit_status_text, help_box, menu_box, paint,
+    paint_browser, paint_cursor, paint_divider, paint_help, paint_list_overlay, paint_menu,
+    paint_menu_bar, paint_outline, paint_pane, paint_picker, paint_prompt, paint_save_as,
+    paint_selection, paint_stats, paint_status_bar, paint_tabs, pane_inner, pane_title,
+    save_as_box, status_text,
 };
 use emi::window::{Direction, Window};
 use ratatui::Terminal;
@@ -121,11 +122,16 @@ fn role_code(role: Role) -> char {
         Role::Prompt => 'P',
         Role::OutlineItem => 'o',
         Role::OutlineActive => 'O',
+        Role::OutlineCurrent => 'g',
         Role::Diagnostic => 'd',
         Role::StatusLine => 'S',
         // `|` for the column it draws.
         Role::Border => '|',
         Role::BorderFocus => '+',
+        Role::PaneTitle => 'h',
+        Role::StatusBar => '_',
+        Role::ModeRead => 'r',
+        Role::ModeEdit => 'w',
         Role::Tab => 'a',
         Role::TabActive => 'A',
         Role::Picker => 'p',
@@ -205,6 +211,44 @@ fn capture_document(
             Some(roles),
         );
     })
+}
+
+/// Paint a reader window the way the program does - the title strip, then
+/// the document at the content's width - and return what the status bar
+/// says of it.
+fn paint_window(
+    theme: &Theme,
+    area: Rect,
+    md: &str,
+    title: &str,
+    focused: bool,
+    buf: &mut Buffer,
+    roles: &mut Vec<Vec<Role>>,
+) -> String {
+    let width = pane_inner(area).width as usize;
+    let layout = Layout::build(&render(md), width, true, false, DEFAULT_TAB_WIDTH);
+    let content = paint_pane(theme, area, title, focused, buf, Some(roles));
+    paint(&layout, theme, content, 0, 0, None, buf, Some(roles));
+    status_text(&layout, 0, 0, true, content.height as usize)
+}
+
+/// Paint the reader's status bar along the last row.
+fn paint_reader_bar(
+    theme: &Theme,
+    (w, h): (u16, u16),
+    name: &str,
+    detail: &str,
+    buf: &mut Buffer,
+    roles: &mut Vec<Vec<Role>>,
+) {
+    let bar = StatusBar {
+        mode: "READ",
+        editing: false,
+        name,
+        message: None,
+        detail,
+    };
+    paint_status_bar(theme, Rect::new(0, h - 1, w, 1), &bar, buf, Some(roles));
 }
 
 fn golden_text(w: u16, h: u16, scroll: usize, screen: &[String], attr: &[String]) -> String {
@@ -568,21 +612,9 @@ fn golden_menu_bar() {
         ("menu.view", Some(2)),
     ] {
         let (screen, attr) = capture_with(w, h, |buf, roles| {
-            let doc = render(&md);
-            let pane = Rect::new(0, 2, w, h - 2);
-            let content = inner(pane);
-            let layout =
-                Layout::build(&doc, content.width as usize, true, false, DEFAULT_TAB_WIDTH);
-            paint_box(
-                &theme,
-                pane,
-                "headings.md",
-                &status_text(&layout, 0, 0, true, content.height as usize),
-                true,
-                buf,
-                Some(roles),
-            );
-            paint(&layout, &theme, content, 0, 0, None, buf, Some(roles));
+            let pane = Rect::new(0, 2, w, h - 3);
+            let detail = paint_window(&theme, pane, &md, "headings.md", true, buf, roles);
+            paint_reader_bar(&theme, (w, h), "headings.md", &detail, buf, roles);
             paint_tabs(
                 &theme,
                 Rect::new(0, 1, w, 1),
@@ -731,18 +763,11 @@ fn capture_editor(
     let content = Rect::new(0, 0, w, content_h);
     let (line, col) = cursor;
     let total_lines = source.split('\n').count();
-    let line_width = source
-        .split('\n')
-        .nth(line)
-        .map_or(0, |text| text.chars().count())
-        + 1;
     let status = EditStatus {
         mode: if mode == "SELECT" { "SELECT" } else { "EDIT" },
         line: line + 1,
         col: col + 1,
         total_lines,
-        line_width,
-        modified,
         x_scroll,
     };
     capture_with(w, h, |buf, roles| {
@@ -764,23 +789,30 @@ fn capture_editor(
             buf,
             Some(roles),
         );
-        // The status, as the bottom edge of a box carries it. The content
-        // stays at the top-left so the editor screens read as they did;
-        // only the status row is an edge now.
-        paint_box(
-            &theme,
-            Rect::new(0, content_h, w, 1),
-            "",
-            &format!(
-                "{}  |  {}",
-                pane_title(path, status.modified),
-                edit_status_text(&status)
-            ),
-            true,
-            buf,
-            Some(roles),
-        );
+        paint_editor_bar(&theme, content_h, path, modified, &status, buf, roles);
     })
+}
+
+/// The status bar under an editor capture, whose content stays at the top
+/// left so that its rows and columns are the screen's.
+fn paint_editor_bar(
+    theme: &Theme,
+    y: u16,
+    path: &Path,
+    modified: bool,
+    status: &EditStatus,
+    buf: &mut Buffer,
+    roles: &mut Vec<Vec<Role>>,
+) {
+    let bar = StatusBar {
+        mode: status.mode,
+        editing: true,
+        name: &pane_title(path, modified),
+        message: None,
+        detail: &edit_status_text(status),
+    };
+    let area = Rect::new(0, y, buf.area.width, 1);
+    paint_status_bar(theme, area, &bar, buf, Some(roles));
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -870,18 +902,11 @@ fn capture_editor_with_selection(
     let content = Rect::new(0, 0, w, content_h);
     let (line, col) = cursor;
     let total_lines = source.split('\n').count();
-    let line_width = source
-        .split('\n')
-        .nth(line)
-        .map_or(0, |text| text.chars().count())
-        + 1;
     let status = EditStatus {
         mode: if mode == "SELECT" { "SELECT" } else { "EDIT" },
         line: line + 1,
         col: col + 1,
         total_lines,
-        line_width,
-        modified,
         x_scroll,
     };
     let (start, end) = selection.expect("selection present");
@@ -923,19 +948,7 @@ fn capture_editor_with_selection(
             buf,
             Some(roles),
         );
-        paint_box(
-            &theme,
-            Rect::new(0, content_h, w, 1),
-            "",
-            &format!(
-                "{}  |  {}",
-                pane_title(path, status.modified),
-                edit_status_text(&status)
-            ),
-            true,
-            buf,
-            Some(roles),
-        );
+        paint_editor_bar(&theme, content_h, path, modified, &status, buf, roles);
     })
 }
 
@@ -1032,27 +1045,15 @@ fn golden_editor_selection_with_pan() {
 
 #[test]
 fn golden_reader_status_shows_the_modified_marker() {
-    // Leaving the editor with unsaved edits must still say so: the marker is
-    // on the reader's status line too, not only the editor's.
+    // Leaving the editor with unsaved edits must still say so.
     let md = "# Title\n\nA paragraph.\n";
-    let doc = render(md);
     let theme = Theme::default();
     for &(w, h) in &[(80u16, 12u16), (40, 8)] {
-        let area = Rect::new(0, 0, w, h);
-        let content = inner(area);
-        let layout = Layout::build(&doc, content.width as usize, true, false, DEFAULT_TAB_WIDTH);
+        let area = Rect::new(0, 0, w, h - 1);
+        let title = pane_title(Path::new("notes.md"), true);
         let (screen, attr) = capture_with(w, h, |buf, roles| {
-            let status = status_text(&layout, 0, 0, true, content.height as usize);
-            paint_box(
-                &theme,
-                area,
-                &pane_title(Path::new("notes.md"), true),
-                &status,
-                true,
-                buf,
-                Some(roles),
-            );
-            paint(&layout, &theme, content, 0, 0, None, buf, Some(roles));
+            let detail = paint_window(&theme, area, md, &title, true, buf, roles);
+            paint_reader_bar(&theme, (w, h), &title, &detail, buf, roles);
         });
         emit("read.modified", w, h, 0, &screen, &attr);
     }
@@ -1066,9 +1067,8 @@ fn golden_command_line_and_quit_prompt() {
     let w = 60u16;
     let h = 10u16;
     let layout = Layout::build(&doc, w as usize, true, false, DEFAULT_TAB_WIDTH);
-    let content_h = h.saturating_sub(1);
-    let content = Rect::new(0, 0, w, content_h);
-    let prompt_area = Rect::new(0, content_h.saturating_sub(1), w, 1);
+    let content = Rect::new(0, 0, w, h - 1);
+    let prompt_area = Rect::new(0, h - 1, w, 1);
 
     let draw = |text: &str, buf: &mut Buffer, roles: &mut Vec<Vec<Role>>| {
         paint(&layout, &theme, content, 0, 0, None, buf, Some(roles));
@@ -1095,23 +1095,10 @@ fn every_theme_paints_the_same_document_the_same_way() {
         let mut baseline: Option<(Vec<String>, Vec<String>)> = None;
         for theme_name in ThemeName::all() {
             let theme = Theme::new(theme_name, Depth::TrueColor);
-            let doc = render(source);
-            let area = Rect::new(0, 0, w, h);
-            let content = inner(area);
-            let layout =
-                Layout::build(&doc, content.width as usize, true, false, DEFAULT_TAB_WIDTH);
+            let area = Rect::new(0, 0, w, h - 1);
             let (screen, attr) = capture_with(w, h, |buf, roles| {
-                let status = status_text(&layout, 0, 0, true, content.height as usize);
-                paint_box(
-                    &theme,
-                    area,
-                    &pane_title(Path::new("notes.md"), false),
-                    &status,
-                    true,
-                    buf,
-                    Some(roles),
-                );
-                paint(&layout, &theme, content, 0, 0, None, buf, Some(roles));
+                let detail = paint_window(&theme, area, source, "notes.md", true, buf, roles);
+                paint_reader_bar(&theme, (w, h), "notes.md", &detail, buf, roles);
             });
             match &baseline {
                 None => baseline = Some((screen, attr)),
@@ -1160,107 +1147,43 @@ fn capture_document_with_theme(
 #[test]
 fn golden_split_windows() {
     let theme = Theme::default();
-    let headings_doc = render(&read_fixture("headings"));
-    let gfm_doc = render(&read_fixture("gfm"));
-    // A stacked split of the body: each window is a box with its file in
-    // the top edge and its status in the bottom; only the focused one's
-    // box is bright. The panes meet edge to edge.
+    // A stacked split: each window starts with its title strip, and only the
+    // focused one's is lit. The panes meet edge to edge.
     let top = Rect::new(0, 0, 80, 12);
-    let bottom = Rect::new(0, 12, 80, 12);
-    let top_content = inner(top);
-    let bottom_content = inner(bottom);
-    let top_layout = Layout::build(
-        &headings_doc,
-        top_content.width as usize,
-        true,
-        false,
-        DEFAULT_TAB_WIDTH,
-    );
-    let bottom_layout = Layout::build(
-        &gfm_doc,
-        bottom_content.width as usize,
-        true,
-        false,
-        DEFAULT_TAB_WIDTH,
-    );
-
+    let bottom = Rect::new(0, 12, 80, 11);
+    let (headings, gfm) = (read_fixture("headings"), read_fixture("gfm"));
     let (screen, attr) = capture_with(80, 24, |buf, roles| {
-        paint_box(
-            &theme,
-            top,
-            &pane_title(Path::new("headings.md"), false),
-            &status_text(&top_layout, 0, 0, true, top_content.height as usize),
-            false,
-            buf,
-            Some(roles),
-        );
-        paint(
-            &top_layout,
-            &theme,
-            top_content,
-            0,
-            0,
-            None,
-            buf,
-            Some(roles),
-        );
-        paint_box(
-            &theme,
-            bottom,
-            &pane_title(Path::new("gfm.md"), false),
-            &status_text(&bottom_layout, 0, 0, true, bottom_content.height as usize),
-            true,
-            buf,
-            Some(roles),
-        );
-        paint(
-            &bottom_layout,
-            &theme,
-            bottom_content,
-            0,
-            0,
-            None,
-            buf,
-            Some(roles),
-        );
+        paint_window(&theme, top, &headings, "headings.md", false, buf, roles);
+        let detail = paint_window(&theme, bottom, &gfm, "gfm.md", true, buf, roles);
+        paint_reader_bar(&theme, (80, 24), "gfm.md", &detail, buf, roles);
     });
     emit("split.stacked", 80, 24, 0, &screen, &attr);
 }
 
 /// A side-by-side split, laid out by the window tree rather than by the test:
 /// where the panes meet is the tree's arithmetic, which is the part worth
-/// locking. Each pane's box is what separates its prose from the other's.
+/// locking. A divider separates one pane's prose from the other's.
 #[test]
 fn golden_split_side_by_side() {
     let md = "Prose that fills the width of its pane and keeps going past the \
               point where a reader would want to know which document it is.\n";
-    let doc = render(md);
     let theme = Theme::default();
     let (w, h) = (60u16, 10u16);
     let mut tree = Window::new(0);
     assert!(tree.split(0, Direction::SideBySide, 1));
-    let body = Rect::new(0, 1, w, h - 1);
-    let (leaves, borders) = tree.layout(body);
+    let (leaves, borders) = tree.layout(Rect::new(0, 1, w, h - 2));
     let names = vec!["a.md".to_string(), "b.md".to_string()];
-    // The drag handle the tree reports is the second pane's left edge.
+    // The divider has the column between the two to itself.
     assert_eq!(borders.len(), 1);
-    assert_eq!(borders[0].x, leaves[1].1.x);
+    assert_eq!(borders[0].x, leaves[0].1.right());
+    assert_eq!(borders[0].right(), leaves[1].1.x);
     let (screen, attr) = capture_with(w, h, |buf, roles| {
         paint_tabs(&theme, Rect::new(0, 0, w, 1), &names, 0, buf, Some(roles));
+        paint_divider(&theme, borders[0], buf, Some(roles));
         for (view, area) in &leaves {
-            let content = inner(*area);
-            let layout =
-                Layout::build(&doc, content.width as usize, true, false, DEFAULT_TAB_WIDTH);
-            paint_box(
-                &theme,
-                *area,
-                &pane_title(Path::new(&names[*view]), false),
-                &status_text(&layout, 0, 0, true, content.height as usize),
-                *view == 0,
-                buf,
-                Some(roles),
-            );
-            paint(&layout, &theme, content, 0, 0, None, buf, Some(roles));
+            let focused = *view == 0;
+            let detail = paint_window(&theme, *area, md, &names[*view], focused, buf, roles);
+            paint_reader_bar(&theme, (w, h), "a.md", &detail, buf, roles);
         }
     });
     emit("split.sidebyside", w, h, 0, &screen, &attr);

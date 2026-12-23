@@ -19,18 +19,37 @@ pub enum Direction {
     Stacked,
 }
 
-/// Which axis a resize applies to.
+/// One of the four ways out of a window: where the focus goes, or which way
+/// an edge moves.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Axis {
-    Width,
-    Height,
+pub enum Side {
+    Left,
+    Right,
+    Up,
+    Down,
 }
 
-/// How a resize moves the active window's border.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Grow {
-    Increase,
-    Decrease,
+impl Side {
+    /// How far `to` lies on this side of `from`, and how much of the edge
+    /// between them they share. `None` when it is not on this side, or only
+    /// past a corner.
+    pub fn reach(self, from: Rect, to: Rect) -> Option<(u16, u32)> {
+        let (gap, shared) = match self {
+            Side::Left => (from.x.checked_sub(to.right()), rows_shared(from, to)),
+            Side::Right => (to.x.checked_sub(from.right()), rows_shared(from, to)),
+            Side::Up => (from.y.checked_sub(to.bottom()), columns_shared(from, to)),
+            Side::Down => (to.y.checked_sub(from.bottom()), columns_shared(from, to)),
+        };
+        gap.filter(|_| shared > 0).map(|gap| (gap, shared))
+    }
+}
+
+fn rows_shared(a: Rect, b: Rect) -> u32 {
+    overlap(a.y, b.y, a.bottom(), b.bottom())
+}
+
+fn columns_shared(a: Rect, b: Rect) -> u32 {
+    overlap(a.x, b.x, a.right(), b.right())
 }
 
 const RATIO_MIN: f32 = 0.2;
@@ -123,35 +142,23 @@ impl Window {
         (leaves, borders)
     }
 
-    /// The columns a side-by-side split gives to its first pane and to its
-    /// second. Nothing lies between them: every window draws its own box,
-    /// and since milestone 16 the second pane starts on the first pane's
-    /// last column, so the two boxes draw one shared edge there, which is
-    /// the column a drag takes hold of. `second` counts the columns the
-    /// second pane adds; its rect is one wider, for the shared column.
-    fn side_by_side(total: u16, ratio: f32) -> (u16, u16) {
-        let first =
-            (((total as f32) * ratio).round() as u16).clamp(1, total.saturating_sub(1).max(1));
-        let mut second = total.saturating_sub(first);
-        let mut first = first;
-        if second == 0 && total > 1 {
-            first -= 1;
-            second = 1;
+    /// The two rects of a side-by-side split and the column between them,
+    /// which the divider is drawn in and a drag takes hold of. An area too
+    /// narrow for three columns has no room for a divider.
+    fn side_by_side(area: Rect, ratio: f32) -> (Rect, Option<Rect>, Rect) {
+        let total = area.width;
+        let at = |x: u16, width: u16| Rect::new(area.x + x, area.y, width, area.height);
+        if total < 3 {
+            let first = total.min(1);
+            return (at(0, first), None, at(first, total - first));
         }
-        (first, second)
-    }
-
-    /// The two rects of a side-by-side split: the second overlaps the
-    /// first's last column when both have room, so their boxes share an
-    /// edge; with nothing to share it sits where it would have anyway.
-    fn side_by_side_rects(area: Rect, first: u16, second: u16) -> (Rect, Rect) {
-        let a_rect = Rect::new(area.x, area.y, first, area.height);
-        let b_rect = if first > 0 && second > 0 {
-            Rect::new(area.x + first - 1, area.y, second + 1, area.height)
-        } else {
-            Rect::new(area.x + first, area.y, second, area.height)
-        };
-        (a_rect, b_rect)
+        // The first pane's share counts the divider.
+        let share = (((total as f32) * ratio).round() as u16).clamp(2, total - 1);
+        (
+            at(0, share - 1),
+            Some(at(share - 1, 1)),
+            at(share, total - share),
+        )
     }
 
     fn collect(&self, area: Rect, leaves: &mut Vec<(usize, Rect)>, borders: &mut Vec<Rect>) {
@@ -178,13 +185,8 @@ impl Window {
                             b.collect(area, leaves, borders);
                             return;
                         }
-                        let (first, second) = Self::side_by_side(total, *ratio);
-                        let (a_rect, b_rect) = Self::side_by_side_rects(area, first, second);
-                        // The drag handle: the shared edge, one column wide,
-                        // which both boxes draw.
-                        if second > 0 && first > 0 {
-                            borders.push(Rect::new(b_rect.x, area.y, 1, area.height));
-                        }
+                        let (a_rect, divider, b_rect) = Self::side_by_side(area, *ratio);
+                        borders.extend(divider);
                         a.collect(a_rect, leaves, borders);
                         b.collect(b_rect, leaves, borders);
                     }
@@ -203,9 +205,8 @@ impl Window {
                             first -= 1;
                             second = 1;
                         }
-                        // Stacked panes need no drawn border: each one ends
-                        // in its own status line, which is a stronger
-                        // separator than a rule would be.
+                        // Stacked panes need no drawn border: each one
+                        // starts with its title strip.
                         let a_rect = Rect::new(area.x, area.y, area.width, first);
                         let b_rect = Rect::new(area.x, area.y + first, area.width, second);
                         a.collect(a_rect, leaves, borders);
@@ -220,7 +221,7 @@ impl Window {
     ///
     /// Returns whether there was such a border. The ratio is clamped the
     /// same way the resize keys clamp it, so a drag cannot squeeze a pane to
-    /// nothing any more than `Ctrl-W <` can.
+    /// nothing any more than they can.
     pub fn set_border(&mut self, area: Rect, index: usize, column: u16) -> bool {
         let mut seen = 0usize;
         self.place_border(area, index, column, &mut seen)
@@ -245,18 +246,17 @@ impl Window {
                 if total == 0 {
                     return false;
                 }
-                let (first, second) = Self::side_by_side(total, *ratio);
-                if second > 0 && first > 0 {
+                let (a_rect, divider, b_rect) = Self::side_by_side(area, *ratio);
+                if divider.is_some() {
                     if *seen == index {
-                        // The shared edge is the first pane's last column,
-                        // so the column under the pointer is `first - 1`.
+                        // The first pane's share counts the divider, so the
+                        // column under the pointer is its last.
                         let wanted = (column.saturating_sub(area.x) + 1) as f32;
                         *ratio = (wanted / total as f32).clamp(RATIO_MIN, RATIO_MAX);
                         return true;
                     }
                     *seen += 1;
                 }
-                let (a_rect, b_rect) = Self::side_by_side_rects(area, first, second);
                 a.place_border(a_rect, index, column, seen)
                     || b.place_border(b_rect, index, column, seen)
             }
@@ -361,47 +361,37 @@ impl Window {
         }
     }
 
-    /// Grow or shrink the active window along `axis` by moving the border of
-    /// the nearest split on the path from `view` to the root whose direction
-    /// matches the axis. Returns whether anything changed.
-    pub fn adjust(&mut self, view: usize, axis: Axis, grow: Grow) -> bool {
-        let delta = match grow {
-            Grow::Increase => RATIO_STEP,
-            Grow::Decrease => -RATIO_STEP,
+    /// Move an edge of the window holding `view` one step towards `side`: the
+    /// edge of the nearest split around it that runs across that way. The
+    /// edge goes where the key points whichever side of it the window is on.
+    /// Returns whether there was one.
+    pub fn move_edge(&mut self, view: usize, side: Side) -> bool {
+        let Window::Split {
+            direction,
+            ratio,
+            a,
+            b,
+        } = self
+        else {
+            return false;
         };
-        match self {
-            Window::Leaf(_) => false,
-            Window::Split {
-                direction,
-                ratio,
-                a,
-                b,
-            } => {
-                let (in_a, containing, _) = if a.contains(view) {
-                    (true, a, b)
-                } else if b.contains(view) {
-                    (false, b, a)
-                } else {
-                    return false;
-                };
-                // Deeper matches win (vim resizes the border right around the
-                // active window); if none exists this split is the border.
-                if containing.adjust(view, axis, grow) {
-                    return true;
-                }
-                let matches_axis = matches!(
-                    (axis, direction),
-                    (Axis::Width, Direction::SideBySide) | (Axis::Height, Direction::Stacked)
-                );
-                if matches_axis {
-                    let next = if in_a { *ratio + delta } else { *ratio - delta };
-                    *ratio = next.clamp(RATIO_MIN, RATIO_MAX);
-                    true
-                } else {
-                    false
-                }
-            }
+        // The nearest edge wins: a deeper split's before this one's.
+        if a.contains(view) && a.move_edge(view, side)
+            || b.contains(view) && b.move_edge(view, side)
+        {
+            return true;
         }
+        let (across, step) = match side {
+            Side::Left => (Direction::SideBySide, -RATIO_STEP),
+            Side::Right => (Direction::SideBySide, RATIO_STEP),
+            Side::Up => (Direction::Stacked, -RATIO_STEP),
+            Side::Down => (Direction::Stacked, RATIO_STEP),
+        };
+        if *direction != across {
+            return false;
+        }
+        *ratio = (*ratio + step).clamp(RATIO_MIN, RATIO_MAX);
+        true
     }
 
     /// Make every split divide its area evenly.
@@ -490,29 +480,40 @@ mod tests {
     use ratatui::layout::Rect;
 
     #[test]
-    fn side_by_side_panes_share_their_edge_and_the_drag_lands_on_it() {
+    fn side_by_side_panes_have_a_divider_and_the_drag_lands_on_it() {
         let mut tree = Window::Leaf(0);
         assert!(tree.split(0, Direction::SideBySide, 1));
         let area = Rect::new(0, 1, 80, 9);
         let (leaves, borders) = tree.layout(area);
-        // Half and half: the first pane has forty columns, the second
-        // starts on the fortieth and is forty-one wide.
         assert_eq!(
             leaves,
-            vec![(0, Rect::new(0, 1, 40, 9)), (1, Rect::new(39, 1, 41, 9))]
+            vec![(0, Rect::new(0, 1, 39, 9)), (1, Rect::new(40, 1, 40, 9))]
         );
         assert_eq!(borders, vec![Rect::new(39, 1, 1, 9)]);
-        // A drag to column 19 puts the edge on column 19.
+        // A drag to column 19 puts the divider on column 19.
         assert!(tree.set_border(area, 0, 19));
         let (leaves, borders) = tree.layout(area);
         assert_eq!(borders, vec![Rect::new(19, 1, 1, 9)]);
-        assert_eq!(leaves[0].1.width, 20);
-        assert_eq!(leaves[1].1.x, 19);
+        assert_eq!(leaves[0].1.right(), 19);
+        assert_eq!(leaves[1].1.x, 20);
+        assert_eq!(leaves[1].1.right(), 80, "nothing lost at the right");
+    }
+
+    #[test]
+    fn a_side_is_what_lies_that_way_across_a_shared_edge() {
+        let from = Rect::new(20, 10, 20, 10);
+        let left = Rect::new(0, 5, 19, 10);
+        assert_eq!(Side::Left.reach(from, left), Some((1, 5)));
+        for side in [Side::Right, Side::Up, Side::Down] {
+            assert_eq!(side.reach(from, left), None);
+        }
         assert_eq!(
-            leaves[1].1.x + leaves[1].1.width,
-            80,
-            "nothing lost at the right"
+            Side::Down.reach(from, Rect::new(0, 20, 80, 4)),
+            Some((0, 20))
         );
+        let corner = Rect::new(0, 0, 19, 10);
+        assert_eq!(Side::Left.reach(from, corner), None, "only past a corner");
+        assert_eq!(Side::Up.reach(from, corner), None);
     }
 
     fn rect(x: u16, y: u16, w: u16, h: u16) -> Rect {
@@ -556,9 +557,9 @@ mod tests {
                 !rects.is_empty(),
                 "area {width}x{height} must keep all windows"
             );
-            // A 1-wide or 1-high area cannot give every pane a cell of its
-            // own; only assert the invariant where it can hold.
-            if width >= 2 && height >= 2 {
+            // Three panes and two dividers across need five columns; only
+            // assert the invariant where it can hold.
+            if width >= 5 && height >= 2 {
                 for (_, r) in rects {
                     assert!(
                         r.width >= 1 && r.height >= 1,
@@ -619,49 +620,31 @@ mod tests {
     }
 
     #[test]
-    fn adjust_moves_only_the_matching_axis_border() {
+    fn an_edge_moves_the_way_it_is_told_from_either_side_of_it() {
+        let area = rect(0, 0, 80, 24);
         let mut tree = Window::new(0);
         tree.split(0, Direction::SideBySide, 1);
         tree.split(1, Direction::Stacked, 2);
-        // view 2 is the bottom pane of the stacked split; make it taller.
-        assert!(tree.adjust(2, Axis::Height, Grow::Increase));
-        let mut leaves = Vec::new();
-        tree.leaves(&mut leaves);
-        assert_eq!(leaves, vec![0, 1, 2]);
-        // ratio of the nested stacked split must have decreased (b gets more).
-        let Window::Split {
-            direction: Direction::SideBySide,
-            b,
-            ..
-        } = &tree
-        else {
-            panic!("outer split must be side by side");
+        let edges = |tree: &Window| {
+            let rects = tree.rects(area);
+            (rects[1].1.x, rects[2].1.y)
         };
-        match &**b {
-            Window::Split {
-                ratio,
-                direction: Direction::Stacked,
-                ..
-            } => assert!(*ratio < 0.5),
-            other => panic!("expected stacked split, got {other:?}"),
+        let (x, y) = edges(&tree);
+        for (view, side) in [(0, Side::Right), (2, Side::Right)] {
+            let before = edges(&tree).0;
+            assert!(tree.move_edge(view, side));
+            assert!(edges(&tree).0 > before, "from window {view}");
         }
-        // Growing width along the outer side-by-side border works even though
-        // the focused window sits in a vertical split.
-        assert!(tree.adjust(2, Axis::Width, Grow::Increase));
-    }
-
-    #[test]
-    fn adjust_never_leaves_a_ratio_out_of_bounds() {
-        let mut tree = Window::new(0);
-        tree.split(0, Direction::Stacked, 1);
+        assert!(tree.move_edge(1, Side::Up));
+        assert!(edges(&tree).1 < y);
+        assert!(tree.move_edge(2, Side::Down));
+        assert_eq!(edges(&tree).1, y);
+        assert!(!tree.move_edge(0, Side::Up), "nothing above or below it");
         for _ in 0..100 {
-            // keep trying to grow the top; the border must stay >= 0.2
-            tree.adjust(0, Axis::Height, Grow::Increase);
+            tree.move_edge(0, Side::Left);
         }
-        let Window::Split { ratio, .. } = &tree else {
-            panic!("expected split");
-        };
-        assert!((RATIO_MIN..=RATIO_MAX).contains(ratio));
+        assert_eq!(tree.rects(area)[0].1.width, 15, "a fifth, less the divider");
+        assert!(edges(&tree).0 < x);
     }
 
     #[test]
@@ -713,8 +696,8 @@ mod tests {
         let area = Rect::new(0, 0, 80, 24);
         let mut tree = Window::new(0);
         tree.split(0, Direction::SideBySide, 1);
-        tree.adjust(0, Axis::Width, Grow::Increase);
-        tree.adjust(0, Axis::Width, Grow::Increase);
+        tree.move_edge(0, Side::Right);
+        tree.move_edge(0, Side::Right);
         let recorded = tree.rects(area);
         let rebuilt = Window::from_leaves(&recorded);
         // The proportions come back as halves, so exact rectangles are not
@@ -745,7 +728,7 @@ mod tests {
     fn equalize_sets_every_split_to_half() {
         let mut tree = Window::new(0);
         tree.split(0, Direction::Stacked, 1);
-        tree.adjust(0, Axis::Height, Grow::Increase);
+        tree.move_edge(0, Side::Down);
         tree.equalize();
         let Window::Split { ratio, .. } = &tree else {
             panic!("expected split");
