@@ -1,14 +1,28 @@
+# Runs on wintermute's shared runner (~/scripts/ci-runner there), never on
+# GitHub's machines: GitHub only starts the job and shows the result. No
+# pull_request trigger, so only this repository's own pushes reach the runner.
 name: tests
 
 on:
   push:
-  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
 
 jobs:
   test:
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, tools]
+    timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       # Release build, then the whole gate: fmt check, clippy with -D warnings,
       # and the unit tests. Same commands as `make test`.
       - run: make build
