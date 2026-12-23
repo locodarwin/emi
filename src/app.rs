@@ -34,7 +34,7 @@ use crate::core::edit::{self, Cursor, History};
 use crate::core::export;
 use crate::core::files;
 use crate::core::images::{self, ImageStore};
-use crate::core::layout::{ImagePlan, Layout, LayoutRow};
+use crate::core::layout::{ImagePlan, Layout, LayoutRow, Placement};
 use crate::core::line::Line;
 use crate::core::links::{self, Resolution};
 use crate::core::lists;
@@ -1575,6 +1575,7 @@ impl App {
             }
         }
         self.freshen(buffer_index);
+        let plan = self.image_plan_for(buffer_index);
         let buffer = &self.buffers[buffer_index];
         self.views[index].live = Some(Live::build(
             &buffer.doc,
@@ -1583,6 +1584,7 @@ impl App {
             wrap,
             tab_width,
             line,
+            plan.as_ref(),
         ));
     }
 
@@ -1638,20 +1640,23 @@ impl App {
         self.image_rows_cap = cap;
         for view in &mut self.views {
             view.invalidate_layout();
+            view.live = None;
         }
     }
 
-    /// Every picture on screen this frame: each reader view's reservations
-    /// that the scroll leaves in view, cropped to what shows, and none
-    /// under an overlay.
+    /// Every picture on screen this frame: each view's reservations that the
+    /// scroll leaves in view, cropped to what shows, and none under an
+    /// overlay.
     pub fn image_placements(&self, leaves: &[(usize, Rect)]) -> Vec<Placed> {
         let mut out = Vec::new();
         for &(view_index, area) in leaves {
             let area = ui::pane_inner(area);
             let view = &self.views[view_index];
-            if view.mode.is_edit() || view.layout.images.is_empty() {
-                continue;
-            }
+            let pictures: Vec<Placement> = match &view.live {
+                Some(live) if view.mode.is_edit() => live.pictures().collect(),
+                _ if view.mode.is_edit() => Vec::new(),
+                _ => view.layout.images.clone(),
+            };
             let is_active = view_index == self.active;
             // The help window is centered on the screen and spans the
             // windows, so no picture may draw while it is up; the other
@@ -1659,6 +1664,7 @@ impl App {
             if self.help_open
                 || self.save_as.is_some()
                 || self.menu.is_some()
+                || self.file_menu().is_some()
                 || (is_active && self.overlay_covers())
             {
                 continue;
@@ -1668,7 +1674,7 @@ impl App {
                 continue;
             }
             let buffer = &self.buffers[view.buffer];
-            for placement in &view.layout.images {
+            for placement in &pictures {
                 let Some(file) = images::locate(&buffer.path, &placement.target) else {
                     continue;
                 };
@@ -6507,13 +6513,40 @@ After
         app.status_message = Some("hello".to_string());
         assert_eq!(app.image_placements(&short)[0].rows, 5);
         app.status_message = None;
-        // An overlay over the window hides the picture; the editor shows
-        // the source and has no picture to show.
+        // An overlay over the window hides the picture.
         app.stats_open = true;
         assert!(app.image_placements(&leaves).is_empty());
         app.stats_open = false;
+    }
+
+    #[test]
+    fn a_picture_stays_while_the_page_is_edited() {
+        let mut app = open_with_picture("pic-edit", "Before\n\n![cat](PIC)\n\nAfter\n");
+        let leaves = [(0usize, Rect::new(0, 0, 84, 42))];
+        app.relayout_view(0, 80);
+        let reading = app.image_placements(&leaves);
         app.set_mode(Mode::Edit);
+        app.relayout_view(0, 80);
+        // The page keeps its place, blank lines and all.
+        assert_eq!(app.image_placements(&leaves), reading);
+        // On its own line the name is as typed, and the picture is under it.
+        app.active_view_mut().cursor = Cursor::new(2, 3);
+        app.relayout_view(0, 80);
+        assert_eq!(app.image_placements(&leaves), reading);
+        // A line put in above moves it down one.
+        app.active_view_mut().cursor = Cursor::new(0, 0);
+        app.insert_newline();
+        app.relayout_view(0, 80);
+        let moved = app.image_placements(&leaves);
+        assert_eq!(moved[0].row, reading[0].row + 1);
+        // Its name spoiled, it is gone, and the text closes up.
+        let rows = app.live().row_count();
+        app.active_view_mut().cursor = Cursor::new(3, 0);
+        app.delete_forward();
+        app.delete_forward();
+        app.relayout_view(0, 80);
         assert!(app.image_placements(&leaves).is_empty());
+        assert_eq!(app.live().row_count(), rows - 15);
     }
 
     #[test]

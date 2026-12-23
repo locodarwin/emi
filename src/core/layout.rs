@@ -74,8 +74,13 @@ pub struct Placement {
 
 /// The cell box a picture of `px_w` by `px_h` pixels takes, at most `width`
 /// columns and `max_rows` rows, keeping its shape: as wide as the picture
-/// is, cut to the pane, and if that makes it too tall, as tall as allowed
-/// and narrower to match.
+/// is, or as wide as the pane and the height allow.
+///
+/// The terminal stretches the picture over the box, and a box is whole
+/// cells, so its shape is only near the picture's: 640 by 480 is 22.9 rows
+/// of 21 pixels, and in 23 it is drawn a little tall. Of the boxes up to a
+/// seventh narrower the one nearest in shape is taken, a wider one before a
+/// narrower where they are as good.
 pub fn fit(
     px_w: u32,
     px_h: u32,
@@ -88,13 +93,24 @@ pub fn fit(
     }
     let (cw, ch) = (f64::from(cell.0), f64::from(cell.1));
     let (pw, ph) = (f64::from(px_w), f64::from(px_h));
-    let mut cols = (pw / cw).ceil().min(width as f64).max(1.0);
-    let mut rows = (cols * cw * ph / pw / ch).ceil().max(1.0);
-    if rows > max_rows as f64 {
-        rows = max_rows as f64;
-        cols = (rows * ch * pw / ph / cw).round().clamp(1.0, width as f64);
+    // The rows that go with one column.
+    let slope = cw * ph / pw / ch;
+    let most = (pw / cw)
+        .ceil()
+        .min(width as f64)
+        .min((max_rows as f64 / slope).round())
+        .max(1.0);
+    let least = (most * 6.0 / 7.0).ceil() as usize;
+    let mut best = (f64::MAX, (1, 1));
+    for cols in (least..=most as usize).rev() {
+        let exact = cols as f64 * slope;
+        let rows = exact.round().clamp(1.0, max_rows as f64);
+        let off = (rows - exact).abs() / exact + (most - cols as f64) / most / 10.0;
+        if off < best.0 {
+            best = (off, (cols, rows as usize));
+        }
     }
-    Some((cols as usize, rows as usize))
+    Some(best.1)
 }
 
 /// A document laid out at one width.
@@ -1033,12 +1049,29 @@ mod image_tests {
         // rows.
         assert_eq!(fit(400, 300, (10, 20), 80, 50), Some((40, 15)));
         // Cut to the pane: 20 columns is 200 pixels, so 150 tall, 8 rows.
-        assert_eq!(fit(400, 300, (10, 20), 20, 50), Some((20, 8)));
+        assert_eq!(fit(400, 300, (10, 20), 20, 50), Some((19, 7)));
         // Cut to the rows: 6 rows is 120 pixels tall, so 160 wide, 16 columns.
         assert_eq!(fit(400, 300, (10, 20), 80, 6), Some((16, 6)));
         // A tiny picture still takes a cell.
         assert_eq!(fit(3, 3, (10, 20), 80, 50), Some((1, 1)));
         // Nothing to go on: no cell size, no pane, no picture.
+        // Whatever the cell, a picture of any size is within two parts in a
+        // hundred of its shape.
+        for cell in [(8, 17), (9, 18), (10, 21), (12, 25), (16, 35)] {
+            for (w, h) in [(640, 480), (480, 640), (1920, 1080), (500, 500)] {
+                for width in [40, 55, 80, 120] {
+                    let (cols, rows) = fit(w, h, cell, width, 30).unwrap();
+                    assert!(cols <= width && rows <= 30);
+                    let shape =
+                        (cols as f64 * f64::from(cell.0)) / (rows as f64 * f64::from(cell.1));
+                    let off = shape / (f64::from(w) / f64::from(h));
+                    assert!(
+                        (0.98..1.02).contains(&off),
+                        "{w}x{h} {cell:?} {width}: {off}"
+                    );
+                }
+            }
+        }
         assert_eq!(fit(400, 300, (0, 20), 80, 50), None);
         assert_eq!(fit(400, 300, (10, 20), 0, 50), None);
         assert_eq!(fit(0, 300, (10, 20), 80, 50), None);

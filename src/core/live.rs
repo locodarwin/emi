@@ -10,12 +10,15 @@
 //! a list marker with no text yet - is shown as it was typed, since a line
 //! that vanished on `Enter` would look lost.
 //!
+//! A picture has its rows under the line that names it, whichever way the
+//! line is shown, so it stays where it is while its name is typed.
+//!
 //! Nothing here has a cursor position of its own. The text is what is
 //! edited; this only says which row and column a place in it is drawn at,
 //! and which place a row and column are.
 
 use crate::core::edit::{self, Cursor};
-use crate::core::layout::{LayoutRow, wrap_row};
+use crate::core::layout::{ImagePlan, LayoutRow, Placement, fit, wrap_row};
 use crate::core::model::{RenderedDoc, Role, Row, Span};
 
 /// A document laid out for editing at one width.
@@ -36,6 +39,11 @@ pub struct Live {
     active: usize,
     raw: Vec<LayoutRow>,
     raw_starts: Vec<usize>,
+    /// Each picture, by its line; `row` is counted from the line's first
+    /// picture row, which comes after all the line's text.
+    pictures: Vec<(usize, Placement)>,
+    /// How many rows of each line are text, and not a picture's.
+    text_rows: Vec<usize>,
 }
 
 impl Live {
@@ -48,6 +56,7 @@ impl Live {
         wrap: bool,
         tab_width: usize,
         line: usize,
+        plan: Option<&ImagePlan>,
     ) -> Live {
         let source: Vec<&str> = text.split('\n').collect();
         let mut rendered: Vec<Vec<&Row>> = vec![Vec::new(); source.len()];
@@ -75,6 +84,29 @@ impl Live {
             rendered[at + usize::from(own)].push(row);
         }
 
+        let mut pictures: Vec<(usize, Placement)> = Vec::new();
+        for image in &doc.images {
+            let size = plan.and_then(|plan| Some((plan, *plan.sizes.get(&image.target)?)));
+            let line = doc.rows.get(image.row).map(|row| row.source_line);
+            let (Some((plan, (px_w, px_h))), Some(line)) = (size, line) else {
+                continue;
+            };
+            let Some(line) = line.checked_sub(1).filter(|line| *line < source.len()) else {
+                continue;
+            };
+            if let Some((cols, rows)) = fit(px_w, px_h, plan.cell, width, plan.max_rows) {
+                let above = pictures.iter().filter(|(at, _)| *at == line);
+                let placement = Placement {
+                    target: image.target.clone(),
+                    row: above.map(|(_, picture)| picture.rows).sum(),
+                    rows,
+                    cols,
+                };
+                pictures.push((line, placement));
+            }
+        }
+
+        let mut text_rows = Vec::with_capacity(source.len());
         let mut lines: Vec<Vec<LayoutRow>> = Vec::with_capacity(source.len());
         let mut fence_lines = Vec::new();
         for (index, rows) in rendered.iter().enumerate() {
@@ -134,7 +166,12 @@ impl Live {
                         .map(|spans| display_row(index, spans, !wrap)),
                 );
             }
+            text_rows.push(out.len());
             lines.push(out);
+        }
+        for (line, picture) in &pictures {
+            let rows = (0..picture.rows).map(|_| display_row(*line, Vec::new(), true));
+            lines[*line].extend(rows);
         }
 
         let mut starts = Vec::with_capacity(lines.len() + 1);
@@ -159,6 +196,8 @@ impl Live {
             active: 0,
             raw: Vec::new(),
             raw_starts: Vec::new(),
+            pictures,
+            text_rows,
         };
         live.activate(line);
         live
@@ -245,6 +284,25 @@ impl Live {
                 display_row(self.active, spans, !self.wrap)
             })
             .collect();
+        let pictures = &self.lines[self.active][self.text_rows[self.active]..];
+        self.raw.extend(pictures.iter().cloned());
+    }
+
+    /// The pictures, each at the row it starts on now.
+    pub fn pictures(&self) -> impl Iterator<Item = Placement> + '_ {
+        self.pictures.iter().map(|(line, picture)| Placement {
+            row: self.first_row(*line) + self.text_rows_of(*line) + picture.row,
+            ..picture.clone()
+        })
+    }
+
+    /// How many rows of a line, as it is shown now, are text.
+    fn text_rows_of(&self, line: usize) -> usize {
+        if line == self.active {
+            self.raw_starts.len()
+        } else {
+            self.text_rows[line]
+        }
     }
 
     /// The character each row of `line` starts at when it is shown as typed.
@@ -341,6 +399,10 @@ impl Live {
         };
         let typed = edit::line_at(&self.text, line);
         let length = typed.chars().count();
+        if sub >= self.text_rows_of(line) {
+            // On a picture: the end of the line that names it.
+            return Cursor::new(line, length);
+        }
         if line == self.active {
             return Cursor::new(line, self.place_in(typed, &self.raw_starts, sub, column));
         }
@@ -356,7 +418,7 @@ impl Live {
             .copied()
             .or_else(|| {
                 let last = places.iter().flatten().next_back()?;
-                (sub + 1 < rows.len()).then_some(last + 1)
+                (sub + 1 < self.text_rows[line]).then_some(last + 1)
             })
             .unwrap_or(length);
         Cursor::new(line, col.min(length))
@@ -412,7 +474,7 @@ impl Live {
     /// `to` are the selection's first and last characters.
     pub fn selected(&self, row: usize, from: Cursor, to: Cursor) -> Option<(usize, usize)> {
         let (line, sub) = self.locate(row)?;
-        if line < from.line || line > to.line {
+        if line < from.line || line > to.line || sub >= self.text_rows_of(line) {
             return None;
         }
         let low = if line == from.line { from.col } else { 0 };
@@ -431,7 +493,7 @@ impl Live {
             let rows = &self.lines[line];
             let places = align(rows, &typed, self.tab_width).swap_remove(sub);
             let shown = rows[sub].spans.iter().map(|s| s.text.as_str()).collect();
-            (shown, places, sub + 1 == rows.len())
+            (shown, places, sub + 1 == self.text_rows[line])
         };
         let column = |at: usize| edit::display_column(&shown, at, self.tab_width);
         let first = places
@@ -645,7 +707,7 @@ mod tests {
     use crate::core::md;
 
     fn live(text: &str, width: usize, line: usize) -> Live {
-        Live::build(&md::render(text), text, width, true, 4, line)
+        Live::build(&md::render(text), text, width, true, 4, line, None)
     }
 
     fn shown(live: &Live) -> Vec<String> {
@@ -665,6 +727,35 @@ mod tests {
                 ["line 1", "line 2", "line 3", "line 4", "line 5", ""]
             );
             assert_eq!(live.cell_of(Cursor::new(line, 0)), (line, 0));
+        }
+    }
+
+    #[test]
+    fn pictures_have_rows_under_their_line_wherever_the_cursor_is() {
+        let text = "a\n![x](x.png) and ![y](y.png)\nb\n";
+        let plan = ImagePlan {
+            cell: (10, 20),
+            max_rows: 9,
+            sizes: ["x.png", "y.png"]
+                .map(|name| (name.to_string(), (100, 100)))
+                .into(),
+        };
+        let doc = md::render(text);
+        for line in 0..4 {
+            let live = Live::build(&doc, text, 40, true, 4, line, Some(&plan));
+            assert_eq!(live.row_count(), 4 + 10);
+            let at: Vec<usize> = live.pictures().map(|picture| picture.row).collect();
+            assert_eq!(at, [2, 7]);
+            assert_eq!(live.first_row(2), 12);
+            // A place on a picture is the end of the line that names it.
+            for row in 2..12 {
+                assert_eq!(live.place_at(row, 5), Cursor::new(1, 27));
+                assert_eq!(
+                    live.selected(row, Cursor::new(0, 0), Cursor::new(3, 0)),
+                    None
+                );
+            }
+            assert_eq!(live.place_at(12, 0), Cursor::new(2, 0));
         }
     }
 

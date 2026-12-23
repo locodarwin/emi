@@ -761,6 +761,7 @@ fn capture_editor(
         x_scroll == 0,
         DEFAULT_TAB_WIDTH,
         cursor.line,
+        None,
     );
     let theme = Theme::default();
     let content_h = h.saturating_sub(1);

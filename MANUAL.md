@@ -206,7 +206,8 @@ message, cycling through the document's images.
 
 In a terminal that draws kitty graphics - kitty, Ghostty, WezTerm, Konsole -
 the picture itself is drawn under its placeholder, as wide as it is up to
-the pane's width and at most half the pane tall, keeping its shape. It
+the pane's width and at most half the pane tall, keeping its shape. It stays
+there while you edit, and goes or comes as you type its name. It
 scrolls with the text and is cropped at the top of the pane. PNG and JPEG
 are decoded; a file that is missing or will not decode stays a placeholder,
 and `Alt-I` says why. A URL is never fetched. Nothing is drawn under tmux, which

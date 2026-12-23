@@ -1906,6 +1906,21 @@ mockup approved the same evening.
       included. While a panel has the keys the status bar names it.
 - [x] Under ninety columns one panel shows at a time, the last one used.
 
+### Milestone 24 - Four things a day of use turned up
+
+Shawn, 2026-12-22, from a list of what was next: "do 1 through 4".
+
+- [x] `emi plan.md` starts a file that is not there. It opens empty in the
+      editor, the first save makes it, and never over one that turned up in
+      the meantime. A folder that is not there is still an error.
+- [x] Pictures stay drawn while editing. `core/live.rs` gives each its rows
+      under the line that names it, on the cursor's line too.
+- [x] A picture keeps its shape to within two parts in a hundred. The box was
+      rounded up to whole rows, which drew 640 by 480 at 640 by 504; the
+      nearest box in shape, up to a seventh narrower, is taken now.
+- [x] `Enter` goes on with a list: the same bullet, the next number, an empty
+      checkbox. On an empty item it ends the list or steps out of an inner one.
+
 ## Open items
 
 - Parser: **comrak, settled during Milestone 1.** comrak 0.56.0 with `default-features = false` (the default features drag in a CLI, syntect-onig — a C regex build — and bon; none needed). Its AST has source positions on every node plus alerts/callouts, wiki links and math nodes that later milestones use. ratatui pinned to the 0.29 series for its stable, classic API; the 0.30 rewrite (no_std core, Termina) is a future upgrade item.

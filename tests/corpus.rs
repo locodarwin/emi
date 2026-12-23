@@ -215,10 +215,20 @@ fn exercise(path: &Path, text: &str, root: &Path) -> Vec<String> {
     }
     // The editor, with the cursor on each of a few hundred lines in turn: every
     // line keeps a row, and what is drawn at the cursor's cell is where it is.
+    // Every picture is there and some size.
     let count = text.split('\n').count();
+    let sizes = doc
+        .images
+        .iter()
+        .map(|image| (image.target.clone(), (300, 200)));
+    let plan = ImagePlan {
+        cell: (10, 20),
+        max_rows: 12,
+        sizes: sizes.collect(),
+    };
     for wrap in [true, false] {
         if let Err(e) = stage("editor", || {
-            let mut live = Live::build(&doc, text, 80, wrap, TAB_WIDTH, 0);
+            let mut live = Live::build(&doc, text, 80, wrap, TAB_WIDTH, 0, Some(&plan));
             for line in (0..count).step_by(count / 300 + 1) {
                 live.activate(line);
                 assert!(live.row_count() >= count);
