@@ -10,7 +10,7 @@ not a frame around it.
 
 [![tests](https://github.com/locodarwin/emi/actions/workflows/test.yml/badge.svg)](https://github.com/locodarwin/emi/actions/workflows/test.yml)
 
-![A page open in emi: a heading, a photo, a callout and a table, between the Files and Headings panels](screenshots/read.png)
+![A page open in emi: a heading, a photo, a callout and a table, beside the Headings panel](screenshots/read.png)
 
 Everything is rendered in place while you edit. Here the cursor is on the
 lunch line, so that one shows its markdown:
@@ -147,8 +147,8 @@ false` in the config gives the terminal its own text selection back.
 
 ## Files
 
-`Shift-Tab` from a document goes to the Files panel; the arrows move and open
-folders, and `Enter` opens a file.
+`Alt-B` shows the Files panel, and hides it again. The arrows move and open
+folders, `Enter` opens a file, and `Shift-Tab` goes back to the panel.
 
 | Key | Does |
 | --- | --- |
@@ -219,7 +219,7 @@ theme     = "default"            # or "light", or "minimal" (weight, no color)
 wrap      = true                 # soft wrap new views; Alt-Z still toggles one
 menu      = true                 # the menu bar on the top row
 mouse     = true                 # wheel scrolls; click focuses; drag selects in the editor
-files     = true                 # the Files panel is showing at startup
+files     = false                # the Files panel is showing at startup
 outline   = true                 # the Headings panel is showing at startup
 tab_width = 4
 root      = "/home/you/notes"    # where Files and the picker start

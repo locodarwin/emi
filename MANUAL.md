@@ -78,11 +78,11 @@ until the next key, or, while an overlay is open, sits in the overlay's bottom
 edge. The search bar, the `:` line and the questions emi asks take the whole
 row while they are up.
 
-A **panel** stands at each side of the documents: **Files** on the left and
-**Headings** on the right. `Alt-B` and `Ctrl-T` hide and show them, `Alt-P`
-trades their sides, and `Shift-Tab` goes to them; see [Files](#files) and
-[Headings](#headings). The **menu bar** is the top row; see
-[The menus](#the-menus).
+There is a **panel** for each side of the documents: **Files** on the left,
+hidden until you ask for it, and **Headings** on the right. `Alt-B` and
+`Ctrl-T` show and hide them, `Alt-P` trades their sides, and `Shift-Tab` goes
+to them; see [Files](#files) and [Headings](#headings). The **menu bar** is
+the top row; see [The menus](#the-menus).
 
 A **tab bar** appears under the menus while some open file is not in a window,
 and lists every view; otherwise each name is already on a title strip. Two
@@ -262,8 +262,8 @@ markdown files, then everything else, dimmed. The file in the focused window
 is marked, and one with unsaved changes wears a `[+]`. Names that start with a
 dot are left out. The panel notices files that come and go on disk.
 
-`Alt-B` hides and shows it, and gives it the keys as it appears; `Shift-Tab`
-from a document goes to it too. Its keys:
+`Alt-B` shows and hides it, and gives it the keys as it appears; while it is
+there `Shift-Tab` from a document goes to it too. Its keys:
 
 | Key | Does |
 | --- | --- |
@@ -296,8 +296,8 @@ round they were, in `$XDG_STATE_HOME/emi/state.toml` or
 `~/.local/state/emi/state.toml`. With one of them hidden, the other moves to
 the opposite side. On a screen under ninety columns only the last one used is
 shown, and hiding it leaves the document the whole width; under twenty there
-is no room for either. `files = false` and `outline = false` in the config
-file start without them.
+is no room for either. In the config file `files = true` starts with Files
+showing, and `outline = false` without Headings.
 
 ### The picker
 
@@ -604,7 +604,7 @@ names the file.
 | `theme` | `"default"` | or `"light"`, or `"minimal"` (weight and style, no color); `"catppuccin"` is `"default"` |
 | `wrap` | `true` | whether a new view soft-wraps |
 | `mouse` | `true` | whether emi handles the mouse |
-| `files` | `true` | whether the Files panel is showing at startup |
+| `files` | `false` | whether the Files panel is showing at startup |
 | `outline` | `true` | whether the Headings panel is showing at startup |
 | `menu` | `true` | whether the menu bar takes the top row |
 | `images` | `"auto"` | `"kitty"` or `"off"`: whether pictures are drawn inline |

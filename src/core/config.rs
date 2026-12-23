@@ -119,8 +119,8 @@ pub struct Config {
     /// Whether the Headings panel is showing when emi starts. On by
     /// default since milestone 12; `Ctrl-T` hides and shows it either way.
     pub outline: bool,
-    /// Whether the Files panel is showing when emi starts; `Alt-B` hides and
-    /// shows it either way.
+    /// Whether the Files panel is showing when emi starts. Off by default;
+    /// `Alt-B` hides and shows it either way.
     pub files: bool,
     /// Whether the menu bar takes the top row. Off, the `Alt` letters and
     /// `F10` still open the menus, dropped from where the bar would be.
@@ -152,7 +152,7 @@ impl Default for Config {
             wrap: true,
             mouse: true,
             outline: true,
-            files: true,
+            files: false,
             menu: true,
             images: Images::Auto,
             tab_width: 4,

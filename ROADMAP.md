@@ -1905,6 +1905,9 @@ mockup approved the same evening.
 - [x] `Tab` and `Shift-Tab` go across the screen as it is laid out, panels
       included. While a panel has the keys the status bar names it.
 - [x] Under ninety columns one panel shows at a time, the last one used.
+- [x] Files is hidden when emi starts. Shawn, 2026-12-23, after using it:
+      "The files panel should be 'off' when the app is opened". `files = true`
+      in the config file starts with it.
 
 ### Milestone 24 - Four things a day of use turned up
 

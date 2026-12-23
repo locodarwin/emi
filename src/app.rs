@@ -7508,8 +7508,6 @@ After
             ctrl(&mut app, 't');
             assert!(app.outline_open);
             plain(&mut app, KeyCode::BackTab);
-            assert!(app.is_focused(Panel::Files));
-            plain(&mut app, KeyCode::BackTab);
             assert!(app.is_focused(Panel::Headings));
             plain(&mut app, KeyCode::Esc);
             assert!(app.outline_open && !app.is_focused(Panel::Headings));
@@ -7519,14 +7517,14 @@ After
             ctrl(&mut app, 'o');
             assert!(app.picker.is_some());
             plain(&mut app, KeyCode::Esc);
-            // Files is open too; hidden and shown, it has the keys.
-            assert!(app.files_open);
+            // Files is hidden at first; shown, it has the keys.
+            assert!(!app.files_open);
+            alt(&mut app, KeyCode::Char('b'));
+            assert!(app.files_open && app.is_focused(Panel::Files));
+            plain(&mut app, KeyCode::Esc);
+            assert!(app.files_open && !app.is_focused(Panel::Files));
             alt(&mut app, KeyCode::Char('b'));
             assert!(!app.files_open && !app.is_focused(Panel::Files));
-            alt(&mut app, KeyCode::Char('b'));
-            assert!(app.is_focused(Panel::Files));
-            plain(&mut app, KeyCode::Esc);
-            assert!(!app.is_focused(Panel::Files));
             ctrl(&mut app, 'g');
             assert!(app.file_search.is_some());
             plain(&mut app, KeyCode::Esc);
@@ -8685,7 +8683,7 @@ After
         dispatch(&mut app, KeyCode::Char('b'), KeyModifiers::ALT, 20);
         assert!(app.stats_open, "the binding should have opened stats");
         assert!(
-            app.files_open && !app.is_focused(Panel::Files),
+            !app.files_open && !app.is_focused(Panel::Files),
             "the built-in key must not also run"
         );
     }
@@ -10363,6 +10361,8 @@ After
         let before = ticks(&app);
         assert_eq!(before.len(), 4);
         alt(&mut app, KeyCode::Char('b'));
+        // Shown, the panel has the keys; the rest are the document's.
+        plain(&mut app, KeyCode::Esc);
         alt(&mut app, KeyCode::Char('z'));
         alt(&mut app, KeyCode::Char('m'));
         ctrl(&mut app, 't');

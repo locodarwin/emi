@@ -362,6 +362,7 @@ impl App {
             self.hide_panel(Panel::Files);
         } else {
             self.files_open = true;
+            self.follow_window();
             self.focus_panel(Panel::Files);
         }
     }
@@ -423,24 +424,33 @@ impl App {
     /// changed on disk, and while the keys are elsewhere follow the file in
     /// the focused window.
     pub(super) fn sync_files(&mut self, height: usize) {
-        let current = self.current_file();
         let focused = self.is_focused(Panel::Files);
         let files = self.files_mut();
         if files.naming.is_none() {
             files.tree.refresh_if_changed();
         }
-        let follow = !focused && files.revealed != current;
-        if follow {
-            if let Some(path) = &current {
-                files.tree.reveal(path);
-            }
-            files.revealed = current;
-        }
-        if focused || follow {
+        let followed = !focused && self.follow_window();
+        let files = self.files_mut();
+        if focused || followed {
             files.keep_in_view(height);
         }
         let most = files.row_count().saturating_sub(height.max(1));
         files.scroll = files.scroll.min(most);
+    }
+
+    /// Select the file in the focused window, if that is another one than
+    /// the last time. Returns whether it was.
+    fn follow_window(&mut self) -> bool {
+        let current = self.current_file();
+        let files = self.files_mut();
+        if files.revealed == current {
+            return false;
+        }
+        if let Some(path) = &current {
+            files.tree.reveal(path);
+        }
+        files.revealed = current;
+        true
     }
 
     /// The file in the focused window, if it is one on disk.
@@ -1067,6 +1077,7 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::core::config::Config;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     const NONE: KeyModifiers = KeyModifiers::NONE;
@@ -1089,6 +1100,7 @@ mod tests {
         let mut app = App::open(&root.join(files[0])).expect("open");
         (app.screen_width, app.screen_height) = (120, 30);
         app.trash = Some(root.join(".trash"));
+        app.files_open = true;
         app.sync_files(20);
         app.focus_panel(Panel::Files);
         (app, root)
@@ -1112,6 +1124,34 @@ mod tests {
 
     fn at(app: &mut App) -> String {
         app.files_mut().tree.selected().name.clone()
+    }
+
+    #[test]
+    fn emi_starts_with_the_panel_hidden_until_it_is_asked_for() {
+        let (_, root) = app(&["a.md"]);
+        let mut app = App::open(&root.join("a.md")).expect("open");
+        (app.screen_width, app.screen_height) = (120, 30);
+        assert_eq!(app.panels_shown(120), [None, Some(Panel::Headings)]);
+        // It is no stop on the way round, either.
+        press(&mut app, KeyCode::BackTab, KeyModifiers::SHIFT);
+        assert!(app.is_focused(Panel::Headings));
+        press(&mut app, KeyCode::Esc, NONE);
+        // Nothing has painted it yet, and it opens on the file all the same.
+        app.files = None;
+        press(&mut app, KeyCode::Char('b'), ALT);
+        assert!(app.is_focused(Panel::Files));
+        assert_eq!(at(&mut app), "a.md");
+        let both = [Some(Panel::Files), Some(Panel::Headings)];
+        assert_eq!(app.panels_shown(120), both);
+        let config = Config {
+            files: true,
+            ..Config::default()
+        };
+        let mut app = App::open_with(&root.join("a.md"), config).expect("open");
+        app.screen_width = 120;
+        assert_eq!(app.panels_shown(120), both);
+        assert_eq!(app.focus, Focus::Document);
+        let _ = std::fs::remove_dir_all(root);
     }
 
     #[test]
