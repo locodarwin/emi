@@ -9,14 +9,15 @@
 //!
 //! - `Default` is the Catppuccin Mocha dark palette, which is what emi has
 //!   always looked like, only written down as the hex it always meant.
-//! - `Light` is Catppuccin Latte, for terminals with a light background. Its
-//!   dark-background choices (a blue status bar, reverse-video selections) are
-//!   re-picked rather than reused.
+//! - `Light` is Catppuccin Latte. It paints its own page, so it is light on a
+//!   dark terminal too. Its dark-background choices (a blue status bar,
+//!   reverse-video selections) are re-picked rather than reused.
 //! - `Minimal` uses no color at all, only weight and style, so it inherits
 //!   whatever the terminal's own foreground is and cannot clash with it.
 //!
 //! Nothing here parses markdown or reads a file.
 
+use ratatui::buffer::Buffer;
 use ratatui::style::{Color, Modifier, Style};
 
 use crate::core::color::{self, Depth};
@@ -96,6 +97,28 @@ impl Spec {
         Spec {
             underlined: true,
             ..Spec::fg_bold(hex)
+        }
+    }
+
+    /// Underlined, in the terminal's own color.
+    const fn underline() -> Spec {
+        Spec {
+            underlined: true,
+            ..Spec::plain()
+        }
+    }
+
+    const fn crossed_plain() -> Spec {
+        Spec {
+            crossed_out: true,
+            ..Spec::plain()
+        }
+    }
+
+    const fn bold_underline() -> Spec {
+        Spec {
+            bold: true,
+            ..Spec::underline()
         }
     }
 
@@ -397,7 +420,10 @@ const MOCHA: &[Spec] = &[
     Spec::on(0xcdd6f4, 0x45475a),       // Selection
 ];
 
-/// Catppuccin Latte, for a light terminal background.
+/// The light theme's page: Latte's text on its base.
+const LATTE_PAGE: Spec = Spec::on(0x4c4f69, 0xeff1f5);
+
+/// Catppuccin Latte.
 ///
 /// The dark palette's inversions are not reused: the status bar was blue with
 /// white text, which is a dark-background choice. Here it is a pale surface
@@ -448,7 +474,7 @@ const LATTE: &[Spec] = &[
     Spec::fg(0x8c8fa1),                 // Table
     Spec::fg_bold(0x179299),            // TableHeader
     Spec::on(0x4c4f69, 0xf9e2af),       // Match
-    Spec::on(0x4c4f69, 0x1e66f5),       // Prompt
+    Spec::on(0xffffff, 0x1e66f5),       // Prompt
     Spec::fg(0x6c6f85),                 // OutlineItem
     Spec::on_bold(0x4c4f69, 0xb4befe),  // OutlineActive
     Spec::on(0x4c4f69, 0xe6e9ef),       // OutlineCurrent
@@ -474,7 +500,7 @@ const LATTE: &[Spec] = &[
     Spec::on_bold(0x4c4f69, 0xb4befe),  // LinkActive
     Spec::fg_bold(0x179299),            // LinkTitle
     Spec::reversed(),                   // Cursor
-    Spec::on(0x4c4f69, 0xdce0e8),       // Selection
+    Spec::on(0x4c4f69, 0xbcc0cc),       // Selection
 ];
 
 /// No color at all, only weight and style.
@@ -484,18 +510,18 @@ const LATTE: &[Spec] = &[
 /// still need *some* way to stand out, and reverse video does that in any
 /// scheme.
 const MINIMAL: &[Spec] = &[
-    Spec::plain(),                      // Plain
-    Spec::fg_bold_underlined(0xffffff), // Heading 1
-    Spec::bold(),                       // Heading 2
-    Spec::bold(),                       // Heading 3
-    Spec::bold(),                       // Heading 4
-    Spec::bold(),                       // Heading 5
-    Spec::bold(),                       // Heading 6
-    Spec::italic(),                     // Emphasis
-    Spec::bold(),                       // Strong
-    Spec::plain(),                      // InlineCode
-    Spec::plain(),                      // CodeBlock
-    Spec::italic(),                     // BlockQuote
+    Spec::plain(),          // Plain
+    Spec::bold_underline(), // Heading 1
+    Spec::bold(),           // Heading 2
+    Spec::bold(),           // Heading 3
+    Spec::bold(),           // Heading 4
+    Spec::bold(),           // Heading 5
+    Spec::bold(),           // Heading 6
+    Spec::italic(),         // Emphasis
+    Spec::bold(),           // Strong
+    Spec::plain(),          // InlineCode
+    Spec::plain(),          // CodeBlock
+    Spec::italic(),         // BlockQuote
     // The five callout kinds cannot differ by color in a theme that has
     // none. They do not need to: the bar says "callout" and the title row
     // spells out which one, which is the distinction a reader actually reads.
@@ -517,56 +543,59 @@ const MINIMAL: &[Spec] = &[
     // a fifth attribute for one would be worse than saying less: bold for
     // the two that announce structure, italic for the aside, nothing for the
     // literals, which the surrounding syntax already sets off.
-    Spec::bold(),               // CodeKeyword
-    Spec::plain(),              // CodeString
-    Spec::italic(),             // CodeComment
-    Spec::plain(),              // CodeNumber
-    Spec::bold(),               // CodeMeta
-    Spec::plain(),              // ListBullet
-    Spec::plain(),              // ListNumber
-    Spec::underlined(0xffffff), // Link
-    Spec::italic(),             // ImagePlaceholder
-    Spec::plain(),              // ThematicBreak
-    Spec::crossed(0x808080),    // Strikethrough
-    Spec::plain(),              // TaskList
-    Spec::italic(),             // Frontmatter
-    Spec::plain(),              // Table
-    Spec::bold(),               // TableHeader
-    Spec::reversed(),           // Match
-    Spec::reversed(),           // Prompt
-    Spec::plain(),              // OutlineItem
-    Spec::reversed(),           // OutlineActive
-    Spec::bold(),               // OutlineCurrent
-    Spec::fg_bold(0xffffff),    // Diagnostic
-    Spec::reversed(),           // StatusLine
-    Spec::plain(),              // Border
-    Spec::bold(),               // BorderFocus
+    Spec::bold(),          // CodeKeyword
+    Spec::plain(),         // CodeString
+    Spec::italic(),        // CodeComment
+    Spec::plain(),         // CodeNumber
+    Spec::bold(),          // CodeMeta
+    Spec::plain(),         // ListBullet
+    Spec::plain(),         // ListNumber
+    Spec::underline(),     // Link
+    Spec::italic(),        // ImagePlaceholder
+    Spec::plain(),         // ThematicBreak
+    Spec::crossed_plain(), // Strikethrough
+    Spec::plain(),         // TaskList
+    Spec::italic(),        // Frontmatter
+    Spec::plain(),         // Table
+    Spec::bold(),          // TableHeader
+    Spec::reversed(),      // Match
+    Spec::reversed(),      // Prompt
+    Spec::plain(),         // OutlineItem
+    Spec::reversed(),      // OutlineActive
+    Spec::bold(),          // OutlineCurrent
+    Spec::bold(),          // Diagnostic
+    Spec::reversed(),      // StatusLine
+    Spec::plain(),         // Border
+    Spec::bold(),          // BorderFocus
     // A line from edge to edge, which is what parts two stacked windows.
-    Spec::underlined(0xffffff), // PaneTitle
-    Spec::reversed(),           // StatusBar
-    Spec::reversed(),           // ModeRead
-    Spec::reversed(),           // ModeEdit
-    Spec::reversed(),           // ModePanel
-    Spec::italic(),             // Tab
-    Spec::reversed(),           // TabActive
-    Spec::plain(),              // Picker
-    Spec::reversed(),           // PickerActive
-    Spec::bold(),               // BrowserDir
-    Spec::plain(),              // BrowserFile
-    Spec::plain(),              // BrowserOther
-    Spec::reversed(),           // BrowserActive
-    Spec::bold(),               // BrowserTitle
-    Spec::plain(),              // LinkItem
-    Spec::reversed(),           // LinkActive
-    Spec::bold(),               // LinkTitle
-    Spec::reversed(),           // Cursor
-    Spec::reversed(),           // Selection
+    Spec::underline(), // PaneTitle
+    Spec::reversed(),  // StatusBar
+    Spec::reversed(),  // ModeRead
+    Spec::reversed(),  // ModeEdit
+    Spec::reversed(),  // ModePanel
+    Spec::italic(),    // Tab
+    Spec::reversed(),  // TabActive
+    Spec::plain(),     // Picker
+    Spec::reversed(),  // PickerActive
+    Spec::bold(),      // BrowserDir
+    Spec::plain(),     // BrowserFile
+    Spec::plain(),     // BrowserOther
+    Spec::reversed(),  // BrowserActive
+    Spec::bold(),      // BrowserTitle
+    Spec::plain(),     // LinkItem
+    Spec::reversed(),  // LinkActive
+    Spec::bold(),      // LinkTitle
+    Spec::reversed(),  // Cursor
+    Spec::reversed(),  // Selection
 ];
 
 /// Resolves semantic roles to concrete styles for one palette and depth.
 #[derive(Debug, Clone)]
 pub struct Theme {
     styles: Vec<Style>,
+    /// What a cell with no color of its own is painted in, for a theme that
+    /// does not leave that to the terminal.
+    page: Option<Style>,
     name: ThemeName,
     depth: Depth,
 }
@@ -579,8 +608,12 @@ impl Theme {
             ThemeName::Light => LATTE,
             ThemeName::Minimal => MINIMAL,
         };
+        // Dark text needs a light page, whatever the terminal's is. The
+        // other two are at home on the one most terminals have.
+        let page = (name == ThemeName::Light).then(|| LATTE_PAGE.resolve(depth));
         Theme {
             styles: table.iter().map(|spec| spec.resolve(depth)).collect(),
+            page,
             name,
             depth,
         }
@@ -594,6 +627,22 @@ impl Theme {
     /// The depth its colors were reduced to.
     pub fn depth(&self) -> Depth {
         self.depth
+    }
+
+    /// Give every cell still in the terminal's own colors the theme's page
+    /// instead. Run last, over a whole painted screen.
+    pub fn paint_page(&self, buf: &mut Buffer) {
+        let Some(page) = self.page else {
+            return;
+        };
+        for cell in &mut buf.content {
+            if cell.fg == Color::Reset {
+                cell.fg = page.fg.unwrap_or_default();
+            }
+            if cell.bg == Color::Reset {
+                cell.bg = page.bg.unwrap_or_default();
+            }
+        }
     }
 
     /// The style for a role.
@@ -801,7 +850,61 @@ mod tests {
     use crate::core::config::ThemeName;
     use crate::core::export;
     use crate::core::model::Role;
+    use ratatui::buffer::Buffer;
+    use ratatui::layout::Rect;
     use ratatui::style::{Color, Modifier};
+
+    #[test]
+    fn the_light_theme_brings_its_page_and_the_others_do_not() {
+        let screen = |name, depth| {
+            let theme = Theme::new(name, depth);
+            let mut buf = Buffer::empty(Rect::new(0, 0, 3, 1));
+            buf.set_string(1, 0, "x", theme.style(Role::StatusBar));
+            theme.paint_page(&mut buf);
+            let bar = theme.style(Role::StatusBar);
+            assert_eq!(buf[(1, 0)].bg, bar.bg.unwrap_or_default(), "{name:?}");
+            (buf[(0, 0)].fg, buf[(0, 0)].bg)
+        };
+        let page = (Color::Rgb(0x4c, 0x4f, 0x69), Color::Rgb(0xef, 0xf1, 0xf5));
+        assert_eq!(screen(ThemeName::Light, Depth::TrueColor), page);
+        let (fg, bg) = screen(ThemeName::Light, Depth::Ansi256);
+        assert!(fg != bg && bg != Color::Reset);
+        for name in [ThemeName::Default, ThemeName::Minimal] {
+            let own = (Color::Reset, Color::Reset);
+            assert_eq!(screen(name, Depth::TrueColor), own, "{name:?}");
+        }
+    }
+
+    #[test]
+    fn the_minimal_theme_has_no_color_at_all() {
+        for (spec, role) in MINIMAL.iter().zip(SLOTS) {
+            assert_eq!((spec.fg, spec.bg), (None, None), "{role:?}");
+        }
+    }
+
+    #[test]
+    fn text_on_a_color_can_be_read() {
+        let light = |hex: u32| -> f64 {
+            let part = |shift: u32| {
+                let c = f64::from(hex >> shift & 0xff) / 255.0;
+                if c <= 0.04045 {
+                    c / 12.92
+                } else {
+                    ((c + 0.055) / 1.055).powf(2.4)
+                }
+            };
+            0.2126 * part(16) + 0.7152 * part(8) + 0.0722 * part(0)
+        };
+        for (name, table) in [("dark", MOCHA), ("light", LATTE)] {
+            for (spec, role) in table.iter().zip(SLOTS) {
+                if let (Some(fg), Some(bg)) = (spec.fg, spec.bg) {
+                    let (a, b) = (light(fg), light(bg));
+                    let ratio = (a.max(b) + 0.05) / (a.min(b) + 0.05);
+                    assert!(ratio >= 3.0, "{name} {role:?}: {ratio:.1}");
+                }
+            }
+        }
+    }
 
     #[test]
     fn the_default_theme_does_not_depend_on_the_terminal() {
@@ -1088,10 +1191,9 @@ mod tests {
         // a page needs the two colors no palette carries.
         let sheet = css(ThemeName::Minimal);
         assert!(sheet.contains("background: #ffffff"));
-        assert!(
-            sheet.contains("h1 { color: #ffffff"),
-            "the one color it names"
-        );
+        // White on that page, as they were once, headings are not there.
+        assert!(sheet.contains("h1 { font-weight: 700; text-decoration: underline;"));
+        assert!(!sheet.contains("; color: #") && !sheet.contains("{ color: #"));
         assert!(sheet.contains(".t-k { font-weight: 700; }"), "got {sheet}");
         assert!(
             sheet.contains(".t-c { font-style: italic; }"),

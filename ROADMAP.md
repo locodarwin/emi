@@ -1927,6 +1927,19 @@ Shawn, 2026-12-22, from a list of what was next: "do 1 through 4".
 - [x] `Enter` goes on with a list: the same bullet, the next number, an empty
       checkbox. On an empty item it ends the list or steps out of an inner one.
 
+### Milestone 25 - Themes that change when asked
+
+Shawn, 2026-12-23: "themes don't seem to function."
+
+- [x] `Alt-T`, the menu and `:theme-light` change the screen. The loop drew
+      with a copy of the theme made at startup, so only the config file and
+      `--theme` ever did anything, and the status bar said otherwise.
+- [x] `light` paints its own page: on a dark terminal it was dark on dark. Its
+      prompt line and its selection can be read.
+- [x] `minimal` has no color at all, as it always said. It named white for
+      headings and links, which a light terminal and an exported page do not
+      show.
+
 ## Open items
 
 - Parser: **comrak, settled during Milestone 1.** comrak 0.56.0 with `default-features = false` (the default features drag in a CLI, syntect-onig — a C regex build — and bon; none needed). Its AST has source positions on every node plus alerts/callouts, wiki links and math nodes that later milestones use. ratatui pinned to the 0.29 series for its stable, classic API; the 0.30 rewrite (no_std core, Termina) is a future upgrade item.

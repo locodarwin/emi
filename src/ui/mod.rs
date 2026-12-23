@@ -422,6 +422,9 @@ pub fn paint_status_bar(
         && (fits || bar.message.is_none())
     {
         set(at, bar.detail, Role::PaneTitle);
+        // An underline is a title's, where the theme has one, and not a bar's.
+        let end = Rect::new(area.x + at as u16, area.y, (width - at) as u16, 1);
+        buf.set_style(end, Style::new().remove_modifier(Modifier::UNDERLINED));
     }
 }
 

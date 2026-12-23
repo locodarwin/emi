@@ -4459,11 +4459,7 @@ pub fn run(app: &mut App) -> io::Result<()> {
     let backend = CrosstermBackend::new(stdout);
     let mut terminal = Terminal::new(backend)?;
 
-    // The theme lives on the app so `:copy ansi` resolves roles through the same
-    // table the screen does. The loop needs it mutably borrowed alongside the
-    // app, so it takes its own handle rather than re-detecting the depth.
-    let theme = app.theme.clone();
-    run_loop(&mut terminal, app, &theme)
+    run_loop(&mut terminal, app)
 }
 
 /// Where the parts of the screen below the menu bar and the tabs go.
@@ -4491,7 +4487,6 @@ impl Areas {
 fn run_loop(
     terminal: &mut Terminal<CrosstermBackend<io::Stdout>>,
     app: &mut App,
-    theme: &Theme,
 ) -> io::Result<()> {
     loop {
         let size = terminal.size()?;
@@ -4734,6 +4729,8 @@ fn run_loop(
         let help_pages = help_pages();
         let help_box = ui::help_box(Rect::new(0, 0, size.width, size.height), &help_pages);
         app.help_rows = help_box.height.saturating_sub(ui::HELP_FRAME_ROWS) as usize;
+        // Asked of the app every frame, since `Alt-T` changes it.
+        let theme = &app.theme;
         terminal.draw(|frame| {
             if tab_h > 0 {
                 let tab_area = Rect::new(0, menu_h as u16, size.width, tab_h as u16);
@@ -4923,6 +4920,7 @@ fn run_loop(
             if let Some((menu, rows, area)) = &file_menu {
                 ui::paint_menu(theme, *area, rows, menu.selection, frame.buffer_mut(), None);
             }
+            theme.paint_page(frame.buffer_mut());
         })?;
 
         if app.kitty {

@@ -521,7 +521,8 @@ file; most have a key already.
 | `:clear-session` | | forget the saved session |
 
 A theme switched this way lasts for the run; the config file is not
-rewritten.
+rewritten. `light` paints its own light page, on a dark terminal too; the
+other two leave the background to the terminal.
 
 ## The mouse
 
