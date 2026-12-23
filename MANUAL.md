@@ -157,10 +157,10 @@ A panel of every heading, indented by level, stands down the right of the
 screen from the start, with the heading at the top of the focused window
 marked as you read. `Ctrl-T` hides and shows it (`outline = false` in the
 config file starts without it, and a screen under twenty columns has no room
-for it). `Alt-Right` from the window beside it puts the keys in it, where the arrows,
+for it). `Ctrl-Right` from the window beside it puts the keys in it, where the arrows,
 `PgUp`/`PgDn`, `Home`/`End` move, `Enter` jumps to that heading and gives the
-keys back to the document, and `Esc` or `Alt-Left` gives them back without
-moving. A click on an entry jumps too. `Ctrl-Up` and `Ctrl-Down` step through headings without
+keys back to the document, and `Esc` or `Ctrl-Left` gives them back without
+moving. A click on an entry jumps too. In the reader `Ctrl-Up` and `Ctrl-Down` step through headings without
 touching the panel.
 
 ### Links
@@ -221,7 +221,8 @@ and an estimated reading time at about 200 words a minute. Any key closes it.
 | `Ctrl-G` | search every file under the tree root |
 | `Alt-S` | split: a new window below, on the same file |
 | `Alt-R` | split: a new window to the right |
-| `Alt-Left`, `Alt-Right`, `Alt-Up`, `Alt-Down` | go to the window on that side, the outline included |
+| `Ctrl-Left`, `Ctrl-Right` | go to the window on that side, the outline included |
+| `Alt-Up`, `Alt-Down` | go to the window above, below |
 | `Alt-Shift-Left`, `Alt-Shift-Right`, `Alt-Shift-Up`, `Alt-Shift-Down` | move the window's edge that way |
 | `Ctrl-W` | close the focused window; the last one asks as `Ctrl-Q` does, and the only window on a file with unsaved edits stays, with a message |
 | `Alt-O` | keep only the focused window |
@@ -233,11 +234,13 @@ window are still tabs; `Tab` or a number brings one into the focused window.
 Two windows on one file share its text and its undo history and have their own
 cursors.
 
-With `Alt` held an arrow goes to the nearest window on that side, in the
-reader and the editor alike, and stops at the edge of the screen. From the
-outline, `Alt-Left` goes back to the window you came from. With `Alt-Shift` it
-moves the nearest edge of the window you are in the way the arrow points; the
-mouse drags the line between a side-by-side pair.
+Both pairs work in the reader and the editor alike, and stop at the edge of
+the screen. From the outline, `Ctrl-Left` goes back to the window you came
+from. `Alt-Shift` and an arrow moves the nearest edge of the window you are in
+the way the arrow points; the mouse drags the line between a side-by-side
+pair. Some terminals keep `Alt` and an arrow for panes of their own, and then
+emi never sees it: a click goes to any window, and the Window menu holds the
+rest.
 
 **The tree root** is the directory of the first file opened, or `root` in the
 config file. The picker, the browser, cross-file search and bare link names
@@ -280,11 +283,11 @@ selected.
 | `Enter`, `Tab` | break the line, insert a tab |
 | `Backspace`, `Delete` | delete before or under the cursor, or the selection |
 | arrows | move |
-| `Ctrl-Left`, `Ctrl-Right` | move by word |
 | `Home`, `End` | start and end of the line |
 | `Ctrl-Home`, `Ctrl-End` | start and end of the file |
 | `PgUp`, `PgDn` | move a page |
 | `Shift` + any of those | select from where the cursor was |
+| `Ctrl-Shift-Left`, `Ctrl-Shift-Right` | select by word |
 | `Ctrl-A` | select all |
 | `Ctrl-C`, `Ctrl-X` | copy, cut the selection, or the line when nothing is selected |
 | `Ctrl-V` | paste, replacing the selection if there is one |
@@ -410,7 +413,8 @@ file; most have a key already.
 | `:split-below`, `:split-right` | `Alt-S`, `Alt-R` | split the window |
 | `:close-window` | `Ctrl-W` | close the focused window (the last one quits, asking about unsaved edits; a window holding the only copy of unsaved edits stays) |
 | `:keep-only` | `Alt-O` | close every other window |
-| `:focus-left`, `:focus-right`, `:focus-up`, `:focus-down` | `Alt` + an arrow | go to the window on that side |
+| `:focus-left`, `:focus-right` | `Ctrl-Left`, `Ctrl-Right` | go to the window on that side |
+| `:focus-up`, `:focus-down` | `Alt-Up`, `Alt-Down` | go to the window above, below |
 | `:equalize` | `Alt-0` | make every window the same size |
 | `:resize-left`, `:resize-right`, `:resize-up`, `:resize-down` | `Alt-Shift` + an arrow | move the window's edge that way |
 | `:scroll-down`, `:scroll-up` | `Down`, `Up` | scroll one line |

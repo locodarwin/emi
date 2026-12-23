@@ -1849,6 +1849,12 @@ replaces the frame of milestone 12 and the shared edges of milestone 16.
 - **Overlays and menus keep a box**, since they lie over the text; their
   titles moved to the left to match.
 - **`install.sh`**, as Olly and Molly have, also asked for that day.
+- **`Ctrl-Left` and `Ctrl-Right` go between windows**, changed the same
+  evening: "ALT arrows is used by other things apart from emi". They moved
+  the editor's cursor by word, and he gave that up ("I don't use that
+  anyway"); `Ctrl-Shift` still selects by word. "I only need left and right
+  for panes", so `Ctrl-Up` and `Ctrl-Down` stay on headings, and the windows
+  above and below stay on `Alt-Up` and `Alt-Down`, resizing on `Alt-Shift`.
 
 ## Open items
 

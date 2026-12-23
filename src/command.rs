@@ -231,13 +231,13 @@ pub const TABLE: &[Spec] = &[
         command: Command::FocusLeft,
         name: "focus-left",
         description: "Go to the window on the left",
-        keys: "Alt-Left",
+        keys: "Ctrl-Left",
     },
     Spec {
         command: Command::FocusRight,
         name: "focus-right",
         description: "Go to the window on the right",
-        keys: "Alt-Right",
+        keys: "Ctrl-Right",
     },
     Spec {
         command: Command::FocusUp,

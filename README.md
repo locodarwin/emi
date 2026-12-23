@@ -56,9 +56,10 @@ prefer.
 - **Editing** in the raw source with the keys every editor has: arrows,
   `Shift` to select, `Ctrl-C`/`X`/`V`, `Ctrl-Z`. No modes. Undo and redo per
   file, explicit saves.
-- **Getting around**: tabs, splits with `Alt` and an arrow to move between
-  them, an outline on the right, a fuzzy file picker, a file browser, regex
-  search in one file or literal search across all of them, and replace-all.
+- **Getting around**: tabs, splits with `Ctrl-Left` and `Ctrl-Right` to move
+  between them, an outline on the right, a fuzzy file picker, a file browser,
+  regex search in one file or literal search across all of them, and
+  replace-all.
 - **Export** to one standalone HTML file, or to PDF through whichever
   converter your machine already has.
 - **Configurable** theme, wrap, tab width, outline, pictures and
@@ -119,7 +120,7 @@ all of it.
 | --- | --- |
 | arrows, `PgUp` `PgDn`, `Home` `End` | scroll; `Left` `Right` pan code and tables |
 | `Ctrl-F` | find; `F3` `Shift-F3` next and previous |
-| `Ctrl-T` | hide or show the outline panel, on the right from the start; `Alt-Right` puts the keys in it; `Ctrl-Up` `Ctrl-Down` step through headings |
+| `Ctrl-T` | hide or show the outline panel, on the right from the start; `Ctrl-Right` puts the keys in it; `Ctrl-Up` `Ctrl-Down` step through headings |
 | `Ctrl-L` | the document's links |
 | `Ctrl-R` | replace across every open file |
 | `Ctrl-N`, `Ctrl-O`, `Ctrl-S`, `F12` | new file, open, save, save as |
@@ -144,7 +145,8 @@ false` in the config gives the terminal its own text selection back.
 | `Tab` `Shift-Tab`, `Ctrl-PgDn` `Ctrl-PgUp` | next or previous tab |
 | `Alt-1`..`Alt-9` | go to that tab |
 | `Alt-S` / `Alt-R` | split below / to the right |
-| `Alt` + an arrow | go to the window on that side, the outline included |
+| `Ctrl-Left` / `Ctrl-Right` | go to the window on that side, the outline included |
+| `Alt-Up` / `Alt-Down` | go to the window above / below |
 | `Alt-Shift` + an arrow | move the window's edge that way |
 | `Ctrl-W` | close this window |
 | `Ctrl-O` | open a file by typing part of its name |
@@ -161,7 +163,7 @@ looking at. `Esc` brings you back. There is nothing to learn first: type.
 
 | Key | Does |
 | --- | --- |
-| arrows, `Home` `End`, `PgUp` `PgDn` | move; `Ctrl-Left` `Ctrl-Right` by word, `Ctrl-Home` `Ctrl-End` by file |
+| arrows, `Home` `End`, `PgUp` `PgDn` | move; `Ctrl-Home` `Ctrl-End` by file |
 | `Shift` + a movement | select |
 | `Ctrl-A` | select all |
 | `Ctrl-C` `Ctrl-X` `Ctrl-V` | copy, cut, paste (the line, with nothing selected) |
