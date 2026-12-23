@@ -10,7 +10,7 @@ not a frame around it.
 
 [![tests](https://github.com/locodarwin/emi/actions/workflows/test.yml/badge.svg)](https://github.com/locodarwin/emi/actions/workflows/test.yml)
 
-![A page open in emi: a heading, a photo, a callout and a table, with the outline on the right](screenshots/read.png)
+![A page open in emi: a heading, a photo, a callout and a table, between the Files and Headings panels](screenshots/read.png)
 
 Everything is rendered in place while you edit. Here the cursor is on the
 lunch line, so that one shows its markdown:
@@ -42,12 +42,15 @@ lunch line, so that one shows its markdown:
   `# Title` and it is a heading. The keys are the ones every editor has: arrows,
   `Shift` to select, `Ctrl-C`/`X`/`V`, `Ctrl-Z`. No modes. Undo and redo per
   file, explicit saves.
-- **Getting around**: tabs, splits with `Tab` to move between them, an
-  outline on the right, a fuzzy file picker, a file browser, regex search in
-  one file or literal search across all of them, and replace-all.
+- **A file manager** down one side: open, make, rename, move, copy and delete
+  files and folders, with the keys or a right-click. What you delete goes to
+  the trash.
+- **Getting around**: tabs, splits, a panel of headings down the other side,
+  `Shift-Tab` between all of them, a fuzzy file picker, regex search in one
+  file or literal search across all of them, and replace-all.
 - **Export** to one standalone HTML file, or to PDF through whichever
   converter your machine already has.
-- **Configurable** theme, wrap, tab width, outline, pictures and
+- **Configurable** theme, wrap, tab width, panels, pictures and
   keybindings, in one TOML file. Sessions remember your files, windows and cursors.
 
 ## Install
@@ -94,7 +97,7 @@ emi --help               # every key and every command
 
 `Ctrl-Q` quits, `Enter` starts editing, `Esc` comes back, the menu bar on the
 top row shows every command with its key (`Alt` and a menu's letter, or
-`F10`), and `F1` or `Ctrl-?` opens the help, every key on four pages. There are
+`F10`), and `F1` or `Ctrl-?` opens the help, every key on five pages. There are
 no modes and no letter shortcuts: the cursor keys, the function keys and the
 usual chords. [`MANUAL.md`](MANUAL.md) has all of it.
 
@@ -104,7 +107,7 @@ usual chords. [`MANUAL.md`](MANUAL.md) has all of it.
 | --- | --- |
 | arrows, `PgUp` `PgDn`, `Home` `End` | scroll; `Left` `Right` pan code and tables |
 | `Ctrl-F` | find; `F3` `Shift-F3` next and previous |
-| `Ctrl-T` | hide or show the outline panel, on the right from the start; `Tab` puts the keys in it; `Ctrl-Up` `Ctrl-Down` step through headings |
+| `Ctrl-T` | hide or show the Headings panel; `Ctrl-Up` `Ctrl-Down` step through headings without it |
 | `Ctrl-L` | the document's links |
 | `Ctrl-R` | replace across every open file |
 | `Ctrl-N`, `Ctrl-O`, `Ctrl-S`, `F12` | new file, open, save, save as |
@@ -112,7 +115,7 @@ usual chords. [`MANUAL.md`](MANUAL.md) has all of it.
 | `F10`, `Alt-F`..`Alt-H` | the menus: File Edit View Go Window Help |
 | `Space` | tick the first task checkbox in view, and save |
 | `Enter` `F2` `Ctrl-E` | edit the file |
-| `Ctrl-?` | help: every key and command, in a window of four pages |
+| `Ctrl-?` | help: every key and command, in a window of five pages |
 | `Ctrl-Q` | quit |
 
 The mouse works too: the wheel scrolls whatever the pointer is over, a click
@@ -129,15 +132,33 @@ false` in the config gives the terminal its own text selection back.
 | `Ctrl-PgDn` `Ctrl-PgUp` | next or previous tab |
 | `Alt-1`..`Alt-9` | go to that tab |
 | `Alt-S` / `Alt-R` | split below / to the right |
-| `Tab` / `Shift-Tab` | next / previous window, the outline included; while editing, only `Shift-Tab` |
+| `Tab` / `Shift-Tab` | next / previous window or panel; while editing, only `Shift-Tab` |
 | `Alt-Shift` + an arrow | move the window's edge that way |
 | `Ctrl-W` | close this window |
 | `Ctrl-O` | open a file by typing part of its name |
-| `Alt-B` | open a file by walking the folders |
+| `Alt-B` | hide or show the Files panel |
+| `Alt-P` | trade the sides of Files and Headings |
 | `F4` | reading statistics |
 | `F7`, `F8` | export as HTML, as PDF |
 | `Alt-T` | the next theme |
 | `Ctrl-G` | search every file under the root |
+
+## Files
+
+`Shift-Tab` from a document goes to the Files panel; the arrows move and open
+folders, and `Enter` opens a file.
+
+| Key | Does |
+| --- | --- |
+| `Alt-R` `Alt-S` | open the file to the right, below |
+| `Ctrl-N` `Alt-N` | new file, new folder |
+| `F2` | rename |
+| `Ctrl-X` `Ctrl-C` `Ctrl-V` | cut, copy, paste a file or folder |
+| `Delete` | move it to the trash, after asking |
+| right-click, `Shift-F10` | all of these in a menu |
+
+Nothing here writes over a file, and a file you have open stays open when it
+is renamed or moved.
 
 ## Writing
 
@@ -146,7 +167,7 @@ There is nothing to learn first: type.
 
 The page stays rendered as you go. The line the cursor is on shows its
 markdown, `# Title` or `**bold**`, and renders as soon as you leave it, with
-`Enter`, an arrow or a click. The outline keeps up with the headings you type.
+`Enter`, an arrow or a click. The Headings panel keeps up with what you type.
 Long lines wrap to the window.
 
 | Key | Does |
@@ -160,7 +181,7 @@ Long lines wrap to the window.
 | `Ctrl-F` | find, moving the cursor; `F3` next |
 | `Ctrl-Shift-Left` `Ctrl-Shift-Right` | select by word |
 | `Alt-Z` | wrap on or off |
-| `Shift-Tab` | go to the previous window |
+| `Shift-Tab` | go to the previous window or panel |
 | `Ctrl-S` | save |
 
 Saving is always something you asked for. A file with unsaved edits wears a
@@ -195,9 +216,10 @@ theme     = "default"            # or "light", or "minimal" (weight, no color)
 wrap      = true                 # soft wrap new views; Alt-Z still toggles one
 menu      = true                 # the menu bar on the top row
 mouse     = true                 # wheel scrolls; click focuses; drag selects in the editor
-outline   = true                 # the heading outline is showing at startup
+files     = true                 # the Files panel is showing at startup
+outline   = true                 # the Headings panel is showing at startup
 tab_width = 4
-root      = "/home/you/notes"    # where the picker and browser start
+root      = "/home/you/notes"    # where Files and the picker start
 
 [export]
 pdf_command = "weasyprint {html} {pdf}"   # optional; emi probes for one itself

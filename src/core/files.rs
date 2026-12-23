@@ -1,18 +1,10 @@
-//! Filesystem navigation for the file browser and the fuzzy picker.
+//! Finding files: the fuzzy picker, a bare link and a search of every file.
 //!
 //! The tree root is the directory of the first file opened (config later).
 //! Everything here is pure: directory listing and a small subsequence scorer,
 //! so it is unit-testable without touching the terminal.
 
 use std::path::{Path, PathBuf};
-
-/// A directory entry relevant to the browser: a directory or a markdown file.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Entry {
-    pub name: String,
-    pub is_dir: bool,
-    pub path: PathBuf,
-}
 
 pub fn is_markdown_path(path: &Path) -> bool {
     matches!(
@@ -51,44 +43,6 @@ pub fn scan_markdown(root: &Path) -> Vec<PathBuf> {
     let mut out = Vec::new();
     walk(root, &mut out);
     out
-}
-
-/// Sorted entries of `dir`: directories first, then markdown files, each
-/// alphabetically. Dot-entries are skipped; an unreadable directory yields an
-/// empty list.
-pub fn dir_entries(dir: &Path) -> Vec<Entry> {
-    let Ok(read_dir) = std::fs::read_dir(dir) else {
-        return Vec::new();
-    };
-    let mut dirs = Vec::new();
-    let mut files = Vec::new();
-    for entry in read_dir.flatten() {
-        let name = entry.file_name();
-        let Some(name) = name.to_str() else {
-            continue;
-        };
-        if name.starts_with('.') {
-            continue;
-        }
-        let path = entry.path();
-        if path.is_dir() {
-            dirs.push(Entry {
-                name: name.to_string(),
-                is_dir: true,
-                path,
-            });
-        } else if is_markdown_path(&path) {
-            files.push(Entry {
-                name: name.to_string(),
-                is_dir: false,
-                path,
-            });
-        }
-    }
-    dirs.sort_by(|a, b| a.name.cmp(&b.name));
-    files.sort_by(|a, b| a.name.cmp(&b.name));
-    dirs.extend(files);
-    dirs
 }
 
 /// Rank `candidates` against `query` with a subsequence match: the query's
@@ -256,15 +210,6 @@ mod tests {
             rel,
             vec!["README.md", "docs/a.md", "notes/b.md", "notes/emi.md"]
         );
-        let _ = std::fs::remove_dir_all(root);
-    }
-
-    #[test]
-    fn dir_entries_list_dirs_then_markdown_files() {
-        let root = scratch_tree(&["notes/emi.md", "zz.log", "b.md", "a.md", "sub/x.md"]);
-        let entries = dir_entries(&root);
-        let names: Vec<&str> = entries.iter().map(|e| e.name.as_str()).collect();
-        assert_eq!(names, vec!["notes", "sub", "a.md", "b.md"]);
         let _ = std::fs::remove_dir_all(root);
     }
 

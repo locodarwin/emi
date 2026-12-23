@@ -43,13 +43,15 @@ terminal is handed back the way it was found.
 
 ```
   File   Edit   View   Go   Window   Help         ← menu bar: Alt-letter or F10
-▌ notes.md                 │  other.md            │  Outline
-                           │                      │
-  Heading                  │  Other file          │  Heading
-                           │                      │    Second
-  Prose, wrapped to the    │    • a list, two     │    Third
-  window's width.          │      columns in      │
-                           │                      │
+  Files            │▌ notes.md                      │  Headings
+                   │                                │
+  ~/notes          │  Heading                       │  Heading
+  ▾ trips          │                                │    Second
+      norway.md    │  Prose, wrapped to the         │    Third
+  ▸ recipes        │  window's width.               │
+    ideas.md  [+]  │                                │
+    notes.md       │    • a list, two columns in    │
+                   │                                │
  READ  notes.md                             wrap    Ln 1 of 40    Top
 ```
 
@@ -60,7 +62,8 @@ windows side by side.
 
 The **status bar** is the bottom row, and speaks for the window that has the
 keys. It starts with `READ`, `EDIT`, or `SELECT` while something is selected,
-then the file name. At the right the reader shows `wrap` when soft wrap is on,
+then the file name. While a panel has the keys it names the panel, and the
+main things its keys do. At the right the reader shows `wrap` when soft wrap is on,
 the source line at the top of the window, and how far down the page that is
 (`All` when it all fits); the editor shows the cursor's line and column and
 how many lines there are.
@@ -70,8 +73,10 @@ until the next key, or, while an overlay is open, sits in the overlay's bottom
 edge. The search bar, the `:` line and the questions emi asks take the whole
 row while they are up.
 
-The **outline** is the window down the right of the screen; see
-[The outline](#the-outline). The **menu bar** is the top row; see
+A **panel** stands at each side of the documents: **Files** on the left and
+**Headings** on the right. `Alt-B` and `Ctrl-T` hide and show them, `Alt-P`
+trades their sides, and `Shift-Tab` goes to them; see [Files](#files) and
+[Headings](#headings). The **menu bar** is the top row; see
 [The menus](#the-menus).
 
 A **tab bar** appears under the menus while some open file is not in a window,
@@ -88,7 +93,7 @@ something would surprise anyone who expected a viewer to behave like one.
 On the page a heading is its text alone, bold, in a colour the prose never
 uses - peach for the top two levels and mauve below in the default theme,
 level one underlined - so it reads as a heading without its `#` marks; the
-outline says the level. A list sits two columns in from the prose around
+Headings panel says the level. A list sits two columns in from the prose around
 it, bullets, numbers and task boxes alike; a nested list hangs under its
 parent's text. Emphasis, code, links and the rest render without their
 markup.
@@ -101,7 +106,8 @@ markup.
 | `Left`, `Right` | pan code and tables sideways (see below) |
 | `Enter`, `F2`, `Ctrl-E` | edit, at the line at the top of the window |
 | `Ctrl-F` | find in this file; `F3` and `Shift-F3` next and previous |
-| `Ctrl-T` | hide or show the outline panel |
+| `Ctrl-T`, `Alt-B` | hide or show the Headings panel, the Files panel |
+| `Alt-P` | trade the panels' sides |
 | `Ctrl-Up`, `Ctrl-Down` | previous and next heading |
 | `Ctrl-L` | the document's links |
 | `Ctrl-R` | find and replace across open files |
@@ -117,7 +123,7 @@ markup.
 | `Space` | tick the first task checkbox in view, and save |
 | `:` | the command line |
 | `F10` | the menus; `Alt` with a menu's first letter opens that one |
-| `Ctrl-?` | help: every key and command, in a window with a page each for the keys that work everywhere, reading, editing and the `:` commands; `Left`/`Right` turn the pages (`Ctrl-/` is the same chord; either closes it again); on a narrow screen the rows wrap |
+| `Ctrl-?` | help: every key and command, in a window with a page each for the keys that work everywhere, reading, editing, the Files panel and the `:` commands; `Left`/`Right` turn the pages (`Ctrl-/` is the same chord; either closes it again); on a narrow screen the rows wrap |
 | `Esc` | close whatever is open; with nothing open, nothing |
 
 Every command has a key, and a `[keys.reader]` entry in the config file can
@@ -151,17 +157,16 @@ folding covers ASCII only: `école` finds `école` and not `École`. A match of
 nothing, as `a*` makes at every position, is not counted. Backreferences and
 look-around are not supported.
 
-### The outline
+### Headings
 
-A panel of every heading, indented by level, stands down the right of the
-screen from the start, with the heading at the top of the focused window
-marked as you read. `Ctrl-T` hides and shows it (`outline = false` in the
-config file starts without it, and a screen under twenty columns has no room
-for it). `Tab` from the last window puts the keys in it, where the arrows,
-`PgUp`/`PgDn`, `Home`/`End` move, `Enter` jumps to that heading and gives the
-keys back to the document, and `Esc` or `Shift-Tab` gives them back without
-moving. A click on an entry jumps too. In the reader `Ctrl-Up` and `Ctrl-Down` step through headings without
-touching the panel.
+A panel of every heading, indented by level, stands beside the document from
+the start, with the heading at the top of the focused window marked as you
+read. `Ctrl-T` hides and shows it (`outline = false` in the config file starts
+without it). `Tab` or `Shift-Tab` puts the keys in it, where the arrows,
+`PgUp`/`PgDn` and `Home`/`End` move, `Enter` jumps to that heading and gives
+the keys back to the document, and `Esc` gives them back without moving. A
+click on an entry jumps too. In the reader `Ctrl-Up` and `Ctrl-Down` step
+through headings without touching the panel.
 
 ### Links
 
@@ -216,11 +221,11 @@ and an estimated reading time at about 200 words a minute. Any key closes it.
 | `Ctrl-PgDn`, `Ctrl-PgUp` | next and previous tab |
 | `Alt-1`..`Alt-9` | go to that tab |
 | `Ctrl-O` | open a file by typing part of its name |
-| `Alt-B` | open a file by walking the folders |
+| `Alt-B` | the Files panel: open, make, rename, move and delete files |
 | `Ctrl-G` | search every file under the tree root |
 | `Alt-S` | split: a new window below, on the same file |
 | `Alt-R` | split: a new window to the right |
-| `Tab`, `Shift-Tab` | next and previous window, the outline included (in the editor `Tab` is a tab, and `Shift-Tab` leaves) |
+| `Tab`, `Shift-Tab` | next and previous window or panel (in the editor `Tab` is a tab, and `Shift-Tab` leaves) |
 | `Alt-Shift-Left`, `Alt-Shift-Right`, `Alt-Shift-Up`, `Alt-Shift-Down` | move the window's edge that way |
 | `Ctrl-W` | close the focused window; the last one asks as `Ctrl-Q` does, and the only window on a file with unsaved edits stays, with a message |
 | `Alt-O` | keep only the focused window |
@@ -232,16 +237,61 @@ window are still tabs; `Ctrl-PgDn` or `Alt` and a number brings one into the foc
 Two windows on one file share its text and its undo history and have their own
 cursors.
 
-`Tab` goes round the windows in the order they are read in, then the outline,
-then the first again; `Shift-Tab` goes the other way. `Alt-Shift` and an arrow
+`Tab` goes across the screen and round: the panel on the left, the windows in
+the order they are read in, the panel on the right. `Shift-Tab` goes the other
+way, so from a document it is Files, then Headings, then back. `Alt-Shift` and an arrow
 moves the nearest edge of the window you are in the way the arrow points; the
 mouse drags the line between a side-by-side pair. Some terminals keep `Alt`
 and an arrow for panes of their own, and then emi never sees it: the Window
 menu resizes too.
 
 **The tree root** is the directory of the first file opened, or `root` in the
-config file. The picker, the browser, cross-file search and bare link names
+config file. The Files panel, the picker, cross-file search and bare link names
 all work within it.
+
+### Files
+
+The Files panel shows the tree root and what is in it: folders first, then
+markdown files, then everything else, dimmed. The file in the focused window
+is marked, and one with unsaved changes wears a `[+]`. Names that start with a
+dot are left out. The panel notices files that come and go on disk.
+
+`Alt-B` hides and shows it, and gives it the keys as it appears; `Shift-Tab`
+from a document goes to it too. Its keys:
+
+| Key | Does |
+| --- | --- |
+| `Up`, `Down`, `PgUp`, `PgDn`, `Home`, `End` | move |
+| `Right`, `Left` | open a folder, close it; `Left` on a file goes to its folder, and on the first row moves the panel up a folder |
+| a letter | go to the next name that starts with it |
+| `Enter` | open the file in the focused window, or open or close the folder |
+| `Alt-R`, `Alt-S` | open the file in a window to the right, below |
+| `Ctrl-N`, `Alt-N` | a new file, a new folder, in the selected folder |
+| `F2` | rename, typing over the name; `Enter` does it, `Esc` does not |
+| `Ctrl-X`, `Ctrl-C` | cut, copy the file or folder |
+| `Ctrl-V` | paste it in the selected folder |
+| `Delete` | move it to the trash, after asking |
+| `Shift-F10` | the menu of all these, which a right-click opens too |
+| `Esc` | back to the document |
+
+A new file with no extension in its name is given `.md`. A file you have open
+stays open, unsaved changes and all, when you rename or move it or a folder it
+is in. Links to it in other files are not rewritten.
+
+**Nothing here writes over a file.** A new name, or a move, that lands on one
+that exists is refused, and a copy is called `name copy.md` instead. What is
+deleted goes to the desktop's trash, where a file manager can put it back; the
+window it was in closes, unless it held unsaved changes, which stay. If there
+is no trash for that disk, emi says so and asks again before deleting for
+good.
+
+`Alt-P` trades the sides of Files and Headings, and emi remembers which way
+round they were, in `$XDG_STATE_HOME/emi/state.toml` or
+`~/.local/state/emi/state.toml`. With one of them hidden, the other moves to
+the opposite side. On a screen under ninety columns only the last one used is
+shown, and hiding it leaves the document the whole width; under twenty there
+is no room for either. `files = false` and `outline = false` in the config
+file start without them.
 
 ### The picker
 
@@ -249,12 +299,6 @@ all work within it.
 character you type must appear in the path, in order. `↑`/`↓` move, `Enter`
 opens the file in the focused window, `Backspace` edits the filter, `Esc`
 closes.
-
-### The browser
-
-`Alt-B` lists the directory of the current file: subdirectories first,
-then markdown files. `Up`/`Down` move, `Enter` or `Right` opens a file or
-enters a directory, `Left` or `Backspace` goes up a directory, `Esc` closes.
 
 ### Cross-file search
 
@@ -279,7 +323,7 @@ such as a link definition, is shown as typed. A click on rendered text puts
 the cursor at the character clicked. In a file of more than 4,000 lines the
 effect of a line on the lines around it shows once the cursor leaves it.
 
-The outline lists headings as they are typed, marks the one the cursor is
+The Headings panel lists headings as they are typed, marks the one the cursor is
 under, and moves the cursor to the one you pick.
 
 Long lines wrap, and `Up` and `Down` move by the lines on screen. With wrap
@@ -294,7 +338,7 @@ selected.
 | --- | --- |
 | typing | inserts at the cursor, replacing the selection if there is one |
 | `Enter`, `Tab` | break the line, insert a tab |
-| `Shift-Tab` | go to the previous window |
+| `Shift-Tab` | go to the previous window or panel |
 | `Backspace`, `Delete` | delete before or under the cursor, or the selection |
 | arrows | move; `Alt-Z` turns wrap on or off |
 | `Home`, `End` | start and end of the line |
@@ -315,7 +359,7 @@ A selection runs from where it started to the cursor, and a movement without
 `Shift` drops it. The mouse draws one too: a drag, a double-click on a word,
 a triple-click on a line, or `Shift` with a click; see [The
 mouse](#the-mouse). The chords that work everywhere - the picker,
-the browser, the tabs, the windows, quitting - work here too; `:` types a
+the panels, the tabs, the windows, quitting - work here too; `:` types a
 colon, so the command line is the reader's.
 
 ### Undo
@@ -376,9 +420,9 @@ menu drops from where the bar would be.
 
 | Menu | Holds |
 | --- | --- |
-| File | New, Open, Browse folders; Save, Save as, Save all; Export as HTML, Export as PDF; Save session, Clear session; Close, Quit |
+| File | New, Open; Save, Save as, Save all; Export as HTML, Export as PDF; Save session, Clear session; Close, Quit |
 | Edit | Edit source; Undo, Redo; Cut, Copy, Paste; Select all, Delete line; Find, Find next, Find previous, Replace, Find in files |
-| View | Soft wrap, Frontmatter, Outline; Links, Statistics, Image path; Next theme |
+| View | Soft wrap, Frontmatter; Files, Headings, Swap sides; Links, Statistics, Image path; Next theme |
 | Go | Next heading, Previous heading, Footnote; Top, Bottom; Next tab, Previous tab |
 | Window | Split below, Split right; Next window, Previous window; Resize left, right, up, down, Equal sizes; Only this window, Close |
 | Help | Keyboard help |
@@ -435,7 +479,9 @@ file; most have a key already.
 | `:top`, `:bottom` | `Home`, `End` | go to the top, the end |
 | `:toggle-wrap` | `Alt-Z` | soft wrap on or off for this view |
 | `:toggle-frontmatter` | `Alt-M` | collapse or expand the frontmatter |
-| `:outline` | `Ctrl-T` | hide or show the heading outline |
+| `:files` | `Alt-B` | hide or show the Files panel |
+| `:outline` | `Ctrl-T` | hide or show the Headings panel |
+| `:swap-panels` | `Alt-P` | trade the panels' sides |
 | `:footnote-jump` | `Alt-J` | between a footnote and its definition |
 | `:image-path` | `Alt-I` | reveal the next image's path |
 | `:next-heading`, `:previous-heading` | `Ctrl-Down`, `Ctrl-Up` | jump to a heading |
@@ -446,9 +492,8 @@ file; most have a key already.
 | `:replace` | `Ctrl-R` | find and replace across open files |
 | `:toggle-task` | `Space` | tick the first task checkbox in view |
 | `:picker` | `Ctrl-O` | open a file by typing part of its name |
-| `:browser` | `Alt-B` | open a file by walking the folders |
 | `:cross-file-search` | `Ctrl-G` | search every file in the tree |
-| `:help` | `Ctrl-?` | every key and command, in a window of four pages |
+| `:help` | `Ctrl-?` | every key and command, in a window of five pages |
 | `:menu` | `F10` | the menus, opened at File |
 | `:edit` | `Enter` | edit the file |
 | `:read` | `Esc` | back to the rendered view |
@@ -470,14 +515,16 @@ rewritten.
 
 On by default. The wheel scrolls the window under the pointer, without moving
 the focus. A click on a window focuses it; a click on a link follows it, on a
-checkbox ticks it, on a tab selects it, and on an outline entry jumps to it.
+checkbox ticks it, on a tab selects it, on a heading in the Headings panel
+jumps to it, and on a file in the Files panel opens it. A right-click on a
+file opens its menu.
 A press on the line between two side-by-side windows and a drag moves it. A
 click on prose does nothing but focus.
 
 While an overlay is open the mouse talks to it, as the keys do. In the
-picker, the file search, the browser, the links and the replace list a
+picker, the file search, the links and the replace list a
 click on a row selects it, and a click on the selected row does what `Enter`
-does there - opens the file or the link, enters the directory, jumps to the
+does there - opens the file or the link, jumps to the
 hit - except in the replace list, where it ticks the row as `Space` does;
 a press that slides down the list moves the selection with it and opens
 nothing. In the help a click on a tab opens that page. The wheel moves a list's
@@ -545,7 +592,8 @@ names the file.
 | `theme` | `"default"` | or `"light"`, or `"minimal"` (weight and style, no color); `"catppuccin"` is `"default"` |
 | `wrap` | `true` | whether a new view soft-wraps |
 | `mouse` | `true` | whether emi handles the mouse |
-| `outline` | `true` | whether the heading outline is showing at startup |
+| `files` | `true` | whether the Files panel is showing at startup |
+| `outline` | `true` | whether the Headings panel is showing at startup |
 | `menu` | `true` | whether the menu bar takes the top row |
 | `images` | `"auto"` | `"kitty"` or `"off"`: whether pictures are drawn inline |
 | `tab_width` | `4` | columns a tab is drawn across, in the editor and in code blocks |

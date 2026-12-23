@@ -116,10 +116,12 @@ pub struct Config {
     /// Shift-drag, and `:copy` and `y` do not need the mouse, but anyone who
     /// selects with the mouse by habit can have it back with `mouse = false`.
     pub mouse: bool,
-    /// Whether the heading outline is showing when emi starts. On by
-    /// default since milestone 12, on the right; `Ctrl-T` hides and shows
-    /// it either way.
+    /// Whether the Headings panel is showing when emi starts. On by
+    /// default since milestone 12; `Ctrl-T` hides and shows it either way.
     pub outline: bool,
+    /// Whether the Files panel is showing when emi starts; `Alt-B` hides and
+    /// shows it either way.
+    pub files: bool,
     /// Whether the menu bar takes the top row. Off, the `Alt` letters and
     /// `F10` still open the menus, dropped from where the bar would be.
     pub menu: bool,
@@ -131,7 +133,7 @@ pub struct Config {
     /// one character to the buffer and to every cursor position; this is how
     /// many cells it is drawn across.
     pub tab_width: usize,
-    /// Directory the file browser and picker start from. Defaults to the
+    /// Directory the Files panel and the picker start from. Defaults to the
     /// directory of the first file opened.
     pub root: Option<PathBuf>,
     /// Keybinding overrides. Milestone 5 task 4.
@@ -150,6 +152,7 @@ impl Default for Config {
             wrap: true,
             mouse: true,
             outline: true,
+            files: true,
             menu: true,
             images: Images::Auto,
             tab_width: 4,
@@ -316,6 +319,47 @@ pub fn session_path() -> Option<PathBuf> {
         std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from),
         std::env::var_os("HOME").map(PathBuf::from),
     )
+}
+
+/// What emi remembers by itself from one run to the next, apart from the
+/// config file, which is the user's to write and never emi's.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct State {
+    /// Whether the panels have traded sides: Files on the right.
+    pub swapped: bool,
+}
+
+/// Where that is kept.
+pub fn state_path_from(xdg: Option<PathBuf>, home: Option<PathBuf>) -> Option<PathBuf> {
+    let folder = xdg
+        .filter(|path| path.is_absolute())
+        .or_else(|| home.map(|home| home.join(".local/state")))?;
+    Some(folder.join("emi/state.toml"))
+}
+
+pub fn state_path() -> Option<PathBuf> {
+    state_path_from(
+        std::env::var_os("XDG_STATE_HOME").map(PathBuf::from),
+        std::env::var_os("HOME").map(PathBuf::from),
+    )
+}
+
+/// What was remembered, or the defaults: a file that is missing or broken is
+/// not worth a word, let alone refusing to start.
+pub fn load_state(path: &Path) -> State {
+    std::fs::read_to_string(path)
+        .ok()
+        .and_then(|text| toml::from_str(&text).ok())
+        .unwrap_or_default()
+}
+
+pub fn save_state(state: &State, path: &Path) -> std::io::Result<()> {
+    if let Some(folder) = path.parent() {
+        std::fs::create_dir_all(folder)?;
+    }
+    let text = toml::to_string(state).map_err(std::io::Error::other)?;
+    std::fs::write(path, text)
 }
 
 /// Write a session. The directory is created if it is not already there.
@@ -579,8 +623,8 @@ pub fn parse(text: &str, path: &Path) -> Result<Config, ConfigError> {
 #[cfg(test)]
 mod tests {
     use super::{
-        Bindings, Config, ConfigError, ThemeName, config_path_from, expand_home, load_from, parse,
-        unknown_command,
+        Bindings, Config, ConfigError, State, ThemeName, config_path_from, expand_home, load_from,
+        load_state, parse, save_state, state_path_from, unknown_command,
     };
     use std::path::{Path, PathBuf};
 
@@ -828,5 +872,23 @@ root = "/tmp/notes"
         let keys = config.keys.expect("bindings");
         assert_eq!(keys.reader.get("f5").map(String::as_str), Some("stats"));
         assert_eq!(keys.editor.get("ctrl-u").map(String::as_str), Some("undo"));
+    }
+
+    #[test]
+    fn the_state_file_round_trips_and_a_broken_one_is_the_defaults() {
+        let folder = std::env::temp_dir().join(format!("emi-state-{}", std::process::id()));
+        let path = state_path_from(Some(folder.clone()), None).expect("a path");
+        assert_eq!(path, folder.join("emi/state.toml"));
+        assert_eq!(load_state(&path), State::default());
+        save_state(&State { swapped: true }, &path).expect("save");
+        assert!(load_state(&path).swapped);
+        std::fs::write(&path, "swapped = \"what\"").expect("write");
+        assert_eq!(load_state(&path), State::default());
+        // A relative one is not a place, by the rule that defines it.
+        assert_eq!(
+            state_path_from(Some("x".into()), Some("/h".into())),
+            Some("/h/.local/state/emi/state.toml".into())
+        );
+        let _ = std::fs::remove_dir_all(folder);
     }
 }

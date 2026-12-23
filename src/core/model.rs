@@ -118,6 +118,8 @@ pub enum Role {
     ModeRead,
     /// And while it is the editor.
     ModeEdit,
+    /// The bar's first word while a panel has the keys.
+    ModePanel,
     /// A tab in the top tab bar.
     Tab,
     /// The active tab in the top tab bar.
@@ -130,6 +132,8 @@ pub enum Role {
     BrowserDir,
     /// A markdown-file row in the file browser.
     BrowserFile,
+    /// A file in the panel that is not markdown.
+    BrowserOther,
     /// The selected row in the file browser.
     BrowserActive,
     /// The file browser's breadcrumb/title row.

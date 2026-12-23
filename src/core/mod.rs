@@ -17,3 +17,4 @@ pub mod replace;
 pub mod search;
 pub mod stats;
 pub mod syntax;
+pub mod tree;

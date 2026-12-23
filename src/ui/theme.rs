@@ -238,12 +238,14 @@ const SLOTS: &[Role] = &[
     Role::StatusBar,
     Role::ModeRead,
     Role::ModeEdit,
+    Role::ModePanel,
     Role::Tab,
     Role::TabActive,
     Role::Picker,
     Role::PickerActive,
     Role::BrowserDir,
     Role::BrowserFile,
+    Role::BrowserOther,
     Role::BrowserActive,
     Role::BrowserTitle,
     Role::LinkItem,
@@ -298,12 +300,14 @@ fn slot(role: Role) -> Option<usize> {
         Role::StatusBar => Role::StatusBar,
         Role::ModeRead => Role::ModeRead,
         Role::ModeEdit => Role::ModeEdit,
+        Role::ModePanel => Role::ModePanel,
         Role::Tab => Role::Tab,
         Role::TabActive => Role::TabActive,
         Role::Picker => Role::Picker,
         Role::PickerActive => Role::PickerActive,
         Role::BrowserDir => Role::BrowserDir,
         Role::BrowserFile => Role::BrowserFile,
+        Role::BrowserOther => Role::BrowserOther,
         Role::BrowserActive => Role::BrowserActive,
         Role::BrowserTitle => Role::BrowserTitle,
         Role::LinkItem => Role::LinkItem,
@@ -376,12 +380,14 @@ const MOCHA: &[Spec] = &[
     Spec::on(0xcdd6f4, 0x25262f),       // StatusBar
     Spec::on_bold(0x11111b, 0x89b4fa),  // ModeRead
     Spec::on_bold(0x11111b, 0xa6e3a1),  // ModeEdit
+    Spec::on_bold(0x11111b, 0xfab387),  // ModePanel
     Spec::fg(0x6c7086),                 // Tab
     Spec::on_bold(0x11111b, 0x89b4fa),  // TabActive
     Spec::plain(),                      // Picker
     Spec::on_bold(0x11111b, 0x89b4fa),  // PickerActive
     Spec::fg_bold(0x89b4fa),            // BrowserDir
-    Spec::fg(0x9399b2),                 // BrowserFile
+    Spec::fg(0xbac2de),                 // BrowserFile
+    Spec::fg(0x6c7086),                 // BrowserOther
     Spec::on_bold(0x11111b, 0x89b4fa),  // BrowserActive
     Spec::fg_bold(0x89dceb),            // BrowserTitle
     Spec::fg(0x89b4fa),                 // LinkItem
@@ -454,12 +460,14 @@ const LATTE: &[Spec] = &[
     Spec::on(0x4c4f69, 0xe6e9ef),       // StatusBar
     Spec::on_bold(0x4c4f69, 0xb4befe),  // ModeRead
     Spec::on_bold(0xffffff, 0x40a02b),  // ModeEdit
+    Spec::on_bold(0xffffff, 0xc2410c),  // ModePanel
     Spec::fg(0x9ca0b0),                 // Tab
     Spec::on_bold(0x4c4f69, 0xb4befe),  // TabActive
     Spec::plain(),                      // Picker
     Spec::on_bold(0x4c4f69, 0xb4befe),  // PickerActive
     Spec::fg_bold(0x1e66f5),            // BrowserDir
-    Spec::fg(0x6c6f85),                 // BrowserFile
+    Spec::fg(0x5c5f77),                 // BrowserFile
+    Spec::fg(0x8c8fa1),                 // BrowserOther
     Spec::on_bold(0x4c4f69, 0xb4befe),  // BrowserActive
     Spec::fg_bold(0x179299),            // BrowserTitle
     Spec::fg(0x1e66f5),                 // LinkItem
@@ -538,12 +546,14 @@ const MINIMAL: &[Spec] = &[
     Spec::reversed(),           // StatusBar
     Spec::reversed(),           // ModeRead
     Spec::reversed(),           // ModeEdit
+    Spec::reversed(),           // ModePanel
     Spec::italic(),             // Tab
     Spec::reversed(),           // TabActive
     Spec::plain(),              // Picker
     Spec::reversed(),           // PickerActive
     Spec::bold(),               // BrowserDir
     Spec::plain(),              // BrowserFile
+    Spec::plain(),              // BrowserOther
     Spec::reversed(),           // BrowserActive
     Spec::bold(),               // BrowserTitle
     Spec::plain(),              // LinkItem

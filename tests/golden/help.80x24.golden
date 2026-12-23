@@ -2,7 +2,7 @@ SIZE=80x24
 SCREEN:
 One                                                                             
   ┌─ Help ───────────────────────────────────────────────────────────────────┐  
-Tw│  Everywhere   Reading   Editing   Commands                               │  
+Tw│  Everywhere   Reading   Editing   Files   Commands                       │  
   ├──────────────────────────────────────────────────────────────────────────┤  
 Te│ Ctrl-Q                quit, asking about unsaved changes                 │  
   │ Ctrl-S, F12           save, save as                                      │  
@@ -10,9 +10,11 @@ Th│ F1, Ctrl-?            this help (Ctrl-/ is the same chord)               �
   │ :                     command line, from the reader                      │  
 Fo│ Esc                   close whatever is open                             │  
   │ Ctrl-N                new file                                           │  
-Fi│ Ctrl-O, Alt-B         open a file by name, by folder                     │  
+Fi│ Ctrl-O                open a file by name                                │  
+  │ Alt-B, Ctrl-T         show or hide Files, Headings                       │  
+Si│ Alt-P                 trade their sides                                  │  
   │ Ctrl-G                search every file                                  │  
-Si│ Ctrl-R                find and replace                                   │  
+  │ Ctrl-R                find and replace                                   │  
   │ Ctrl-PgDn, Ctrl-PgUp  next, previous tab                                 │  
   │ Alt-1 .. Alt-9        that tab                                           │  
   │ Ctrl-W                close the window                                   │  
@@ -20,14 +22,12 @@ Si│ Ctrl-R                find and replace                                   �
   │ F10, Alt-F .. Alt-H   the menus: File Edit View Go Window Help           │  
   │ Alt-Shift + an arrow  move the window's edge that way                    │  
   │ Alt-O                 close every other window                           │  
-  │ Alt-0                 every window the same size                         │  
-  │ F4                    reading statistics                                 │  
   └─ Left/Right page · Up/Down scroll · Esc closes ──────────────────────────┘  
                                                                                 
 ATTRS:
 111.............................................................................
 ..++SSSSSS++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++..
-22++SSSSSSSSSSSS+.........+.........+..........+++++++++++++++++++++++++++++++..
+22++SSSSSSSSSSSS+.........+.........+.......+..........+++++++++++++++++++++++..
 ..++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++..
 ..++........................................................................++..
 ..++........................................................................++..

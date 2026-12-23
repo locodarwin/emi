@@ -374,9 +374,10 @@ pub fn paint_divider(
 /// window says it too.
 #[derive(Debug, Clone, Copy)]
 pub struct StatusBar<'a> {
-    /// `READ`, `EDIT` or `SELECT`.
+    /// `READ`, `EDIT` or `SELECT`, or the panel that has the keys.
     pub mode: &'a str,
-    pub editing: bool,
+    /// The colour of that word.
+    pub role: Role,
     pub name: &'a str,
     pub message: Option<&'a str>,
     pub detail: &'a str,
@@ -404,12 +405,7 @@ pub fn paint_status_bar(
     };
     set(0, &" ".repeat(width), Role::StatusBar);
     let mode = format!(" {} ", bar.mode);
-    let role = if bar.editing {
-        Role::ModeEdit
-    } else {
-        Role::ModeRead
-    };
-    set(0, &mode, role);
+    set(0, &mode, bar.role);
     let from = mode.chars().count() + 1;
     // A column at the right edge, and two between the text and the detail.
     let detail_at = width.checked_sub(UnicodeWidthStr::width(bar.detail) + 1);
@@ -635,6 +631,27 @@ pub fn menu_box(screen: Rect, bar_y: u16, titles: &[&str], index: usize, rows: &
         .into_iter()
         .find(|(i, _, _)| *i == index)
         .map_or(0, |(_, start, _)| start) as u16;
+    let width = menu_width(rows).min(screen.width);
+    let height = (rows.len() as u16 + 2).min(screen.height.saturating_sub(bar_y + 1));
+    let x = (screen.x + start).min(screen.x + screen.width.saturating_sub(width));
+    Rect::new(x, bar_y + 1, width, height)
+}
+
+/// Where a menu opened on something at `x`, `y` goes: below and to the right
+/// of it, or as near to that as keeps it on the screen.
+pub fn menu_box_at(screen: Rect, x: u16, y: u16, rows: &[MenuRow]) -> Rect {
+    let width = menu_width(rows).min(screen.width);
+    let height = (rows.len() as u16 + 2).min(screen.height);
+    Rect::new(
+        x.min(screen.right() - width),
+        (y + 1).min(screen.bottom() - height),
+        width,
+        height,
+    )
+}
+
+/// The width of the box a menu's rows need.
+fn menu_width(rows: &[MenuRow]) -> u16 {
     let widest = rows
         .iter()
         .map(|row| match row {
@@ -646,10 +663,7 @@ pub fn menu_box(screen: Rect, bar_y: u16, titles: &[&str], index: usize, rows: &
         .max()
         .unwrap_or(0) as u16
         + if has_checks(rows) { 2 } else { 0 };
-    let width = (widest + 4).min(screen.width);
-    let height = (rows.len() as u16 + 2).min(screen.height.saturating_sub(bar_y + 1));
-    let x = (screen.x + start).min(screen.x + screen.width.saturating_sub(width));
-    Rect::new(x, bar_y + 1, width, height)
+    widest + 4
 }
 
 /// Whether a menu has a switch in it, and so a column for ticks.
@@ -780,7 +794,7 @@ fn clear_overlay_rows(buf: &mut Buffer, area: Rect, rows: u16) {
 /// area. Each row carries its own role; the selected row uses `active_role`.
 /// Paint a list in a box over a window area: the title in the top edge,
 /// the rows inside, the selected row in `active_role`, and the list
-/// scrolled so the selection stays in view. Shared by the file browser, the
+/// scrolled so the selection stays in view. Shared by the
 /// fuzzy picker, the links, the cross-file search and the replace list.
 #[allow(clippy::too_many_arguments)]
 pub fn paint_list_overlay(
@@ -875,29 +889,139 @@ pub fn paint_picker(
     );
 }
 
-/// The file browser overlay: the current directory is the box's title.
+/// One row of the Files panel, as the painter takes it.
+#[derive(Debug, Clone)]
+pub struct FileRow<'a> {
+    pub depth: usize,
+    /// The mark before a folder that says whether it is open.
+    pub mark: &'static str,
+    pub name: FileName<'a>,
+    pub role: Role,
+    /// Whether the file is open with changes that are not saved.
+    pub unsaved: bool,
+}
+
+#[derive(Debug, Clone)]
+pub enum FileName<'a> {
+    Is(&'a str),
+    /// The name being typed, in place.
+    Typed(&'a Line),
+}
+
+/// Paint the Files panel: the tree's rows from `scroll` on, the selected one
+/// lit while the keys are the panel's and marked while they are not.
 #[allow(clippy::too_many_arguments)]
-pub fn paint_browser(
+pub fn paint_files(
     theme: &Theme,
     area: Rect,
-    dir: &Path,
-    rows: &[(String, Role)],
-    selection: usize,
-    status: &str,
+    rows: &[FileRow],
+    selection: Option<usize>,
+    scroll: usize,
+    focused: bool,
     buf: &mut Buffer,
-    roles: Option<&mut Vec<Vec<Role>>>,
+    mut roles: Option<&mut Vec<Vec<Role>>>,
 ) {
-    paint_list_overlay(
-        theme,
-        area,
-        &dir.display().to_string(),
-        rows,
-        selection,
-        Role::BrowserActive,
-        status,
-        buf,
-        roles,
-    );
+    if area.width == 0 || area.height == 0 {
+        return;
+    }
+    let inner = paint_pane(theme, area, "Files", focused, buf, roles.as_deref_mut());
+    let width = inner.width as usize;
+    let shown = rows.iter().enumerate().skip(scroll);
+    for (y, (index, row)) in (inner.top()..inner.bottom()).zip(shown) {
+        let lit = selection == Some(index);
+        let typed = matches!(row.name, FileName::Typed(_));
+        let role = match (lit && !typed, focused) {
+            (true, true) => Role::BrowserActive,
+            (true, false) => Role::OutlineCurrent,
+            (false, _) => row.role,
+        };
+        let style = theme.style(role);
+        let mut set = |x: usize, text: &str, role: Role| {
+            let room = width.saturating_sub(x);
+            if room > 0 {
+                let len = UnicodeWidthStr::width(text).min(room);
+                buf.set_stringn(inner.x + x as u16, y, text, room, theme.style(role));
+                mark_row(&mut roles, y as usize, inner.x as usize + x, len, role);
+            }
+        };
+        // Two columns a level, and two for the mark; the root has none.
+        let mark_at = row.depth * 2;
+        let name_at = mark_at + if index == 0 { 0 } else { 2 };
+        if lit && !typed {
+            set(0, &" ".repeat(width), role);
+        }
+        set(mark_at, row.mark, role);
+        match row.name {
+            FileName::Is(name) => {
+                let tag = if row.unsaved { 4 } else { 0 };
+                let room = width.saturating_sub(name_at + tag);
+                // The end of the root's path is the part that says where it is.
+                let name = if index == 0 {
+                    cut_front(name, room)
+                } else {
+                    cut(name, room)
+                };
+                set(name_at, &name, role);
+                if row.unsaved && room > 0 {
+                    set(width - 3, "[+]", if lit { role } else { Role::Strong });
+                }
+            }
+            FileName::Typed(line) => {
+                let room = width.saturating_sub(name_at);
+                let (text, cursor) = line.window(room);
+                set(name_at, &" ".repeat(room), Role::StatusLine);
+                set(name_at, &text, Role::StatusLine);
+                if cursor < room {
+                    let x = inner.x + (name_at + cursor) as u16;
+                    buf[(x, y)].set_style(theme.style(Role::Cursor));
+                    mark_row(&mut roles, y as usize, x as usize, 1, Role::Cursor);
+                }
+            }
+        }
+        // The bar runs a column into the margin at each end.
+        if lit && !typed && inner.x > area.x {
+            for x in [inner.x - 1, inner.right()] {
+                if x < area.right() {
+                    buf.set_stringn(x, y, " ", 1, style);
+                    mark_row(&mut roles, y as usize, x as usize, 1, role);
+                }
+            }
+        }
+    }
+}
+
+/// The end of `text` in `width` columns, after a `…` when some of it is not
+/// shown.
+fn cut_front(text: &str, width: usize) -> String {
+    if UnicodeWidthStr::width(text) <= width || width == 0 {
+        return cut(text, width);
+    }
+    let mut from = text.len();
+    for (at, _) in text.grapheme_indices(true).rev() {
+        if UnicodeWidthStr::width(&text[at..]) + 1 > width {
+            break;
+        }
+        from = at;
+    }
+    format!("\u{2026}{}", &text[from..])
+}
+
+/// `text` in `width` columns, with a `…` when some of it is not shown.
+fn cut(text: &str, width: usize) -> String {
+    if UnicodeWidthStr::width(text) <= width {
+        return text.to_string();
+    }
+    let mut out = String::new();
+    for cluster in text.graphemes(true) {
+        if UnicodeWidthStr::width(out.as_str()) + UnicodeWidthStr::width(cluster) + 1 > width {
+            break;
+        }
+        out.push_str(cluster);
+    }
+    if width > 0 {
+        out.push('\u{2026}');
+    }
+    out
 }
 
 /// What the editor's status line reports about the cursor, the mode and the
@@ -1949,7 +2073,7 @@ mod tests {
             let mut buf = Buffer::empty(area);
             let status = super::StatusBar {
                 mode: "READ",
-                editing: false,
+                role: Role::ModeRead,
                 name: "notes.md",
                 message,
                 detail: "Ln 1 of 9",

@@ -69,7 +69,9 @@ pub enum Command {
     Bottom,
     ToggleWrap,
     ToggleFrontmatter,
+    Files,
     Outline,
+    SwapPanels,
     NextHeading,
     FootnoteJump,
     ImagePath,
@@ -81,7 +83,6 @@ pub enum Command {
     ToggleTask,
     // -- files --
     Picker,
-    Browser,
     CrossFileSearch,
     Help,
     // -- editing --
@@ -316,10 +317,22 @@ pub const TABLE: &[Spec] = &[
         keys: "Alt-M",
     },
     Spec {
+        command: Command::Files,
+        name: "files",
+        description: "Show the Files panel",
+        keys: "Alt-B",
+    },
+    Spec {
         command: Command::Outline,
         name: "outline",
-        description: "Show the heading outline",
+        description: "Show the Headings panel",
         keys: "Ctrl-T",
+    },
+    Spec {
+        command: Command::SwapPanels,
+        name: "swap-panels",
+        description: "Trade the panels' sides",
+        keys: "Alt-P",
     },
     Spec {
         command: Command::FootnoteJump,
@@ -392,12 +405,6 @@ pub const TABLE: &[Spec] = &[
         name: "picker",
         description: "Open a file by typing part of its name",
         keys: "Ctrl-O",
-    },
-    Spec {
-        command: Command::Browser,
-        name: "browser",
-        description: "Open a file by walking the folders",
-        keys: "Alt-B",
     },
     Spec {
         command: Command::CrossFileSearch,
@@ -531,7 +538,10 @@ impl Command {
     /// Every name a command can be invoked by, for validating the bindings in
     /// a config file before the key that uses one is ever pressed.
     pub fn names() -> Vec<&'static str> {
-        TABLE.iter().map(|spec| spec.name).collect()
+        // The name the panel's key had while it opened a box, which a config
+        // file may still bind.
+        let old = std::iter::once("browser");
+        TABLE.iter().map(|spec| spec.name).chain(old).collect()
     }
 
     /// Resolve a name typed after `:`.
@@ -551,6 +561,7 @@ impl Command {
         }
         match text {
             "w" => Some(Command::Save),
+            "browser" => Some(Command::Files),
             "wall" | "wa" => Some(Command::SaveAll),
             "q" => Some(Command::Quit),
             "q!" => Some(Command::QuitForce),
@@ -701,8 +712,16 @@ impl Command {
                 app.toggle_frontmatter();
                 Outcome::Done
             }
+            Command::Files => {
+                app.toggle_files();
+                Outcome::Done
+            }
             Command::Outline => {
                 app.toggle_outline();
+                Outcome::Done
+            }
+            Command::SwapPanels => {
+                app.swap_panels();
                 Outcome::Done
             }
             Command::FootnoteJump => {
@@ -746,10 +765,6 @@ impl Command {
             }
             Command::Picker => {
                 app.open_picker();
-                Outcome::Done
-            }
-            Command::Browser => {
-                app.open_browser();
                 Outcome::Done
             }
             Command::CrossFileSearch => {
@@ -913,7 +928,9 @@ mod tests {
         Command::Bottom,
         Command::ToggleWrap,
         Command::ToggleFrontmatter,
+        Command::Files,
         Command::Outline,
+        Command::SwapPanels,
         Command::NextHeading,
         Command::PreviousHeading,
         Command::FootnoteJump,
@@ -926,7 +943,6 @@ mod tests {
         Command::Replace,
         Command::ToggleTask,
         Command::Picker,
-        Command::Browser,
         Command::CrossFileSearch,
         Command::Help,
         Command::EnterEdit,

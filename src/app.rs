@@ -6,6 +6,8 @@
 //! Milestone 3 opens one view per buffer (tabs); the window tree that adds
 //! splits sits on top of the same view state.
 
+pub mod panel;
+
 use std::io;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -23,13 +25,14 @@ use ratatui::Terminal;
 use ratatui::backend::CrosstermBackend;
 use ratatui::layout::Rect;
 
+use self::panel::{Files, Focus, Panel};
 use crate::command::{Command, Outcome};
 use crate::core::clipboard;
 use crate::core::config;
 use crate::core::config::{Config, Session, SessionView, SessionWindow, ThemeName};
 use crate::core::edit::{self, Cursor, History};
 use crate::core::export;
-use crate::core::files::{self, Entry};
+use crate::core::files;
 use crate::core::images::{self, ImageStore};
 use crate::core::layout::{ImagePlan, Layout, LayoutRow};
 use crate::core::line::Line;
@@ -41,10 +44,11 @@ use crate::core::render_out;
 use crate::core::replace::{self, Occurrence};
 use crate::core::search::{Pattern, SearchMatch};
 use crate::core::stats::{self, ReadingStats};
+use crate::core::tree;
 use crate::ui::kitty::{self, Placed};
 use crate::ui::{
-    self, EditStatus, Theme, ansi_document, detect_depth, paint, paint_browser, paint_help,
-    paint_list_overlay, paint_outline, paint_picker, paint_prompt, paint_stats, paint_tabs,
+    self, EditStatus, Theme, ansi_document, detect_depth, paint, paint_help, paint_list_overlay,
+    paint_outline, paint_picker, paint_prompt, paint_stats, paint_tabs,
 };
 use crate::window::{Direction, Side, Window};
 
@@ -105,7 +109,7 @@ pub fn resolve_args(args: &[String]) -> ArgsAction {
 }
 
 /// The key tables, as `--help` prints them and as `Ctrl-?` shows them:
-/// three pages of keys, by hand, and a page of the `:` commands that have
+/// four pages of keys, by hand, and a page of the `:` commands that have
 /// no chord, from the command table. One row, one meaning.
 const HELP_PAGES: &[(&str, &[(&str, &str)])] = &[
     (
@@ -117,7 +121,9 @@ const HELP_PAGES: &[(&str, &[(&str, &str)])] = &[
             (":", "command line, from the reader"),
             ("Esc", "close whatever is open"),
             ("Ctrl-N", "new file"),
-            ("Ctrl-O, Alt-B", "open a file by name, by folder"),
+            ("Ctrl-O", "open a file by name"),
+            ("Alt-B, Ctrl-T", "show or hide Files, Headings"),
+            ("Alt-P", "trade their sides"),
             ("Ctrl-G", "search every file"),
             ("Ctrl-R", "find and replace"),
             ("Ctrl-PgDn, Ctrl-PgUp", "next, previous tab"),
@@ -146,11 +152,10 @@ const HELP_PAGES: &[(&str, &[(&str, &str)])] = &[
             ("PgUp, PgDn", "scroll a page"),
             ("Home, End", "top, bottom"),
             ("Left, Right", "pan a wide row"),
-            ("Tab, Shift-Tab", "next, previous window, the outline too"),
+            ("Tab, Shift-Tab", "next, previous window or panel"),
             ("Enter, F2, Ctrl-E", "edit at this line"),
             ("Ctrl-F", "find"),
             ("F3, Shift-F3", "next, previous match"),
-            ("Ctrl-T", "outline"),
             ("Ctrl-L", "links"),
             ("Ctrl-Up, Ctrl-Down", "previous, next heading"),
             ("Alt-Z", "wrap on or off"),
@@ -166,7 +171,7 @@ const HELP_PAGES: &[(&str, &[(&str, &str)])] = &[
             ("typing", "inserts, replacing the selection"),
             ("Enter", "break the line"),
             ("Tab", "insert a tab"),
-            ("Shift-Tab", "the previous window"),
+            ("Shift-Tab", "the previous window or panel"),
             (
                 "Backspace, Delete",
                 "delete before, under the cursor, or the selection",
@@ -187,6 +192,23 @@ const HELP_PAGES: &[(&str, &[(&str, &str)])] = &[
             ("Ctrl-Z, Ctrl-Y", "undo, redo"),
             ("Ctrl-F", "find in the source"),
             ("Esc, F2, Ctrl-E", "back to the reader"),
+        ],
+    ),
+    (
+        "Files",
+        &[
+            ("Up, Down", "move"),
+            ("Right, Left", "open, close a folder"),
+            ("Left on the first row", "up a folder"),
+            ("a letter", "the next name that starts with it"),
+            ("Enter", "open the file, or open or close the folder"),
+            ("Alt-R, Alt-S", "open it to the right, below"),
+            ("Ctrl-N, Alt-N", "new file, new folder"),
+            ("F2", "rename"),
+            ("Ctrl-X, Ctrl-C, Ctrl-V", "cut, copy, paste a file"),
+            ("Delete", "move it to the trash"),
+            ("right-click, Shift-F10", "all of these in a menu"),
+            ("Esc", "back to the document"),
         ],
     ),
 ];
@@ -213,7 +235,6 @@ pub const MENUS: &[(&str, char, &[MenuItem])] = &[
         &[
             Run("new", "New"),
             Run("picker", "Open…"),
-            Run("browser", "Browse folders…"),
             Rule,
             Run("save", "Save"),
             Run("save-as", "Save as…"),
@@ -258,7 +279,10 @@ pub const MENUS: &[(&str, char, &[MenuItem])] = &[
         &[
             Run("toggle-wrap", "Soft wrap"),
             Run("toggle-frontmatter", "Frontmatter"),
-            Run("outline", "Outline"),
+            Rule,
+            Run("files", "Files"),
+            Run("outline", "Headings"),
+            Run("swap-panels", "Swap sides"),
             Rule,
             Run("links", "Links…"),
             Run("stats", "Statistics"),
@@ -382,7 +406,7 @@ const HELP_COMMAND_ALIASES: &[(&str, &str)] = &[
     (":q!", "quit without writing"),
 ];
 
-/// The help, page by page: the three hand-written pages and the Commands
+/// The help, page by page: the hand-written pages and the Commands
 /// page, which lists every command the table holds with no chord, so a
 /// command added there is in the help without anyone remembering.
 pub fn help_pages() -> Vec<ui::HelpPage> {
@@ -464,15 +488,6 @@ pub struct SearchState {
     pub matches: Vec<SearchMatch>,
     /// Index of the current match in `matches`.
     pub cursor: usize,
-}
-
-/// The file browser overlay: the directory on screen, its entries, and the
-/// cursor.
-#[derive(Debug, Clone)]
-pub struct FileBrowserState {
-    pub dir: PathBuf,
-    pub entries: Vec<Entry>,
-    pub selection: usize,
 }
 
 /// The fuzzy file picker overlay: the query plus the tree's markdown files,
@@ -631,6 +646,23 @@ fn embeds_for(path: &Path, root: &Path) -> md::Embeds {
     }
 }
 
+/// A file's text. What is not text is said to be just that, on its first few
+/// bytes, rather than after reading a film into memory.
+fn read_text(path: &Path) -> Result<String, String> {
+    let failed = |err: io::Error| match err.kind() {
+        io::ErrorKind::InvalidData => format!("{} is not a text file", file_name(path)),
+        _ => format!("cannot read {}: {err}", path.display()),
+    };
+    let mut file = std::fs::File::open(path).map_err(failed)?;
+    let mut start = Vec::new();
+    io::Read::read_to_end(&mut io::Read::take(&mut file, 4096), &mut start).map_err(failed)?;
+    if start.contains(&0) {
+        return Err(failed(io::ErrorKind::InvalidData.into()));
+    }
+    io::Read::read_to_end(&mut file, &mut start).map_err(failed)?;
+    String::from_utf8(start).map_err(|_| failed(io::ErrorKind::InvalidData.into()))
+}
+
 impl Buffer {
     /// Open `path` with the tree root an embed's bare name is searched in.
     ///
@@ -638,8 +670,7 @@ impl Buffer {
     /// because a reload has to resolve embeds the same way the first render
     /// did or the page would change for a reason the file does not explain.
     pub fn open_in(path: &Path, root: &Path) -> Result<Self, String> {
-        let text = std::fs::read_to_string(path)
-            .map_err(|err| format!("cannot read {}: {err}", path.display()))?;
+        let text = read_text(path)?;
         let doc = md::render_in(&text, Some(embeds_for(path, root)));
         let key = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
         Ok(Self {
@@ -849,9 +880,18 @@ pub struct App {
     pub tree: Window,
     /// Set while a `Ctrl-W` window command prefix is awaiting its next key.
     pub want_window_cmd: bool,
-    /// Tree root for the browser and picker: the directory of the first file.
+    /// Tree root for the Files panel and the picker: the directory of the first file.
     pub root: PathBuf,
-    pub browser: Option<FileBrowserState>,
+    /// The Files panel, once it has been shown.
+    files: Option<Files>,
+    pub files_open: bool,
+    /// Whether the panels have traded sides: Files on the right.
+    pub swapped: bool,
+    /// The panel last used, which is the one shown where only one fits.
+    front: Panel,
+    /// Where what is deleted goes, and where the panels' sides are kept.
+    trash: Option<PathBuf>,
+    state_file: Option<PathBuf>,
     pub picker: Option<PickerState>,
     /// The cross-file search overlay.
     pub file_search: Option<FileSearchState>,
@@ -878,9 +918,9 @@ pub struct App {
     /// `config.menu` says so.
     pub menu: Option<MenuState>,
     pub outline_open: bool,
-    /// Whether the keys are the outline's: `Up`/`Down` move its selection and
-    /// `Enter` jumps. Reached with `Tab`, left with `Esc` or `Enter`.
-    pub outline_focused: bool,
+    /// Which part of the screen has the keys: a window, or a panel. Moved
+    /// with `Tab` and `Shift-Tab`.
+    pub focus: Focus,
     pub outline_selection: usize,
     /// What the left button is holding between a press and its release: a
     /// split border or the text of an editor. Held across events because
@@ -998,7 +1038,12 @@ impl App {
             tree: Window::new(0),
             want_window_cmd: false,
             root,
-            browser: None,
+            files: None,
+            files_open: config.files,
+            swapped: false,
+            front: Panel::Headings,
+            trash: None,
+            state_file: None,
             picker: None,
             file_search: None,
             replace: None,
@@ -1013,7 +1058,7 @@ impl App {
             quit_save_all: false,
             menu: None,
             outline_open: config.outline,
-            outline_focused: false,
+            focus: Focus::Document,
             outline_selection: 0,
             drag: None,
             last_click: None,
@@ -1059,6 +1104,14 @@ impl App {
         if !app.config.wrap {
             app.views[0].wrap = false;
             app.views[0].invalidate_layout();
+        }
+        // A test has neither: it would be the user's own.
+        if !cfg!(test) {
+            app.trash = tree::home_trash();
+            app.state_file = config::state_path();
+        }
+        if let Some(path) = &app.state_file {
+            app.swapped = config::load_state(path).swapped;
         }
         app.freshen_all();
         app
@@ -1146,13 +1199,12 @@ impl App {
     pub fn new_file(&mut self) {
         // The new file is what the user wants to look at now.
         self.picker = None;
-        self.browser = None;
         self.file_search = None;
         self.replace = None;
         self.links_open = false;
         self.stats_open = false;
         self.help_open = false;
-        self.outline_focused = false;
+        self.focus = Focus::Document;
         let path = free_name(&self.root, &self.buffers);
         self.buffers.push(Buffer::unnamed(path, &self.root));
         let width = self.views[self.active].pane_width();
@@ -1184,14 +1236,12 @@ impl App {
     /// Open `path` in a fresh pane split off the focused window, then focus
     /// that pane. Used by "follow in a split"; the "same view" case is
     /// [`App::open_path`].
-    fn open_path_split(&mut self, path: &Path, direction: Direction) {
+    fn open_path_split(&mut self, path: &Path, direction: Direction) -> Result<(), String> {
         if let Some(view_index) = self.view_showing(path) {
             self.select_view(view_index);
-            return;
+            return Ok(());
         }
-        let Ok(buffer_index) = self.find_or_open_buffer(path) else {
-            return;
-        };
+        let buffer_index = self.find_or_open_buffer(path)?;
         let width = self.views[self.active].pane_width().max(1);
         let view_index = self.views.len();
         let tab_width = self.config.tab_width;
@@ -1208,6 +1258,7 @@ impl App {
         self.views.push(view);
         self.tree.split(self.active, direction, view_index);
         self.active = view_index;
+        Ok(())
     }
 
     /// The view already showing `path`, if any.
@@ -1341,28 +1392,28 @@ impl App {
         self.tree.split(active, direction, view_index);
     }
 
-    /// Move the focus `by` windows along, in the order they are read in, with
-    /// the outline panel last and the ends joined.
+    /// Move the focus `by` places along: the panel on the left, the windows in
+    /// the order they are read in and the panel on the right, the ends joined.
     pub fn step_window(&mut self, by: isize) {
         let mut leaves = Vec::new();
         self.tree.leaves(&mut leaves);
-        let mut stops: Vec<Option<usize>> = leaves.into_iter().map(Some).collect();
-        let areas = self.areas(self.screen_width, self.screen_height);
-        stops.extend(areas.panel.map(|_| None));
-        let here = (!self.outline_focused).then_some(self.active);
+        let [left, right] = self.open_panels();
+        let panel = |panel: Panel| (Focus::Panel(panel), 0);
+        let mut stops: Vec<(Focus, usize)> = left.map(panel).into_iter().collect();
+        stops.extend(leaves.into_iter().map(|view| (Focus::Document, view)));
+        stops.extend(right.map(panel));
+        let here = match self.focus {
+            Focus::Document => (Focus::Document, self.active),
+            focus => (focus, 0),
+        };
         let at = stops.iter().position(|stop| *stop == here).unwrap_or(0);
         let to = (at as isize + by).rem_euclid(stops.len() as isize);
         match stops[to as usize] {
-            Some(view) => {
-                self.outline_focused = false;
+            (Focus::Document, view) => {
+                self.focus = Focus::Document;
                 self.active = view;
             }
-            None => {
-                self.outline_focused = true;
-                if let Some(current) = self.current_heading() {
-                    self.outline_selection = current;
-                }
-            }
+            (Focus::Panel(panel), _) => self.focus_panel(panel),
         }
     }
 
@@ -1595,7 +1646,6 @@ impl App {
     /// a prompt takes one row, which `image_placements` leaves clear.
     fn overlay_covers(&self) -> bool {
         self.picker.is_some()
-            || self.browser.is_some()
             || self.file_search.is_some()
             || self.replace.is_some()
             || self.links_open
@@ -1920,7 +1970,6 @@ impl App {
     /// document is still there to be read and scrolled.
     fn overlay_open(&self) -> bool {
         self.picker.is_some()
-            || self.browser.is_some()
             || self.file_search.is_some()
             || self.replace.is_some()
             || self.links_open
@@ -1931,6 +1980,7 @@ impl App {
             || self.confirm_replace
             || self.confirm_create.is_some()
             || self.save_as.is_some()
+            || self.delete_question().is_some()
     }
 
     fn clamp_view_scroll(&mut self, index: usize, view_height: usize) {
@@ -2176,81 +2226,6 @@ impl App {
         self.help_open = true;
         self.help_scroll = 0;
         self.help_page = 0;
-    }
-
-    // -- file browser -------------------------------------------------------
-
-    pub fn open_browser(&mut self) {
-        // `Path::new("README.md").parent()` is `Some("")`, not `None`, so a
-        // file opened by a bare name gave the browser an empty directory to
-        // list and it painted nothing at all. The tree root is what a file
-        // with no directory of its own belongs to.
-        let dir = self
-            .active_buffer()
-            .path
-            .parent()
-            .filter(|parent| !parent.as_os_str().is_empty())
-            .map(Path::to_path_buf)
-            .unwrap_or_else(|| self.root.clone());
-        self.browser = Some(FileBrowserState {
-            entries: files::dir_entries(&dir),
-            dir,
-            selection: 0,
-        });
-    }
-
-    /// Enter in the browser: descend into a directory or open a file.
-    fn browser_activate(&mut self) {
-        let Some(browser) = &self.browser else {
-            return;
-        };
-        let Some(entry) = browser.entries.get(browser.selection) else {
-            return;
-        };
-        if entry.is_dir {
-            let dir = entry.path.clone();
-            self.browser = Some(FileBrowserState {
-                entries: files::dir_entries(&dir),
-                dir,
-                selection: 0,
-            });
-        } else {
-            let path = entry.path.clone();
-            let width = self.views[self.active].pane_width();
-            self.browser = None;
-            let _ = self.open_path(&path, width);
-        }
-    }
-
-    /// Move to the parent directory, keeping the directory we came from
-    /// selected.
-    fn browser_up(&mut self) {
-        let Some(browser) = &self.browser else {
-            return;
-        };
-        let current = browser.dir.clone();
-        let Some(parent) = current.parent().map(Path::to_path_buf) else {
-            return;
-        };
-        let entries = files::dir_entries(&parent);
-        let selection = entries
-            .iter()
-            .position(|entry| entry.path == current)
-            .unwrap_or(0);
-        self.browser = Some(FileBrowserState {
-            dir: parent,
-            entries,
-            selection,
-        });
-    }
-
-    fn browser_move(&mut self, delta: i32) {
-        if let Some(browser) = &mut self.browser
-            && !browser.entries.is_empty()
-        {
-            let len = browser.entries.len() as i32;
-            browser.selection = (browser.selection as i32 + delta).rem_euclid(len) as usize;
-        }
     }
 
     // -- fuzzy picker -------------------------------------------------------
@@ -3438,6 +3413,7 @@ impl App {
                     Some(Command::ToggleFrontmatter) => {
                         Some(!self.active_view().frontmatter_collapsed)
                     }
+                    Some(Command::Files) => Some(self.files_open),
                     Some(Command::Outline) => Some(self.outline_open),
                     _ => None,
                 };
@@ -3465,29 +3441,44 @@ impl App {
         // The status bar, wherever it leaves a row for a window.
         let status_h = u16::from(height >= top + 2);
         let body = height - top - status_h;
-        // The outline takes the right of the screen, behind a divider, on a
-        // screen with room for both.
-        let panel_w = if self.outline_open && width >= 20 {
-            (width / 4).clamp(12, 40)
-        } else {
-            0
-        };
-        let tree_w = width - panel_w - u16::from(panel_w > 0);
-        Areas {
-            tree: Rect::new(0, top, tree_w, body),
-            divider: (panel_w > 0).then(|| Rect::new(tree_w, top, 1, body)),
-            panel: (panel_w > 0).then(|| Rect::new(tree_w + 1, top, panel_w, body)),
+        // A panel at either end, behind a divider.
+        let panel_w = (width / 4).clamp(12, 40);
+        let body = Rect::new(0, top, width, body);
+        let mut areas = Areas {
+            tree: body,
+            dividers: Vec::new(),
+            files: None,
+            headings: None,
             status: Rect::new(0, height - status_h, width, status_h),
+        };
+        let [left, right] = self.panels_shown(width);
+        if let Some(panel) = left {
+            *areas.of(panel) = Some(Rect {
+                width: panel_w,
+                ..body
+            });
+            areas.dividers.push(Rect {
+                x: panel_w,
+                width: 1,
+                ..body
+            });
+            areas.tree.x += panel_w + 1;
+            areas.tree.width -= panel_w + 1;
         }
-    }
-
-    /// Show or hide the heading outline. Hiding it while the keys are its
-    /// gives them back to the document.
-    pub fn toggle_outline(&mut self) {
-        self.outline_open = !self.outline_open;
-        if !self.outline_open {
-            self.outline_focused = false;
+        if let Some(panel) = right {
+            *areas.of(panel) = Some(Rect {
+                x: width - panel_w,
+                width: panel_w,
+                ..body
+            });
+            areas.dividers.push(Rect {
+                x: width - panel_w - 1,
+                width: 1,
+                ..body
+            });
+            areas.tree.width -= panel_w + 1;
         }
+        areas
     }
 
     /// The heading the focused view is reading: the last one at or above the
@@ -4010,12 +4001,15 @@ impl App {
     }
 
     fn open_link(&mut self, path: &Path, mode: SplitMode) {
-        match mode {
+        let opened = match mode {
             SplitMode::SameView => {
                 let width = self.views[self.active].pane_width();
-                let _ = self.open_path(path, width);
+                self.open_path(path, width).map(|_| ())
             }
             SplitMode::Split(direction) => self.open_path_split(path, direction),
+        };
+        if let Err(why) = opened {
+            self.status_message = Some(why);
         }
     }
 
@@ -4283,11 +4277,22 @@ pub fn run(app: &mut App) -> io::Result<()> {
 struct Areas {
     /// The window tree.
     tree: Rect,
-    /// The outline panel and the divider before it, while it is open.
-    divider: Option<Rect>,
-    panel: Option<Rect>,
+    /// The lines between it and the panels.
+    dividers: Vec<Rect>,
+    /// The panels, while they are on show.
+    files: Option<Rect>,
+    headings: Option<Rect>,
     /// The status bar; no rows on a screen too short for one.
     status: Rect,
+}
+
+impl Areas {
+    fn of(&mut self, panel: Panel) -> &mut Option<Rect> {
+        match panel {
+            Panel::Files => &mut self.files,
+            Panel::Headings => &mut self.headings,
+        }
+    }
 }
 
 fn run_loop(
@@ -4316,10 +4321,24 @@ fn run_loop(
         let tab_h = app.tab_height();
         let areas = app.areas(size.width, size.height);
         let tree_area = areas.tree;
-        let panel_area = areas.panel;
-        if panel_area.is_none() {
-            app.outline_focused = false;
+        let shown = |panel| match panel {
+            Panel::Files => areas.files,
+            Panel::Headings => areas.headings,
+        };
+        if let Focus::Panel(panel) = app.focus
+            && shown(panel).is_none()
+        {
+            app.focus = Focus::Document;
         }
+        if let Some(area) = areas.files {
+            app.sync_files(ui::pane_inner(area).height as usize);
+        }
+        let file_menu = app.file_menu().map(|menu| {
+            let rows = app.files_mut().menu_rows();
+            let screen = Rect::new(0, 0, size.width, size.height);
+            let area = ui::menu_box_at(screen, menu.at.0, menu.at.1, &rows);
+            (menu, rows, area)
+        });
         // The open menu's box, from the same arithmetic the mouse uses.
         let menu_titles = menu_titles();
         let menu_open = app.menu.map(|menu| {
@@ -4334,7 +4353,7 @@ fn run_loop(
         // While the keys are the document's, the outline marks the heading
         // being read; while they are the outline's, it marks its own cursor.
         if app.outline_open
-            && !app.outline_focused
+            && !app.is_focused(Panel::Headings)
             && let Some(current) = app.current_heading()
         {
             app.outline_selection = current;
@@ -4380,7 +4399,7 @@ fn run_loop(
             .map(|(_, area)| *area)
             .unwrap_or(tree_area);
         let active_content_h = content_height(active_area);
-        let overlay_area = over_dividers(active_area, border_rects.iter().chain(&areas.divider));
+        let overlay_area = over_dividers(active_area, border_rects.iter().chain(&areas.dividers));
         // Recorded so the command table can page by a real height.
         app.view_height = active_content_h;
         app.screen_width = size.width;
@@ -4394,8 +4413,8 @@ fn run_loop(
                 None
             }
         };
-        // Picker and browser overlays are precomputed so the draw closure only
-        // borrows them.
+        // The picker's rows are precomputed so the draw closure only borrows
+        // them.
         let picker_query = app
             .picker
             .as_ref()
@@ -4417,8 +4436,6 @@ fn run_loop(
                     .collect()
             })
             .unwrap_or_default();
-        let browser_dir = app.browser.as_ref().map(|browser| browser.dir.clone());
-        let browser_selection = app.browser.as_ref().map_or(0, |browser| browser.selection);
         let file_search_rows: Vec<String> = app
             .file_search
             .as_ref()
@@ -4433,23 +4450,6 @@ fn run_loop(
                             .map(|p| p.display().to_string())
                             .unwrap_or_else(|_| hit.path.display().to_string());
                         format!("{rel}:{}  {}", hit.line, hit.text)
-                    })
-                    .collect()
-            })
-            .unwrap_or_default();
-        let browser_rows: Vec<(String, Role)> = app
-            .browser
-            .as_ref()
-            .map(|browser| {
-                browser
-                    .entries
-                    .iter()
-                    .map(|entry| {
-                        if entry.is_dir {
-                            (format!("{}/", entry.name), Role::BrowserDir)
-                        } else {
-                            (entry.name.clone(), Role::BrowserFile)
-                        }
                     })
                     .collect()
             })
@@ -4514,7 +4514,9 @@ fn run_loop(
         let status_hint = status_message.as_deref().unwrap_or("");
         let bar_message = status_message.as_deref().filter(|_| !app.overlay_open());
         let status = app.edit_status_for(active);
-        let (mode, detail) = if app.is_editing() {
+        let (mode, detail) = if let Some((mode, hints)) = app.panel_status() {
+            (mode, hints.to_string())
+        } else if app.is_editing() {
             (status.mode, ui::edit_status_text(&status))
         } else {
             let view = app.active_view();
@@ -4528,7 +4530,8 @@ fn run_loop(
             .or_else(|| app.command.map(|_| format!(":{}", app.command_text)))
             .or_else(|| {
                 let search = &app.active_view().search;
-                search.open.then(|| search_line(search))
+                let here = app.focus == Focus::Document;
+                (here && search.open).then(|| search_line(search))
             });
 
         let views = &app.views;
@@ -4551,28 +4554,31 @@ fn run_loop(
                 );
             }
 
-            if let Some(panel_area) = panel_area {
+            if let Some(area) = areas.files {
+                app.paint_files(theme, area, frame.buffer_mut());
+            }
+            if let Some(panel_area) = areas.headings {
                 let headings = &buffers[views[active].buffer].doc.headings;
                 paint_outline(
                     theme,
                     panel_area,
                     headings,
                     app.outline_selection,
-                    "Outline",
-                    app.outline_focused,
+                    "Headings",
+                    app.is_focused(Panel::Headings),
                     frame.buffer_mut(),
                     None,
                 );
             }
 
-            for &area in border_rects.iter().chain(&areas.divider) {
+            for &area in border_rects.iter().chain(&areas.dividers) {
                 ui::paint_divider(theme, area, frame.buffer_mut(), None);
             }
             for &(view_index, area) in &leaf_rects {
                 let view = &views[view_index];
                 let buffer = &buffers[view.buffer];
                 let layout = Layout::of(view.pane_rows(view.scroll, area.height as usize));
-                let focused = view_index == active && !app.outline_focused;
+                let focused = view_index == active && app.focus == Focus::Document;
                 let title = ui::pane_title(&buffer.path, buffer.modified);
                 let content_area =
                     ui::paint_pane(theme, area, &title, focused, frame.buffer_mut(), None);
@@ -4639,17 +4645,6 @@ fn run_loop(
                     frame.buffer_mut(),
                     None,
                 );
-            } else if let Some(dir) = &browser_dir {
-                paint_browser(
-                    theme,
-                    overlay_area,
-                    dir,
-                    &browser_rows,
-                    browser_selection,
-                    status_hint,
-                    frame.buffer_mut(),
-                    None,
-                );
             } else if app.links_open {
                 paint_list_overlay(
                     theme,
@@ -4685,10 +4680,17 @@ fn run_loop(
                 );
             }
 
-            let name = ui::pane_title(&active_buffer.path, active_buffer.modified);
+            let name = match app.focus {
+                Focus::Panel(Panel::Files) => app.selected_file_name(),
+                _ => ui::pane_title(&active_buffer.path, active_buffer.modified),
+            };
             let bar = ui::StatusBar {
                 mode,
-                editing: active_view.mode.is_edit(),
+                role: match app.focus {
+                    Focus::Panel(_) => Role::ModePanel,
+                    Focus::Document if active_view.mode.is_edit() => Role::ModeEdit,
+                    Focus::Document => Role::ModeRead,
+                },
                 name: &name,
                 message: bar_message,
                 detail: &detail,
@@ -4725,6 +4727,9 @@ fn run_loop(
             if let Some((menu, rows, area)) = &menu_open {
                 ui::paint_menu(theme, *area, rows, menu.selection, frame.buffer_mut(), None);
             }
+            if let Some((menu, rows, area)) = &file_menu {
+                ui::paint_menu(theme, *area, rows, menu.selection, frame.buffer_mut(), None);
+            }
         })?;
 
         if app.kitty {
@@ -4741,7 +4746,9 @@ fn run_loop(
             tree: tree_area,
             leaves: &leaf_rects,
             borders: &border_rects,
-            outline: panel_area,
+            files: areas.files,
+            headings: areas.headings,
+            file_menu: file_menu.as_ref().map(|(_, _, area)| *area),
             menu: menu_open.as_ref().map(|(_, _, area)| *area),
             overlay: app.overlay_box(overlay_area, help_box),
         };
@@ -4798,8 +4805,11 @@ struct Frame<'a> {
     tree: Rect,
     leaves: &'a [(usize, Rect)],
     borders: &'a [Rect],
-    /// The outline panel, while it is open.
-    outline: Option<Rect>,
+    /// The panels, while they are on show.
+    files: Option<Rect>,
+    headings: Option<Rect>,
+    /// The box of the menu on a file, while it is open.
+    file_menu: Option<Rect>,
     /// The open menu's box, while one is.
     menu: Option<Rect>,
     /// The open overlay's box, while one is: the focused window for the
@@ -4867,6 +4877,10 @@ fn dispatch_mouse_at(app: &mut App, mouse: MouseEvent, frame: &Frame, now: Insta
         app.menu = Some(menu);
         return false;
     }
+    if let Some(menu) = app.file_menu() {
+        file_menu_mouse(app, mouse, menu, frame);
+        return false;
+    }
     // While an overlay is up the mouse talks to it, as the keys do. The
     // document underneath is not what either is talking to, and a click
     // that moved the focus behind an overlay would be a change with nothing
@@ -4875,7 +4889,27 @@ fn dispatch_mouse_at(app: &mut App, mouse: MouseEvent, frame: &Frame, now: Insta
         overlay_mouse(app, mouse, frame);
         return false;
     }
+    // A press anywhere else leaves the name that was being typed.
+    if app.naming_file() {
+        if !matches!(mouse.kind, MouseEventKind::Down(_)) {
+            return false;
+        }
+        app.files_mut().naming = None;
+    }
+    let over_files = frame.files.filter(|area| within(*area, column, row));
     match mouse.kind {
+        MouseEventKind::ScrollDown | MouseEventKind::ScrollUp if over_files.is_some() => {
+            let down = mouse.kind == MouseEventKind::ScrollDown;
+            app.scroll_files(down, WHEEL_STEP, over_files.unwrap_or_default());
+        }
+        MouseEventKind::Down(button @ (MouseButton::Left | MouseButton::Right))
+            if let Some(area) = over_files =>
+        {
+            let inner = ui::pane_inner(area);
+            let at = (row >= inner.y).then(|| (row - inner.y) as usize);
+            let menu_at = (button == MouseButton::Right).then_some((column, row));
+            app.click_files(at, menu_at);
+        }
         // The wheel scrolls whatever the pointer is over and does not take
         // the focus, which is what a terminal, a browser and an editor all
         // do.
@@ -4900,7 +4934,7 @@ fn dispatch_mouse_at(app: &mut App, mouse: MouseEvent, frame: &Frame, now: Insta
             }
             // A press on an outline entry jumps to its heading, and leaves
             // the keys where they were.
-            if let Some(panel) = frame.outline
+            if let Some(panel) = frame.headings
                 && column >= panel.x
                 && column < panel.x + panel.width
                 && row >= panel.y
@@ -4931,7 +4965,7 @@ fn dispatch_mouse_at(app: &mut App, mouse: MouseEvent, frame: &Frame, now: Insta
             // The focus moves first, so a link opens in the window that was
             // clicked rather than in whichever one happened to be focused.
             app.select_view(view);
-            app.outline_focused = false;
+            app.focus = Focus::Document;
             // The title strip is the window's and not the document's.
             let inner = ui::pane_inner(area);
             if inner.width == 0 || row < inner.y || row >= inner.bottom() {
@@ -4977,6 +5011,30 @@ fn dispatch_mouse_at(app: &mut App, mouse: MouseEvent, frame: &Frame, now: Insta
     false
 }
 
+/// The mouse while the menu on a file is open: a press on a row does it, a
+/// press off the menu closes it, the wheel moves the highlight.
+fn file_menu_mouse(app: &mut App, mouse: MouseEvent, menu: panel::FileMenu, frame: &Frame) {
+    app.drag = None;
+    match mouse.kind {
+        MouseEventKind::Down(_) => {
+            let area = frame.file_menu.unwrap_or_default();
+            if !within(area, mouse.column, mouse.row) {
+                app.files_mut().menu = None;
+                return;
+            }
+            let inside = ui::inner(area);
+            if mouse.row >= inside.y && mouse.row < inside.bottom() {
+                let count = app.files_mut().menu_rows().len();
+                let start = ui::menu_start(count, menu.selection, inside.height as usize);
+                app.run_file_menu(start + (mouse.row - inside.y) as usize);
+            }
+        }
+        MouseEventKind::ScrollDown => app.files_mut().menu_step(true, false),
+        MouseEventKind::ScrollUp => app.files_mut().menu_step(false, false),
+        _ => {}
+    }
+}
+
 /// The mouse while an overlay is up. A press on a list row selects it and a
 /// press on the selected row activates it; a press on a help tab opens that
 /// page; a press outside the box closes the overlay, as `Esc` would and as
@@ -4993,6 +5051,7 @@ fn overlay_mouse(app: &mut App, mouse: MouseEvent, frame: &Frame) {
         || app.confirm_quit
         || app.confirm_replace
         || app.confirm_create.is_some()
+        || app.delete_question().is_some()
     {
         return;
     }
@@ -5086,7 +5145,6 @@ enum ListOverlay {
     Picker,
     FileSearch,
     Replace,
-    Browser,
     Links,
 }
 
@@ -5112,8 +5170,6 @@ impl App {
             Some(ListOverlay::FileSearch)
         } else if self.replace.is_some() {
             Some(ListOverlay::Replace)
-        } else if self.browser.is_some() {
-            Some(ListOverlay::Browser)
         } else if self.links_open {
             Some(ListOverlay::Links)
         } else {
@@ -5136,10 +5192,6 @@ impl App {
                 .replace
                 .as_ref()
                 .map_or((0, 0), |state| (state.hits.len(), state.selection)),
-            ListOverlay::Browser => self
-                .browser
-                .as_ref()
-                .map_or((0, 0), |browser| (browser.entries.len(), browser.selection)),
             ListOverlay::Links => (self.active_links().len(), self.link_selection),
         }
     }
@@ -5175,11 +5227,6 @@ impl App {
                     state.selection = index;
                 }
             }
-            ListOverlay::Browser => {
-                if let Some(browser) = &mut self.browser {
-                    browser.selection = index;
-                }
-            }
             ListOverlay::Links => self.link_selection = index,
         }
     }
@@ -5192,7 +5239,6 @@ impl App {
             ListOverlay::Picker => self.picker_activate(),
             ListOverlay::FileSearch => self.file_search_activate(),
             ListOverlay::Replace => self.replace_toggle(),
-            ListOverlay::Browser => self.browser_activate(),
             ListOverlay::Links => self.follow_link(SplitMode::SameView),
         }
     }
@@ -5203,7 +5249,6 @@ impl App {
             ListOverlay::Picker => self.picker = None,
             ListOverlay::FileSearch => self.file_search = None,
             ListOverlay::Replace => self.replace = None,
-            ListOverlay::Browser => self.browser = None,
             ListOverlay::Links => self.links_open = false,
         }
     }
@@ -5364,6 +5409,9 @@ fn content_height(area: Rect) -> usize {
 
 /// The question waiting for an answer, if there is one.
 fn confirm_line(app: &App) -> Option<String> {
+    if let Some(question) = app.delete_question() {
+        return Some(question.to_string());
+    }
     if let Some(pending) = &app.confirm_create {
         Some(format!("Create \"{}\"? (y/n)", pending.path.display()))
     } else if app.confirm_quit {
@@ -5453,6 +5501,24 @@ fn dispatch(app: &mut App, key: KeyCode, modifiers: KeyModifiers, height: usize)
     if app.save_as.is_some() {
         return dispatch_save_as(app, key, modifiers);
     }
+    if app.delete_question().is_some() {
+        match key {
+            KeyCode::Char('y') | KeyCode::Char('Y') => app.delete_confirmed(),
+            KeyCode::Char('n') | KeyCode::Char('N') | KeyCode::Esc => {
+                app.files_mut().deleting = None;
+            }
+            _ => {}
+        }
+        return false;
+    }
+    if app.naming_file() {
+        panel::dispatch_naming(app, key, modifiers);
+        return false;
+    }
+    if app.file_menu().is_some() {
+        panel::dispatch_file_menu(app, key);
+        return false;
+    }
     // A user's override beats every built-in key, chords included. Checked
     // before anything else so a binding can shadow even the chords emi
     // handles itself, which is the point of being able to rebind them.
@@ -5472,9 +5538,6 @@ fn dispatch(app: &mut App, key: KeyCode, modifiers: KeyModifiers, height: usize)
     if app.picker.is_some() {
         return dispatch_picker(app, key, modifiers);
     }
-    if app.browser.is_some() {
-        return dispatch_browser(app, key, modifiers);
-    }
     if app.file_search.is_some() {
         return dispatch_file_search(app, key, modifiers);
     }
@@ -5490,8 +5553,10 @@ fn dispatch(app: &mut App, key: KeyCode, modifiers: KeyModifiers, height: usize)
     if app.stats_open {
         return dispatch_stats(app, key);
     }
-    if app.outline_focused {
-        return dispatch_outline(app, key, modifiers);
+    match app.focus {
+        Focus::Panel(Panel::Files) => return panel::dispatch_files(app, key, modifiers),
+        Focus::Panel(Panel::Headings) => return dispatch_outline(app, key, modifiers),
+        Focus::Document => {}
     }
     // The search bar, in the reader or over the editor.
     if app.active_view().search.open {
@@ -5581,7 +5646,8 @@ fn global_chord(app: &mut App, key: KeyCode, modifiers: KeyModifiers) -> bool {
             }
             // Not Ctrl-B: that is the prefix key of the multiplexer emi is
             // run under, and never arrives.
-            KeyCode::Char('b') => app.open_browser(),
+            KeyCode::Char('b') => app.toggle_files(),
+            KeyCode::Char('p') => app.swap_panels(),
             // What the palette reached, since milestone 12. None of these
             // is a letter the menu bar will want.
             KeyCode::Char('c') => chord(app, Command::CopySource),
@@ -6037,18 +6103,6 @@ fn dispatch_file_search(app: &mut App, key: KeyCode, modifiers: KeyModifiers) ->
     false
 }
 
-fn dispatch_browser(app: &mut App, key: KeyCode, modifiers: KeyModifiers) -> bool {
-    match key {
-        KeyCode::Down => app.browser_move(1),
-        KeyCode::Up => app.browser_move(-1),
-        KeyCode::Enter | KeyCode::Right => app.browser_activate(),
-        KeyCode::Left | KeyCode::Backspace => app.browser_up(),
-        KeyCode::Esc => app.browser = None,
-        _ => return global_chord(app, key, modifiers),
-    }
-    false
-}
-
 fn dispatch_search(app: &mut App, key: KeyCode, modifiers: KeyModifiers) -> bool {
     match key {
         KeyCode::Char(c) if !c.is_control() && !modifiers.contains(KeyModifiers::CONTROL) => {
@@ -6179,9 +6233,9 @@ fn dispatch_outline(app: &mut App, key: KeyCode, modifiers: KeyModifiers) -> boo
         KeyCode::End => app.outline_selection = last,
         KeyCode::Enter => {
             app.jump_to_heading(app.outline_selection);
-            app.outline_focused = false;
+            app.focus = Focus::Document;
         }
-        KeyCode::Esc => app.outline_focused = false,
+        KeyCode::Esc => app.focus = Focus::Document,
         KeyCode::Tab => app.step_window(1),
         KeyCode::BackTab => app.step_window(-1),
         _ => return global_chord(app, key, modifiers),
@@ -6198,6 +6252,7 @@ mod tests {
     use super::Mode;
     use super::SplitMode;
     use super::dispatch;
+    use super::panel::Panel;
     use super::resolve_args;
     use super::{
         Drag, ReplaceField, Unit, dispatch_mouse, dispatch_mouse_at, drag_tick, help_pages,
@@ -6431,7 +6486,9 @@ After
             tree: Rect::new(0, 1, width, 9),
             leaves,
             borders,
-            outline: None,
+            files: None,
+            headings: None,
+            file_menu: None,
             menu: None,
             overlay: None,
         }
@@ -7043,29 +7100,6 @@ After
     }
 
     #[test]
-    fn the_browser_lists_a_directory_for_a_file_opened_by_a_bare_name() {
-        // `Path::new("README.md").parent()` is `Some("")`, so the browser
-        // was handed an empty directory and painted an empty screen. cargo
-        // runs a test with the package root as its working directory, which
-        // makes this exactly the `emi README.md` case.
-        let mut app = App::open(Path::new("README.md")).expect("open app");
-        app.open_browser();
-        let browser = app.browser.as_ref().expect("the browser is open");
-        assert!(
-            !browser.dir.as_os_str().is_empty(),
-            "an empty directory lists nothing"
-        );
-        assert!(
-            browser
-                .entries
-                .iter()
-                .any(|entry| entry.name == "README.md"),
-            "the file emi has open should be in its own directory: {:?}",
-            browser.entries.iter().map(|e| &e.name).collect::<Vec<_>>()
-        );
-    }
-
-    #[test]
     fn exporting_html_writes_beside_the_document() {
         let (mut app, path) = open_one("export", "# A Title\n\nA paragraph.\n");
         assert_eq!(
@@ -7212,7 +7246,7 @@ After
                 Mode::Reading,
                 "{ch:?} must not edit"
             );
-            assert!(!app.outline_focused && !app.links_open && !app.stats_open);
+            assert!(!app.is_focused(Panel::Headings) && !app.links_open && !app.stats_open);
             assert!(app.command.is_none() && !app.active_view().search.open);
         }
         assert!(!plain(&mut app, KeyCode::Esc));
@@ -7236,30 +7270,37 @@ After
     fn the_chords_open_the_overlays_from_the_reader_and_the_editor() {
         for editing in [false, true] {
             let mut app = open_app("m9-chords", "# Title\n\n[a](b.md)\n");
-            (app.screen_width, app.screen_height) = (80, 24);
+            (app.screen_width, app.screen_height) = (120, 24);
             if editing {
                 app.set_mode(Mode::Edit);
             }
             // The outline is open from the start; Ctrl-T hides and shows
             // it, and Shift-Tab is what puts the keys in it.
-            assert!(app.outline_open && !app.outline_focused);
+            assert!(app.outline_open && !app.is_focused(Panel::Headings));
             ctrl(&mut app, 't');
             assert!(!app.outline_open);
             ctrl(&mut app, 't');
             assert!(app.outline_open);
             plain(&mut app, KeyCode::BackTab);
-            assert!(app.outline_focused);
+            assert!(app.is_focused(Panel::Files));
+            plain(&mut app, KeyCode::BackTab);
+            assert!(app.is_focused(Panel::Headings));
             plain(&mut app, KeyCode::Esc);
-            assert!(app.outline_open && !app.outline_focused);
+            assert!(app.outline_open && !app.is_focused(Panel::Headings));
             ctrl(&mut app, 'l');
             assert!(app.links_open);
             plain(&mut app, KeyCode::Esc);
             ctrl(&mut app, 'o');
             assert!(app.picker.is_some());
             plain(&mut app, KeyCode::Esc);
+            // Files is open too; hidden and shown, it has the keys.
+            assert!(app.files_open);
             alt(&mut app, KeyCode::Char('b'));
-            assert!(app.browser.is_some());
+            assert!(!app.files_open && !app.is_focused(Panel::Files));
+            alt(&mut app, KeyCode::Char('b'));
+            assert!(app.is_focused(Panel::Files));
             plain(&mut app, KeyCode::Esc);
+            assert!(!app.is_focused(Panel::Files));
             ctrl(&mut app, 'g');
             assert!(app.file_search.is_some());
             plain(&mut app, KeyCode::Esc);
@@ -7477,12 +7518,6 @@ After
         alt(&mut app, KeyCode::Char('r'));
         assert_eq!(app.tree.leaves_len(), 2);
         assert!(app.active_buffer().path.ends_with("inner.md"));
-        // The browser: Left goes up a directory, Right into one.
-        alt(&mut app, KeyCode::Char('b'));
-        let dir_shown = app.browser.as_ref().unwrap().dir.clone();
-        plain(&mut app, KeyCode::Left);
-        assert_ne!(app.browser.as_ref().unwrap().dir, dir_shown);
-        plain(&mut app, KeyCode::Esc);
     }
 
     #[test]
@@ -7626,20 +7661,20 @@ After
         let panel = Rect::new(60, 1, 20, 9);
         let pane = vec![(0, Rect::new(0, 1, 60, 9))];
         let mut only = frame(&pane, &[], 80);
-        only.outline = Some(panel);
+        only.headings = Some(panel);
         press(&mut app, &only, 62, 4);
         assert_eq!(app.outline_selection, 2);
         assert!(app.active_view().scroll > row);
-        assert!(!app.outline_focused);
+        assert!(!app.is_focused(Panel::Headings));
         // Tab into the panel starts at the heading being read.
         app.active_view_mut().scroll = 0;
         (app.screen_width, app.screen_height) = (80, 24);
         plain(&mut app, KeyCode::Tab);
-        assert!(app.outline_focused);
+        assert!(app.is_focused(Panel::Headings));
         assert_eq!(app.outline_selection, 0);
         plain(&mut app, KeyCode::Down);
         plain(&mut app, KeyCode::Enter);
-        assert!(!app.outline_focused);
+        assert!(!app.is_focused(Panel::Headings));
         assert_eq!(app.active_view().scroll, row);
         let _ = std::fs::remove_file(&path);
     }
@@ -7759,11 +7794,11 @@ After
         press_at(&mut app, &only, 2, 0);
         assert_eq!(app.menu.map(|m| m.index), Some(0));
         // The frame carries the box the menu was drawn in; a press on its
-        // fifth row is Save, and one on the rule above it is a miss.
-        only.menu = Some(Rect::new(1, 1, 28, 18));
-        press_at(&mut app, &only, 10, 5);
+        // fourth row is Save, and one on the rule above it is a miss.
+        only.menu = Some(Rect::new(1, 1, 28, 17));
+        press_at(&mut app, &only, 10, 4);
         assert!(app.menu.is_some());
-        press_at(&mut app, &only, 10, 6);
+        press_at(&mut app, &only, 10, 5);
         assert!(app.menu.is_none());
         assert!(app.status_message.as_deref().unwrap().starts_with("wrote"));
         // A press elsewhere with a menu open only closes it.
@@ -7779,7 +7814,7 @@ After
     fn the_help_names_every_key_the_command_table_has() {
         // And every command that has no key is on the Commands page, by
         // its `:` name, which is where it is generated from.
-        let commands = &super::help_pages()[3];
+        let commands = &super::help_pages()[4];
         assert_eq!(commands.title, "Commands");
         for spec in Command::table() {
             if spec.keys.is_empty() && spec.name != "save-all" {
@@ -8424,8 +8459,8 @@ After
         dispatch(&mut app, KeyCode::Char('b'), KeyModifiers::ALT, 20);
         assert!(app.stats_open, "the binding should have opened stats");
         assert!(
-            app.browser.is_none(),
-            "the built-in browser must not also run"
+            app.files_open && !app.is_focused(Panel::Files),
+            "the built-in key must not also run"
         );
     }
 
@@ -8769,7 +8804,7 @@ After
         // matched on the file would always land on the first of them.
         let only = temp_markdown("sess-focus", "# One\n\nalpha\n\nbeta\n");
         let mut app = App::open(&only).expect("open");
-        app.outline_open = false;
+        (app.outline_open, app.files_open) = (false, false);
         app.split(SplitMode::SameView);
         assert_eq!(app.views.len(), 2);
         // A split leaves focus where it was, so move into the new pane; the
@@ -9050,12 +9085,13 @@ After
         let mut app = App::open(&a).expect("open a");
         (app.screen_width, app.screen_height) = (100, 30);
         // Two windows stacked on the left, one beside them, the outline.
+        app.files_open = false;
         app.split(SplitMode::Split(Direction::SideBySide));
         app.split(SplitMode::Split(Direction::Stacked));
         let (top, right, below) = (0, 1, 2);
         let tab = |app: &mut App| dispatch(app, KeyCode::Tab, KeyModifiers::NONE, 8);
         let back = |app: &mut App| dispatch(app, KeyCode::BackTab, KeyModifiers::SHIFT, 8);
-        let at = |app: &App| (!app.outline_focused).then_some(app.active);
+        let at = |app: &App| (!app.is_focused(Panel::Headings)).then_some(app.active);
         let round = [Some(top), Some(below), Some(right), None, Some(top)];
         for pair in round.windows(2) {
             assert_eq!(at(&app), pair[0]);
@@ -9126,18 +9162,24 @@ After
     fn the_screen_is_shared_out_with_nothing_over_the_edge() {
         let a = temp_markdown("a", "# A\n");
         let mut app = App::open(&a).expect("open a");
-        for open in [true, false] {
-            app.outline_open = open;
-            for width in 0..90u16 {
+        for open in 0..8 {
+            app.outline_open = open & 1 > 0;
+            app.files_open = open & 2 > 0;
+            app.swapped = open & 4 > 0;
+            for width in 0..110u16 {
                 for height in 0..12u16 {
                     let screen = Rect::new(0, 0, width, height);
                     let areas = app.areas(width, height);
-                    let parts = [Some(areas.tree), areas.divider, areas.panel];
-                    for part in parts.into_iter().flatten().chain([areas.status]) {
+                    let mut parts = vec![areas.tree];
+                    parts.extend(areas.dividers.iter());
+                    parts.extend(areas.files.into_iter().chain(areas.headings));
+                    for part in parts.iter().copied().chain([areas.status]) {
                         assert_eq!(part.union(screen), screen, "{width}x{height}: {part:?}");
                     }
-                    let used: u16 = parts.into_iter().flatten().map(|part| part.width).sum();
+                    let used: u16 = parts.iter().map(|part| part.width).sum();
                     assert_eq!(used, width);
+                    // The document keeps at least half of what the panels leave.
+                    assert!(width < 20 || areas.tree.width >= width / 3);
                 }
             }
         }
@@ -9228,37 +9270,6 @@ After
         let results = app.picker.as_ref().unwrap().results.clone();
         assert_eq!(results.len(), 1, "a.md has no b of its own: {results:?}");
         assert!(results[0].ends_with("sub/b.md"));
-        let _ = std::fs::remove_dir_all(root);
-    }
-
-    #[test]
-    fn browser_descends_into_directories_and_opens_files() {
-        let root = temp_tree(&["a.md", "sub/b.md", "notes.txt"]);
-        let mut app = App::open(&root.join("a.md")).expect("open a");
-        app.open_browser();
-        // Entries: "sub" (dir) then "a.md" (markdown); notes.txt is filtered out.
-        let entries = app.browser.as_ref().unwrap().entries.clone();
-        assert_eq!(entries.len(), 2);
-        assert!(entries[0].is_dir && entries[0].name == "sub");
-        assert!(!entries[1].is_dir && entries[1].name == "a.md");
-
-        app.browser_move(1);
-        assert_eq!(app.browser.as_ref().unwrap().selection, 1);
-        app.browser_activate();
-        assert!(app.browser.is_none(), "opening a file closes the browser");
-        assert_eq!(app.buffers.len(), 1, "a.md was already open");
-
-        // Reopen the browser, descend into `sub`, then climb back out.
-        app.open_browser();
-        app.browser_activate();
-        assert!(app.browser.as_ref().unwrap().dir.ends_with("sub"));
-        app.browser_up();
-        assert_eq!(app.browser.as_ref().unwrap().dir, root);
-        assert_eq!(
-            app.browser.as_ref().unwrap().selection,
-            0,
-            "the directory we came from stays selected"
-        );
         let _ = std::fs::remove_dir_all(root);
     }
 
@@ -9628,23 +9639,23 @@ After
         let down = MouseEventKind::ScrollDown;
         let up = MouseEventKind::ScrollUp;
 
-        app.open_browser();
-        assert_eq!(app.browser.as_ref().unwrap().entries.len(), 2);
+        app.open_picker();
+        assert_eq!(app.picker.as_ref().unwrap().results.len(), 2);
         // Over the tab row, even: the overlay has the keys, so it has the
         // wheel wherever the pointer is.
         dispatch_mouse(&mut app, mouse_at(down, 10, 0), &frame);
-        assert_eq!(app.browser.as_ref().unwrap().selection, 1);
+        assert_eq!(app.picker.as_ref().unwrap().selection, 1);
         dispatch_mouse(&mut app, mouse_at(down, 10, 0), &frame);
         assert_eq!(
-            app.browser.as_ref().unwrap().selection,
+            app.picker.as_ref().unwrap().selection,
             1,
             "stops, where Down wraps"
         );
         dispatch_mouse(&mut app, mouse_at(up, 10, 0), &frame);
         dispatch_mouse(&mut app, mouse_at(up, 10, 0), &frame);
-        assert_eq!(app.browser.as_ref().unwrap().selection, 0);
+        assert_eq!(app.picker.as_ref().unwrap().selection, 0);
         assert_eq!(app.views[0].scroll, 0, "the window under it did not scroll");
-        app.browser = None;
+        app.picker = None;
 
         app.help_open = true;
         app.help_rows = 5;
@@ -10063,6 +10074,7 @@ After
     #[test]
     fn the_view_menu_ticks_the_switches_that_are_on() {
         let mut app = open_app("ticks", "# A\n");
+        app.screen_width = 120;
         let ticks = |app: &App| -> Vec<bool> {
             app.menu_rows(2)
                 .iter()
@@ -10073,7 +10085,8 @@ After
                 .collect()
         };
         let before = ticks(&app);
-        assert_eq!(before.len(), 3);
+        assert_eq!(before.len(), 4);
+        alt(&mut app, KeyCode::Char('b'));
         alt(&mut app, KeyCode::Char('z'));
         alt(&mut app, KeyCode::Char('m'));
         ctrl(&mut app, 't');
@@ -10160,7 +10173,7 @@ After
     fn the_help_scrolls_further_on_a_narrow_screen_where_its_rows_wrap() {
         let (mut app, path) = open_one("help-wrap", "# A\n");
         app.help_open = true;
-        app.help_page = 3;
+        app.help_page = 4;
         app.help_rows = 5;
         app.screen_width = 120;
         app.screen_height = 50;
@@ -10168,7 +10181,7 @@ After
         let pages = help_pages();
         assert_eq!(
             wide,
-            pages[3].rows.len() - 5,
+            pages[4].rows.len() - 5,
             "nothing wraps on a wide screen"
         );
         app.screen_width = 40;
@@ -10177,7 +10190,7 @@ After
         assert!(narrow > wide, "wrapped rows: {narrow} > {wide}");
         // The box the painter uses agrees about the count.
         let text_w = ui::help_text_width(ui::help_box(Rect::new(0, 0, 40, 24), &pages));
-        assert_eq!(narrow, pages[3].wrapped(text_w).len() - 5);
+        assert_eq!(narrow, pages[4].wrapped(text_w).len() - 5);
         let _ = std::fs::remove_file(path);
     }
 
@@ -10368,7 +10381,11 @@ After
                     // Every so often a key opens or closes something, so the
                     // mouse meets every overlay and the editor.
                     if rng.below(6) == 0 {
-                        let (code, modifiers) = match rng.below(15) {
+                        let (code, modifiers) = match rng.below(18) {
+                            // Never `y`, nor `Left`, which leaves the tree.
+                            15 => (KeyCode::F(2), KeyModifiers::NONE),
+                            16 => (KeyCode::Char('p'), KeyModifiers::ALT),
+                            17 => (KeyCode::Delete, KeyModifiers::NONE),
                             11 => (KeyCode::BackTab, KeyModifiers::SHIFT),
                             12 => (KeyCode::Tab, KeyModifiers::NONE),
                             13 => (KeyCode::Down, KeyModifiers::ALT | KeyModifiers::SHIFT),
@@ -10397,7 +10414,8 @@ After
                         check_invariants(&app, &|| format!("seed {seed} after {log:?}"));
                         continue;
                     }
-                    let kind = match rng.below(6) {
+                    let kind = match rng.below(7) {
+                        6 => MouseEventKind::Down(MouseButton::Right),
                         0 | 1 => MouseEventKind::Down(MouseButton::Left),
                         2 => MouseEventKind::Drag(MouseButton::Left),
                         3 => MouseEventKind::Up(MouseButton::Left),
@@ -10428,12 +10446,21 @@ After
                         .find(|(view, _)| *view == app.active)
                         .map_or(tree_area, |(_, area)| *area);
                     let overlay = app.overlay_box(active_area, help_box);
+                    if let Some(area) = areas.files {
+                        app.sync_files(ui::pane_inner(area).height as usize);
+                    }
+                    let file_menu = app.file_menu().map(|menu| {
+                        let rows = app.files_mut().menu_rows();
+                        ui::menu_box_at(Rect::new(0, 0, 80, 24), menu.at.0, menu.at.1, &rows)
+                    });
                     let frame = super::Frame {
                         width: 80,
                         tree: tree_area,
                         leaves: &panes,
                         borders: &borders,
-                        outline: areas.panel,
+                        files: areas.files,
+                        headings: areas.headings,
+                        file_menu,
                         menu,
                         overlay,
                     };

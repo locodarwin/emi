@@ -1883,6 +1883,29 @@ Until now the editor painted the raw source and only the reader rendered.
       a 48,000-line file takes about 80 ms to render whole and under 1 ms a key.
 - [x] The corpus run checks the editor on every file, wrapped and not.
 
+### Milestone 23 - A file manager, and panels that swap sides
+
+Shawn, 2026-12-22: "I want a proper file manager panel for the left or right
+side. Basically I want the current right (headings) and (future) left file
+manager panels to be swappable. SHIFT TAB to move between them." Built from a
+mockup approved the same evening.
+
+- [x] `core/tree.rs`: the tree of one folder, and making, renaming, copying,
+      moving and deleting what is in it. Nothing writes over a file: a name
+      that is taken is refused, and a copy gets one of its own. Deleting is a
+      move to the desktop's trash, on whichever disk the file is on.
+- [x] `app/panel.rs`: the panel's keys, its menu and the mouse. A file that is
+      open goes on being open, with its unsaved changes, when it or a folder
+      around it is renamed or moved. One that is deleted gives up its window
+      unless it held changes.
+- [x] The panel takes the place of the "Browse folders" box, with its key. The
+      command is `files`; `browser` still works in a config file.
+- [x] `Alt-P` trades the sides and emi remembers, in a state file of its own:
+      the config file is the user's and emi never writes it.
+- [x] `Tab` and `Shift-Tab` go across the screen as it is laid out, panels
+      included. While a panel has the keys the status bar names it.
+- [x] Under ninety columns one panel shows at a time, the last one used.
+
 ## Open items
 
 - Parser: **comrak, settled during Milestone 1.** comrak 0.56.0 with `default-features = false` (the default features drag in a CLI, syntect-onig — a C regex build — and bon; none needed). Its AST has source positions on every node plus alerts/callouts, wiki links and math nodes that later milestones use. ratatui pinned to the 0.29 series for its stable, classic API; the 0.30 rewrite (no_std core, Termina) is a future upgrade item.

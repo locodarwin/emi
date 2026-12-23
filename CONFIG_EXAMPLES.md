@@ -2,7 +2,9 @@
 
 emi reads `$XDG_CONFIG_HOME/emi/config.toml`, falling back to
 `~/.config/emi/config.toml`, and writes its session beside it as
-`session.toml`. One path on every platform.
+`session.toml`. One path on every platform. Which side each panel is on is
+emi's to remember and is kept apart from both, in
+`~/.local/state/emi/state.toml`.
 
 A missing config file is not an error - emi runs on its defaults. A file that
 exists and cannot be used *is* one, and the message names the file and the key
@@ -15,11 +17,12 @@ looks exactly like having set the value.
 theme     = "default"  # default, light or minimal
 wrap      = true       # whether a newly opened view soft-wraps; Alt-Z still toggles one
 mouse     = true       # wheel scrolls, click focuses a window or picks a tab, drag selects in the editor
-outline   = true       # the heading outline is showing at startup; Ctrl-T hides it
+files     = true       # the Files panel is showing at startup; Alt-B hides it
+outline   = true       # the Headings panel is showing at startup; Ctrl-T hides it
 menu      = true       # the menu bar takes the top row; Alt-letters and F10 open the menus either way
 images    = "auto"     # draw pictures inline in a kitty-graphics terminal; "kitty" or "off"
 tab_width = 4          # cells a tab character is drawn across in the editor
-root      = "/home/shawn/notes"   # where the browser and picker start; "~/notes" works too
+root      = "/home/shawn/notes"   # where Files and the picker start; "~/notes" works too
 ```
 
 Every key is optional. `root` defaults to the directory of the first file
@@ -137,12 +140,13 @@ previous-window     equalize            resize-left
 resize-right        resize-up           resize-down
 scroll-down         scroll-up           page-down
 page-up             top                 bottom
-toggle-wrap         toggle-frontmatter  outline
+toggle-wrap         toggle-frontmatter  files
+outline             swap-panels
 next-heading        previous-heading    footnote-jump
 image-path          search              find-next
 find-previous       stats               links
 replace             toggle-task         picker
-browser             cross-file-search   edit
+cross-file-search   edit
 read                undo                redo
 paste               copy                cut
 select-all          delete-line         theme-default

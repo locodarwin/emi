@@ -24,9 +24,9 @@ use emi::core::search::Pattern;
 use emi::core::stats;
 use emi::ui::{
     EditStatus, MenuRow, StatusBar, Theme, edit_status_text, help_box, menu_box, paint,
-    paint_browser, paint_divider, paint_editing, paint_help, paint_list_overlay, paint_menu,
-    paint_menu_bar, paint_outline, paint_pane, paint_picker, paint_prompt, paint_save_as,
-    paint_stats, paint_status_bar, paint_tabs, pane_inner, pane_title, save_as_box, status_text,
+    paint_divider, paint_editing, paint_help, paint_list_overlay, paint_menu, paint_menu_bar,
+    paint_outline, paint_pane, paint_picker, paint_prompt, paint_save_as, paint_stats,
+    paint_status_bar, paint_tabs, pane_inner, pane_title, save_as_box, status_text,
 };
 use emi::window::{Direction, Window};
 use ratatui::Terminal;
@@ -132,12 +132,14 @@ fn role_code(role: Role) -> char {
         Role::StatusBar => '_',
         Role::ModeRead => 'r',
         Role::ModeEdit => 'w',
+        Role::ModePanel => 'y',
         Role::Tab => 'a',
         Role::TabActive => 'A',
         Role::Picker => 'p',
         Role::PickerActive => 'Q',
         Role::BrowserDir => 'D',
         Role::BrowserFile => 'f',
+        Role::BrowserOther => 'F',
         Role::BrowserActive => 'B',
         Role::BrowserTitle => 'W',
         Role::LinkItem => 'k',
@@ -243,7 +245,7 @@ fn paint_reader_bar(
 ) {
     let bar = StatusBar {
         mode: "READ",
-        editing: false,
+        role: Role::ModeRead,
         name,
         message: None,
         detail,
@@ -809,7 +811,7 @@ fn paint_editor_bar(
 ) {
     let bar = StatusBar {
         mode: status.mode,
-        editing: true,
+        role: Role::ModeEdit,
         name: &pane_title(path, modified),
         message: None,
         detail: &edit_status_text(status),
@@ -1139,29 +1141,41 @@ fn golden_fuzzy_picker() {
     }
 }
 
+/// The Files panel: with the keys, without them, and a name being typed.
 #[test]
-fn golden_file_browser() {
+fn golden_files_panel() {
+    use emi::ui::{FileName, FileRow, paint_files};
     let theme = Theme::default();
-    let rows: Vec<(String, Role)> = vec![
-        ("notes/".to_string(), Role::BrowserDir),
-        ("src/".to_string(), Role::BrowserDir),
-        ("README.md".to_string(), Role::BrowserFile),
-        ("emi.md".to_string(), Role::BrowserFile),
+    let row = |depth, mark, name, role, unsaved| FileRow {
+        depth,
+        mark,
+        name: FileName::Is(name),
+        role,
+        unsaved,
+    };
+    let mut rows = vec![
+        row(0, "", "~/notes", Role::BrowserTitle, false),
+        row(0, "▾", "trips", Role::BrowserDir, false),
+        row(1, "", "norway.md", Role::BrowserFile, false),
+        row(1, "", "a very long name indeed.md", Role::BrowserFile, true),
+        row(0, "▸", "recipes", Role::BrowserDir, false),
+        row(0, "", "ideas.md", Role::BrowserFile, true),
+        row(0, "", "budget.csv", Role::BrowserOther, false),
     ];
-    let (w, h) = (44u16, 7u16);
+    let (w, h) = (27u16, 10u16);
+    let area = Rect::new(0, 0, w, h);
+    for (name, focused) in [("files.focused", true), ("files.open", false)] {
+        let (screen, attr) = capture_with(w, h, |buf, roles| {
+            paint_files(&theme, area, &rows, Some(2), 0, focused, buf, Some(roles));
+        });
+        emit(name, w, h, 0, &screen, &attr);
+    }
+    let line = Line::new("norway in may.md".to_string());
+    rows[2].name = FileName::Typed(&line);
     let (screen, attr) = capture_with(w, h, |buf, roles| {
-        paint_browser(
-            &theme,
-            Rect::new(0, 0, w, h),
-            Path::new("~/Projects/emi"),
-            &rows,
-            2,
-            "",
-            buf,
-            Some(roles),
-        );
+        paint_files(&theme, area, &rows, Some(2), 1, true, buf, Some(roles));
     });
-    emit("browser.open", w, h, 0, &screen, &attr);
+    emit("files.rename", w, h, 0, &screen, &attr);
 }
 
 #[test]
